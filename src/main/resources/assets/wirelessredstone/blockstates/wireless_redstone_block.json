@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "wirelessredstone:block/wireless_redstone_block" }
+  }
+}

@@ -1,0 +1,381 @@
+package dev.stone.solsmod;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.InputStream;
+import java.lang.ProcessBuilder.Redirect;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public final class AutoUpdater {
+    private static final Logger LOG = LoggerFactory.getLogger("Solsmod");
+    public static final String REPO = "Solslfy/solsmod-releases";
+    private static final String RAW = "https://raw.githubusercontent.com/Solslfy/solsmod-releases/main/";
+    private static final long CHECK_EVERY_MS = 180000L;
+    private static volatile Path pendingJar;
+    private static volatile Path currentJar;
+    public static volatile String pendingVersion;
+    private static volatile boolean closing;
+
+    public static void start() {
+        Path jar = runningJar();
+        if (jar == null) {
+            LOG.info("[auto-update] Not running from a jar (dev environment), skipping");
+        } else {
+            currentJar = jar;
+            cleanLeftovers(jar);
+            Runtime.getRuntime().addShutdownHook(new Thread(AutoUpdater::onClose, "Solsmod auto-update install"));
+            Thread t = new Thread(() -> {
+                while (!closing) {
+                    check(15, 60);
+
+                    try {
+                        Thread.sleep(180000L);
+                    } catch (InterruptedException var1x) {
+                        return;
+                    }
+                }
+            }, "Solsmod auto-update");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    public static void preLaunch() {
+        try {
+            if (FabricLoader.getInstance().getEnvironmentType() != EnvType.CLIENT) {
+                return;
+            }
+
+            Path jar = runningJar();
+            if (jar == null) {
+                return;
+            }
+
+            currentJar = jar;
+            check(3, 25);
+            Path next = pendingJar;
+            if (next == null) {
+                return;
+            }
+
+            Path marker = next.resolveSibling("restarted-" + pendingVersion + ".txt");
+            if (Files.exists(marker) && System.currentTimeMillis() - Files.getLastModifiedTime(marker).toMillis() < 600000L) {
+                LOG.warn("[auto-update] Already restarted once for {}; it will install when the game closes instead", pendingVersion);
+                return;
+            }
+
+            Files.writeString(marker, String.valueOf(System.currentTimeMillis()));
+            if (restartInto(next, jar)) {
+                LOG.info("[auto-update] Restarting Minecraft to load Solsmod {}", pendingVersion);
+                closing = true;
+                System.exit(0);
+            }
+        } catch (Throwable var3) {
+            LOG.info("[auto-update] Pre-launch update failed: {}", var3.toString());
+        }
+    }
+
+    private static boolean restartInto(Path next, Path old) throws Exception {
+        long pid = ProcessHandle.current().pid();
+        Path target = old.getParent().resolve(next.getFileName());
+        Path disabled = old.resolveSibling(old.getFileName() + ".disabled");
+        String workDir = System.getProperty("user.dir");
+        if (System.getProperty("os.name", "").toLowerCase().contains("win")) {
+            String script = String.join(
+                "\n",
+                "$p = " + pid,
+                "$cl = (Get-CimInstance Win32_Process -Filter \"ProcessId=$p\").CommandLine",
+                "Wait-Process -Id $p -ErrorAction SilentlyContinue",
+                "Start-Sleep -Milliseconds 500",
+                "for ($i = 0; $i -lt 40; $i++) { try { Move-Item -LiteralPath "
+                    + ps(old)
+                    + " -Destination "
+                    + ps(disabled)
+                    + " -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }",
+                "Move-Item -LiteralPath " + ps(next) + " -Destination " + ps(target) + " -Force",
+                "if ($cl) {",
+                "  if ($cl.StartsWith('\"')) { $e = $cl.IndexOf('\"', 1); $exe = $cl.Substring(1, $e - 1); $rest = $cl.Substring($e + 1).TrimStart() }",
+                "  else { $e = $cl.IndexOf(' '); $exe = $cl.Substring(0, $e); $rest = $cl.Substring($e + 1) }",
+                "  $psi = New-Object System.Diagnostics.ProcessStartInfo $exe, $rest",
+                "  $psi.WorkingDirectory = " + ps(Path.of(workDir)),
+                "  $psi.UseShellExecute = $false",
+                "  [System.Diagnostics.Process]::Start($psi) | Out-Null",
+                "}"
+            );
+            String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+            new ProcessBuilder(
+                    "cmd.exe",
+                    "/c",
+                    "start",
+                    "\"\"",
+                    "/min",
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-EncodedCommand",
+                    encoded
+                )
+                .start();
+            return true;
+        } else {
+            Path cmdline = Path.of("/proc/self/cmdline");
+            if (!Files.isReadable(cmdline)) {
+                return false;
+            } else {
+                String[] args = new String(Files.readAllBytes(cmdline), StandardCharsets.UTF_8).split("\u0000");
+                StringBuilder cmd = new StringBuilder();
+
+                for (String a : args) {
+                    cmd.append(sh(a)).append(' ');
+                }
+
+                String script = "while kill -0 "
+                    + pid
+                    + " 2>/dev/null; do sleep 0.3; done; mv -f "
+                    + sh(old.toString())
+                    + " "
+                    + sh(disabled.toString())
+                    + "; mv -f "
+                    + sh(next.toString())
+                    + " "
+                    + sh(target.toString())
+                    + "; cd "
+                    + sh(workDir)
+                    + " && exec "
+                    + cmd;
+                new ProcessBuilder("setsid", "sh", "-c", script).redirectOutput(Redirect.DISCARD).redirectError(Redirect.DISCARD).start();
+                return true;
+            }
+        }
+    }
+
+    private static String ps(Path p) {
+        return "'" + p.toString().replace("'", "''") + "'";
+    }
+
+    private static String sh(String s) {
+        return "'" + s.replace("'", "'\\''") + "'";
+    }
+
+    private static void cleanLeftovers(Path jar) {
+        try (Stream<Path> files = Files.list(jar.getParent().resolve("solsmod-update"))) {
+            String current = currentVersion();
+
+            for (Path f : files.toList()) {
+                String n = f.getFileName().toString();
+                Matcher m = Pattern.compile("-(\\d+(?:\\.\\d+)*)\\.jar(?:\\.part)?$").matcher(n);
+                if (n.endsWith(".part")
+                    || n.startsWith("restarted-") && n.endsWith(".txt") && Files.getLastModifiedTime(f).toMillis() < System.currentTimeMillis() - 3600000L
+                    || m.find() && compare(m.group(1), current) <= 0) {
+                    Files.deleteIfExists(f);
+                }
+            }
+        } catch (Exception var9) {
+        }
+    }
+
+    private static Path runningJar() {
+        ModContainer mod = FabricLoader.getInstance().getModContainer("solsmod").orElse(null);
+        if (mod == null) {
+            return null;
+        } else {
+            Path jar = mod.getOrigin().getPaths().get(0);
+            return Files.isRegularFile(jar) && jar.toString().endsWith(".jar") ? jar : null;
+        }
+    }
+
+    private static String currentVersion() {
+        return FabricLoader.getInstance().getModContainer("solsmod").map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("0");
+    }
+
+    private static void onClose() {
+        closing = true;
+        check(4, 20);
+        install();
+    }
+
+    private static synchronized void check(int connectSeconds, int downloadSeconds) {
+        try {
+            Path jar = currentJar;
+            if (jar == null) {
+                return;
+            }
+
+            String current = currentVersion();
+            HttpClient http = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(connectSeconds))
+                .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
+                .build();
+            HttpRequest req = HttpRequest.newBuilder(
+                    URI.create("https://raw.githubusercontent.com/Solslfy/solsmod-releases/main/latest.json?t=" + System.currentTimeMillis())
+                )
+                .header("User-Agent", "Solsmod-updater")
+                .header("Cache-Control", "no-cache")
+                .timeout(Duration.ofSeconds(connectSeconds + 5))
+                .build();
+            HttpResponse<String> res = http.send(req, BodyHandlers.ofString());
+            if (res.statusCode() != 200) {
+                LOG.info("[auto-update] Couldn't check for updates (HTTP {})", res.statusCode());
+                return;
+            }
+
+            JsonObject info = JsonParser.parseString(res.body()).getAsJsonObject();
+            String latest = info.get("version").getAsString();
+            if (compare(latest, current) <= 0) {
+                LOG.info("[auto-update] Solsmod {} is up to date (latest {})", current, latest);
+                return;
+            }
+
+            if (pendingVersion != null && compare(latest, pendingVersion) <= 0) {
+                return;
+            }
+
+            String file = info.get("file").getAsString();
+            String name = file.substring(file.lastIndexOf(47) + 1);
+            if (!name.startsWith("Solsmod-") || !name.endsWith(".jar")) {
+                LOG.warn("[auto-update] latest.json points at an unexpected file, ignoring it");
+                return;
+            }
+
+            String sha = info.has("sha256") ? info.get("sha256").getAsString() : null;
+            if (sha == null) {
+                LOG.warn("[auto-update] latest.json has no checksum, ignoring the update");
+                return;
+            }
+
+            Path dir = jar.getParent().resolve("solsmod-update");
+            Files.createDirectories(dir);
+            Path tmp = dir.resolve(name + ".part");
+            HttpRequest dl = HttpRequest.newBuilder(URI.create("https://raw.githubusercontent.com/Solslfy/solsmod-releases/main/" + file))
+                .header("User-Agent", "Solsmod-updater")
+                .timeout(Duration.ofSeconds(downloadSeconds))
+                .build();
+            HttpResponse<InputStream> body = http.send(dl, BodyHandlers.ofInputStream());
+            if (body.statusCode() != 200) {
+                LOG.warn("[auto-update] Download failed (HTTP {})", body.statusCode());
+                return;
+            }
+
+            try (InputStream in = body.body()) {
+                Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+            }
+
+            String got = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(tmp)));
+            if (!got.equalsIgnoreCase(sha)) {
+                Files.deleteIfExists(tmp);
+                LOG.warn("[auto-update] Downloaded jar didn't match the checksum in latest.json, ignoring it");
+                return;
+            }
+
+            Path ready = dir.resolve(name);
+            Files.move(tmp, ready, StandardCopyOption.REPLACE_EXISTING);
+            Path older = pendingJar;
+            pendingJar = ready;
+            pendingVersion = latest;
+            if (older != null && !older.equals(ready)) {
+                Files.deleteIfExists(older);
+            }
+
+            LOG.info("[auto-update] Downloaded Solsmod {} (you have {}). It will be installed when the game closes.", latest, current);
+        } catch (Exception var21) {
+            LOG.info("[auto-update] Update check failed: {}", var21.toString());
+        }
+    }
+
+    private static void install() {
+        Path next = pendingJar;
+        Path old = currentJar;
+        if (next != null && old != null) {
+            Path target = old.getParent().resolve(next.getFileName());
+            Path disabled = old.resolveSibling(old.getFileName() + ".disabled");
+
+            try {
+                if (System.getProperty("os.name", "").toLowerCase().contains("win")) {
+                    long pid = ProcessHandle.current().pid();
+                    String script = String.join(
+                        "\n",
+                        "Wait-Process -Id " + pid + " -ErrorAction SilentlyContinue",
+                        "$ok = $false",
+                        "for ($i = 0; $i -lt 60; $i++) { try { Move-Item -LiteralPath "
+                            + ps(old)
+                            + " -Destination "
+                            + ps(disabled)
+                            + " -Force -ErrorAction Stop; $ok = $true; break } catch { Start-Sleep -Milliseconds 500 } }",
+                        "if ($ok) { Move-Item -LiteralPath " + ps(next) + " -Destination " + ps(target) + " -Force }"
+                    );
+                    String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+                    new ProcessBuilder(
+                            "cmd.exe",
+                            "/c",
+                            "start",
+                            "\"\"",
+                            "/min",
+                            "powershell.exe",
+                            "-NoProfile",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-WindowStyle",
+                            "Hidden",
+                            "-EncodedCommand",
+                            encoded
+                        )
+                        .start();
+                } else {
+                    Files.move(old, disabled, StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(next, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (Exception var8) {
+                System.err.println("[Solsmod auto-update] Install failed: " + var8);
+            }
+        }
+    }
+
+    static int compare(String a, String b) {
+        String[] x = a.split("[.+-]");
+        String[] y = b.split("[.+-]");
+
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length ? parse(x[i]) : 0;
+            int q = i < y.length ? parse(y[i]) : 0;
+            if (p != q) {
+                return Integer.compare(p, q);
+            }
+        }
+
+        return 0;
+    }
+
+    private static int parse(String s) {
+        try {
+            return Integer.parseInt(s.replaceAll("\\D", ""));
+        } catch (NumberFormatException var2) {
+            return 0;
+        }
+    }
+
+    private AutoUpdater() {
+    }
+}

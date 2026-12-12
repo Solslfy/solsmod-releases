@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "eventdetector:block/event_detector_goat_horn"
+  }
+}

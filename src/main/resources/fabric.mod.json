@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "solsmod",
+  "version": "${version}",
+  "name": "Solsmod-26.2-fabric",
+  "description": "Orbital Strike, Event Detector and Wireless Redstone in one mod, plus copycat panels, hotbar shuffle (/hs), /solsmod-setting, /solsmod-give and /help.",
+  "authors": ["Stone", "Zack858"],
+  "license": "All-Rights-Reserved",
+  "icon": "assets/wirelessredstone/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "preLaunch": ["dev.stone.solsmod.UpdatePreLaunch"],
+    "main": [
+      "com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod",
+      "dev.stone.eventdetector.EventDetectorMod",
+      "com.stone.wirelessredstone.WirelessRedstone",
+      "dev.stone.solsmod.SolsMod"
+    ],
+    "client": [
+      "dev.stone.eventdetector.client.EventDetectorClient",
+      "com.stone.wirelessredstone.client.WirelessRedstoneClient",
+      "dev.stone.solsmod.client.SolsModClient"
+    ]
+  },
+  "mixins": ["eventdetector.mixins.json", "solsmod.mixins.json"],
+  "breaks": {
+    "orbitalstrikewemmbu": "*",
+    "eventdetector": "*",
+    "wirelessredstone": "*"
+  },
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "minecraft": "~26.2",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

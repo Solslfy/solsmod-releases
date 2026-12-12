@@ -1,0 +1,203 @@
+{
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "minecraft:block/repeater_on",
+    "slab": "minecraft:block/smooth_stone",
+    "top": "minecraft:block/repeater_on",
+    "torch": "minecraft:block/redstone_torch",
+    "button": "minecraft:block/oak_planks"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        2,
+        16
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#slab",
+          "cullface": "down"
+        },
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#top"
+        },
+        "north": {
+          "uv": [
+            0,
+            14,
+            16,
+            16
+          ],
+          "texture": "#slab",
+          "cullface": "north"
+        },
+        "south": {
+          "uv": [
+            0,
+            14,
+            16,
+            16
+          ],
+          "texture": "#slab",
+          "cullface": "south"
+        },
+        "west": {
+          "uv": [
+            0,
+            14,
+            16,
+            16
+          ],
+          "texture": "#slab",
+          "cullface": "west"
+        },
+        "east": {
+          "uv": [
+            0,
+            14,
+            16,
+            16
+          ],
+          "texture": "#slab",
+          "cullface": "east"
+        }
+      }
+    },
+    {
+      "from": [
+        7,
+        2,
+        2
+      ],
+      "to": [
+        9,
+        7,
+        4
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            7,
+            6,
+            9,
+            8
+          ],
+          "texture": "#torch"
+        },
+        "north": {
+          "uv": [
+            7,
+            6,
+            9,
+            11
+          ],
+          "texture": "#torch"
+        },
+        "south": {
+          "uv": [
+            7,
+            6,
+            9,
+            11
+          ],
+          "texture": "#torch"
+        },
+        "west": {
+          "uv": [
+            7,
+            6,
+            9,
+            11
+          ],
+          "texture": "#torch"
+        },
+        "east": {
+          "uv": [
+            7,
+            6,
+            9,
+            11
+          ],
+          "texture": "#torch"
+        }
+      }
+    },
+    {
+      "from": [
+        5,
+        2,
+        9
+      ],
+      "to": [
+        11,
+        3,
+        13
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            5,
+            9,
+            11,
+            13
+          ],
+          "texture": "#button"
+        },
+        "north": {
+          "uv": [
+            5,
+            14,
+            11,
+            16
+          ],
+          "texture": "#button"
+        },
+        "south": {
+          "uv": [
+            5,
+            14,
+            11,
+            16
+          ],
+          "texture": "#button"
+        },
+        "west": {
+          "uv": [
+            9,
+            14,
+            13,
+            16
+          ],
+          "texture": "#button"
+        },
+        "east": {
+          "uv": [
+            9,
+            14,
+            13,
+            16
+          ],
+          "texture": "#button"
+        }
+      }
+    }
+  ]
+}

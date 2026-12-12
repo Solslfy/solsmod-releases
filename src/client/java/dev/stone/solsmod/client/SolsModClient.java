@@ -1,0 +1,53 @@
+package dev.stone.solsmod.client;
+
+import dev.stone.solsmod.SolsMod;
+import dev.stone.solsmod.copycat.CopycatPanelBlock;
+import dev.stone.solsmod.copycat.CopycatStairsBlock;
+import dev.stone.solsmod.copycat.CopycatTrapdoorBlock;
+import dev.stone.solsmod.sensor.SensorPayloads;
+import dev.stone.solsmod.sorter.SorterPayloads;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.gui.Gui;
+import net.minecraft.client.gui.screens.MenuScreens;
+import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+
+public class SolsModClient implements ClientModInitializer {
+    @Override
+    public void onInitializeClient() {
+        HotkeyProfiles.register();
+        ClientPlayNetworking.registerGlobalReceiver(SensorPayloads.Open.TYPE, (payload, ctx) -> {
+            Gui gui = ctx.client().gui;
+            if (gui.screen() instanceof SensorScreen open && open.getPos().equals(payload.pos())) {
+                open.apply(payload);
+            } else if (gui.screen() instanceof BlockPickerScreen picker && picker.parent().getPos().equals(payload.pos())) {
+                picker.parent().apply(payload);
+            } else {
+                gui.setScreen(new SensorScreen(payload));
+            }
+        });
+        ClientPlayNetworking.registerGlobalReceiver(SorterPayloads.Open.TYPE, (payload, ctx) -> {
+            if (ctx.client().gui.screen() instanceof SorterScreen open && open.getPos().equals(payload.pos())) {
+                open.apply(payload);
+            } else {
+                ctx.client().gui.setScreen(new SorterScreen(payload));
+            }
+        });
+        MenuScreens.register(SolsMod.SORTER_MENU, SorterHopperScreen::new);
+        MenuScreens.register(SolsMod.NPC_GEAR_MENU, ContainerScreen::new);
+        ModelLoadingPlugin.register(
+            ctx -> ctx.modifyBlockModelAfterBake()
+                .register(
+                    (model, context) -> (BlockStateModel)(context.state().getBlock() instanceof CopycatPanelBlock
+                        ? new CopycatPanelModel(model)
+                        : (
+                            !(context.state().getBlock() instanceof CopycatTrapdoorBlock) && !(context.state().getBlock() instanceof CopycatStairsBlock)
+                                ? model
+                                : new CopycatTrapdoorModel(model)
+                        ))
+                )
+        );
+    }
+}

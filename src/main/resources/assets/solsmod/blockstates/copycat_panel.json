@@ -1,0 +1,66 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "down": "true",
+        "down_copied": "false"
+      },
+      "apply": {
+        "model": "solsmod:block/copycat_panel"
+      }
+    },
+    {
+      "when": {
+        "up": "true",
+        "up_copied": "false"
+      },
+      "apply": {
+        "model": "solsmod:block/copycat_panel",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "south": "true",
+        "south_copied": "false"
+      },
+      "apply": {
+        "model": "solsmod:block/copycat_panel",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "north": "true",
+        "north_copied": "false"
+      },
+      "apply": {
+        "model": "solsmod:block/copycat_panel",
+        "x": 90,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "west": "true",
+        "west_copied": "false"
+      },
+      "apply": {
+        "model": "solsmod:block/copycat_panel",
+        "x": 90,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "east": "true",
+        "east_copied": "false"
+      },
+      "apply": {
+        "model": "solsmod:block/copycat_panel",
+        "x": 90,
+        "y": 270
+      }
+    }
+  ]
+}

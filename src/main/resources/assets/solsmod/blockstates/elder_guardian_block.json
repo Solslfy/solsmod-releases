@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "powered=false": {
+      "model": "solsmod:block/elder_guardian_block_off"
+    },
+    "powered=true": {
+      "model": "solsmod:block/elder_guardian_block_on"
+    }
+  }
+}

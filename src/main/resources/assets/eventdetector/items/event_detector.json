@@ -1,0 +1,6 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "eventdetector:block/event_detector_none"
+  }
+}

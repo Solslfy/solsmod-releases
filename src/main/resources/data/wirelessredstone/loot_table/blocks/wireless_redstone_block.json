@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1.0,
+      "conditions": [ { "condition": "minecraft:survives_explosion" } ],
+      "entries": [ { "type": "minecraft:item", "name": "wirelessredstone:wireless_redstone_block" } ]
+    }
+  ],
+  "random_sequence": "wirelessredstone:blocks/wireless_redstone_block"
+}

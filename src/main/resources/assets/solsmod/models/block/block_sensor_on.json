@@ -1,0 +1,10 @@
+{
+  "parent": "minecraft:block/observer",
+  "textures": {
+    "front": "solsmod:block/block_sensor_front_on",
+    "side": "solsmod:block/block_sensor_side",
+    "top": "solsmod:block/block_sensor_top",
+    "bottom": "solsmod:block/block_sensor_back",
+    "particle": "solsmod:block/block_sensor_front_off"
+  }
+}

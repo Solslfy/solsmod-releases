@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/outer_stairs",
+  "textures": {
+    "bottom": "solsmod:block/copycat_panel",
+    "top": "solsmod:block/copycat_panel",
+    "side": "solsmod:block/copycat_panel"
+  }
+}

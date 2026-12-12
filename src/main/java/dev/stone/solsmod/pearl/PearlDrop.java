@@ -1,0 +1,616 @@
+package dev.stone.solsmod.pearl;
+
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.zack858.orbitalstrikewemmbu.DeathBanHandler;
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeConfig;
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeLogic;
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod;
+import com.zack858.orbitalstrikewemmbu.WitherCannon;
+import dev.stone.solsmod.SolsLog;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TimerTask;
+import java.util.UUID;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.Mannequin;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.levelgen.Heightmap.Types;
+import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.HitResult.Type;
+
+public final class PearlDrop {
+    public static final String KEY_X = "pearl_drop_x";
+    public static final String KEY_Y = "pearl_drop_y";
+    public static final String KEY_Z = "pearl_drop_z";
+    public static final String KEY_DIM = "pearl_drop_dim";
+    public static final String PEARL_TAG = "solsmod_pearl_drop";
+    public static final String OWNER_PREFIX = "solsmod_pd:";
+    public static final String NPC_PREFIX = "solsmod_pd_npc:";
+    public static final String NPC_NAME_PREFIX = "solsmod_pd_name:";
+    public static final String NPC_TAG = "solsmod_npc";
+    public static final String FRESH_TAG = "solsmod_pd_fresh";
+    public static final String BLOCK_PREFIX = "solsmod_pd_block:";
+    public static final String NPC_OWNER_PREFIX = "solsmod_pd_owner:";
+    private static final double HEIGHT = 100.0;
+    private static final double SPACING = 1.7;
+    private static final double DOWN_SPEED = 1.2;
+    private static final double GRAVITY = 0.03;
+    private static final double DRAG = 0.99;
+    private static final Map<String, Integer> COUNTS = new HashMap<>();
+    public static final String ROD_NAME = "Pearl Drop Rod";
+    private static final Map<UUID, Component> DEATH_MESSAGES = new HashMap<>();
+
+    public static void rememberCount(PearlDropBlockEntity be) {
+        if (be.getLevel() != null && !be.getLevel().isClientSide()) {
+            BlockPos p = be.getBlockPos();
+            COUNTS.put(be.getLevel().dimension().identifier() + "|" + p.getX() + "|" + p.getY() + "|" + p.getZ(), be.linkedCount());
+        }
+    }
+
+    public static Component rodName(ItemStack rod) {
+        String text = "Pearl Drop Rod";
+        if (OrbitalStrikeWemmbuMod.getConfig().isPearlDropRodCount()) {
+            CompoundTag tag = rod.get(DataComponents.CUSTOM_DATA).copyTag();
+            Integer n = COUNTS.get(
+                tag.getStringOr("pearl_drop_dim", "")
+                    + "|"
+                    + tag.getIntOr("pearl_drop_x", 0)
+                    + "|"
+                    + tag.getIntOr("pearl_drop_y", 0)
+                    + "|"
+                    + tag.getIntOr("pearl_drop_z", 0)
+            );
+            if (n != null) {
+                text = "Pearl Drop Rod (" + n + " linked)";
+            } else {
+                Component current = rod.get(DataComponents.CUSTOM_NAME);
+                if (current != null && current.getString().startsWith("Pearl Drop Rod")) {
+                    return current;
+                }
+            }
+        }
+
+        return Component.literal(text).withStyle(s -> s.withItalic(false).withColor(ChatFormatting.LIGHT_PURPLE));
+    }
+
+    private static void updateRodNames(MinecraftServer server) {
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            refreshRodNames(player);
+        }
+    }
+
+    public static void refreshRodNames(ServerPlayer player) {
+        Inventory inv = player.getInventory();
+
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            refreshRodName(inv.getItem(i));
+        }
+
+        for (Slot slot : player.containerMenu.slots) {
+            refreshRodName(slot.getItem());
+        }
+
+        refreshRodName(player.containerMenu.getCarried());
+        player.containerMenu.broadcastChanges();
+    }
+
+    private static void refreshRodName(ItemStack stack) {
+        if (stack.is(Items.FISHING_ROD) && isLinkedRod(stack)) {
+            Component current = stack.get(DataComponents.CUSTOM_NAME);
+            if (current == null || current.getString().startsWith("Pearl Drop Rod")) {
+                Component wanted = rodName(stack);
+                if (current == null || !current.getString().equals(wanted.getString())) {
+                    stack.set(DataComponents.CUSTOM_NAME, wanted);
+                }
+            }
+        }
+    }
+
+    public static void register() {
+        UseItemCallback.EVENT
+            .register(
+                (player, level, hand) -> {
+                    ItemStack stack = player.getItemInHand(hand);
+                    if (stack.is(Items.FISHING_ROD) && isLinkedRod(stack)) {
+                        if (!level.isClientSide()
+                            && !OrbitalStrikeWemmbuMod.getConfig().isPearlDropDetectorRod()
+                            && player.fishing != null
+                            && player instanceof ServerPlayer sp) {
+                            pull(sp, stack);
+                        }
+
+                        return InteractionResult.PASS;
+                    } else {
+                        return InteractionResult.PASS;
+                    }
+                }
+            );
+        CommandRegistrationCallback.EVENT
+            .register(
+                (dispatcher, ctx, selection) -> dispatcher.register(
+                    (LiteralArgumentBuilder)((LiteralArgumentBuilder)Commands.literal("npc-kill")
+                            .requires(src -> src.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)))
+                        .executes(
+                            c -> {
+                                int removed = 0;
+
+                                for (ServerLevel level : ((CommandSourceStack)c.getSource()).getServer().getAllLevels()) {
+                                    List<Entity> npcs = new ArrayList<>();
+
+                                    for (Entity e : level.getAllEntities()) {
+                                        if (e instanceof Mannequin && e.entityTags().contains("solsmod_npc")) {
+                                            npcs.add(e);
+                                        }
+                                    }
+
+                                    for (Entity ex : npcs) {
+                                        ex.discard();
+                                        removed++;
+                                    }
+                                }
+
+                                int n = removed;
+                                ((CommandSourceStack)c.getSource())
+                                    .sendSuccess(
+                                        () -> Component.literal("Removed " + n + (n == 1 ? " NPC" : " NPCs")).withStyle(ChatFormatting.LIGHT_PURPLE), true
+                                    );
+                                return n;
+                            }
+                        )
+                )
+            );
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (server.getTickCount() % 20 == 0) {
+                updateRodNames(server);
+            }
+        });
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> COUNTS.clear());
+        ServerLivingEntityEvents.ALLOW_DAMAGE
+            .register(
+                (entity, source, amount) -> !(
+                    entity instanceof Mannequin m
+                        && m.entityTags().contains("solsmod_npc")
+                        && (source.is(DamageTypes.CRAMMING) || source.is(DamageTypes.FLY_INTO_WALL))
+                )
+            );
+        ServerLivingEntityEvents.ALLOW_DEATH
+            .register(
+                (entity, source, amount) -> {
+                    if (entity instanceof Mannequin npc && npc.entityTags().contains("solsmod_npc")) {
+                        DEATH_MESSAGES.put(npc.getUUID(), npc.getCombatTracker().getDeathMessage());
+                        SolsLog.event(
+                            "npc",
+                            npc.getCombatTracker().getDeathMessage().getString() + String.format(" at %.0f %.0f %.0f", npc.getX(), npc.getY(), npc.getZ())
+                        );
+                    }
+
+                    return true;
+                }
+            );
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity instanceof Mannequin npc && npc.entityTags().contains("solsmod_npc") && npc.level() instanceof ServerLevel level) {
+                onNpcDeath(npc, level);
+            }
+        });
+    }
+
+    public static boolean isLinkedRod(ItemStack stack) {
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        return data != null && data.copyTag().contains("pearl_drop_dim");
+    }
+
+    public static void pull(ServerPlayer puller, ItemStack rod) {
+        CompoundTag tag = rod.get(DataComponents.CUSTOM_DATA).copyTag();
+        MinecraftServer server = puller.level().getServer();
+        ServerLevel blockLevel = server.getLevel(
+            ResourceKey.create(Registries.DIMENSION, Identifier.parse(tag.getStringOr("pearl_drop_dim", "minecraft:overworld")))
+        );
+        BlockPos blockPos = new BlockPos(tag.getIntOr("pearl_drop_x", 0), tag.getIntOr("pearl_drop_y", 0), tag.getIntOr("pearl_drop_z", 0));
+        if (blockLevel != null) {
+            blockLevel.getChunk(blockPos);
+            if (!(blockLevel.getBlockEntity(blockPos) instanceof PearlDropBlockEntity be)) {
+                puller.sendOverlayMessage(Component.literal("This rod's Pearl Drop block is gone").withStyle(ChatFormatting.RED));
+            } else {
+                BlockPos var20 = OrbitalStrikeLogic.aimOrSelf(puller, 1000.0);
+                BlockHitResult blockHit = new BlockHitResult(Vec3.atCenterOf(var20).add(0.0, 0.5, 0.0), Direction.UP, var20, false);
+                ArrayList targets = new ArrayList();
+                int offline = 0;
+
+                for (UUID id : be.getMembers()) {
+                    ServerPlayer p = server.getPlayerList().getPlayer(id);
+                    if (p != null && p.isAlive()) {
+                        targets.add(new PearlDrop.Target(p, null));
+                    } else {
+                        offline++;
+                    }
+                }
+
+                NpcBanData bans = NpcBanData.get(server);
+                boolean fresh = OrbitalStrikeWemmbuMod.getConfig().isPearlDropFreshNpcs() && be.getMembers().isEmpty();
+                int banned = 0;
+
+                for (PearlDropBlockEntity.NpcSlot slot : be.getNpcs()) {
+                    if (!fresh && bans.isBanned(slot.id())) {
+                        banned++;
+                    } else {
+                        targets.add(new PearlDrop.Target(null, slot));
+                    }
+                }
+
+                if (targets.isEmpty()) {
+                    puller.sendOverlayMessage(
+                        Component.literal("Nobody to drop: linked players are offline and NPCs are death-banned (or none are linked)")
+                            .withStyle(ChatFormatting.RED)
+                    );
+                } else {
+                    String blockTag = "solsmod_pd_block:"
+                        + blockLevel.dimension().identifier()
+                        + "|"
+                        + blockPos.getX()
+                        + "|"
+                        + blockPos.getY()
+                        + "|"
+                        + blockPos.getZ();
+                    if (OrbitalStrikeWemmbuMod.getConfig().isPearlDropReplaceNpcs()) {
+                        for (ServerLevel level : server.getAllLevels()) {
+                            List<Entity> old = new ArrayList<>();
+
+                            for (Entity e : level.getAllEntities()) {
+                                if (e instanceof Mannequin && e.entityTags().contains(blockTag)) {
+                                    old.add(e);
+                                }
+                            }
+
+                            old.forEach(Entity::discard);
+                        }
+                    }
+
+                    drop(puller.level(), blockHit.getBlockPos(), targets, be.getNpcs(), blockTag + "\u0000" + puller.getUUID(), fresh);
+                    String extra = (offline > 0 ? ", " + offline + " offline" : "")
+                        + (banned > 0 ? ", " + banned + " NPC" + (banned == 1 ? "" : "s") + " death-banned" : "");
+                    puller.sendOverlayMessage(
+                        Component.literal("Dropped " + targets.size() + (targets.size() == 1 ? " pearl" : " pearls") + extra)
+                            .withStyle(ChatFormatting.LIGHT_PURPLE)
+                    );
+                }
+            }
+        }
+    }
+
+    private static void drop(
+        ServerLevel level, BlockPos target, List<PearlDrop.Target> targets, List<PearlDropBlockEntity.NpcSlot> allSlots, String blockAndOwner, boolean fresh
+    ) {
+        String blockTag = blockAndOwner.substring(0, blockAndOwner.indexOf(0));
+        String ownerId = blockAndOwner.substring(blockAndOwner.indexOf(0) + 1);
+        int n = targets.size();
+        double cx = target.getX() + 0.5;
+        double cz = target.getZ() + 0.5;
+        Vec3 start = new Vec3(cx, Math.min(target.getY() + 1 + 100.0, level.getMaxY() - 1.0), cz);
+        double radius = 1.7 * Math.sqrt(n);
+        WitherCannon.keepLoaded(level, target.getX(), target.getZ(), radius + 8.0, 200);
+
+        for (int i = 0; i < n; i++) {
+            double r = 1.7 * Math.sqrt(i + (n == 1 ? 0.0 : 0.5));
+            double a = i * 2.399963;
+            double tx = cx + r * Math.cos(a);
+            double tz = cz + r * Math.sin(a);
+            int ground = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(tx), (int)Math.floor(tz));
+            double fall = Math.max(1.0, start.y - ground);
+            double vy = -1.2;
+            double y = 0.0;
+            double reach = 0.0;
+            double h = 1.0;
+
+            for (int t = 0; t < 200 && y > -fall; t++) {
+                vy = (vy - 0.03) * 0.99;
+                h *= 0.99;
+                y += vy;
+                reach += h;
+            }
+
+            double vx = (tx - cx) / Math.max(1.0, reach);
+            double vz = (tz - cz) / Math.max(1.0, reach);
+            ThrownEnderpearl pearl = new ThrownEnderpearl(EntityTypes.ENDER_PEARL, level);
+            pearl.setPos(start.x, start.y, start.z);
+            pearl.setDeltaMovement(vx, -1.2, vz);
+            pearl.addTag("solsmod_pearl_drop");
+            PearlDrop.Target who = targets.get(i);
+            if (who.player() != null) {
+                pearl.addTag("solsmod_pd:" + who.player().getUUID());
+            } else {
+                pearl.addTag("solsmod_pd_npc:" + who.npc().id());
+                String name = who.npc().name().isEmpty() ? "NPC " + (allSlots.indexOf(who.npc()) + 1) : who.npc().name();
+                pearl.addTag("solsmod_pd_name:" + name + (who.npc().name().isEmpty() ? "|default" : "|skin"));
+                pearl.addTag(blockTag);
+                pearl.addTag("solsmod_pd_owner:" + ownerId);
+                if (fresh) {
+                    pearl.addTag("solsmod_pd_fresh");
+                }
+            }
+
+            level.addFreshEntity(pearl);
+        }
+
+        level.playSound(null, start.x, start.y, start.z, SoundEvents.ENDER_PEARL_THROW, SoundSource.PLAYERS, 1.5F, 0.6F);
+    }
+
+    public static void land(ThrownEnderpearl pearl, HitResult hit) {
+        if (pearl.level() instanceof ServerLevel level) {
+            UUID var13 = null;
+            String npcId = null;
+            String npcName = null;
+            String blockTag = null;
+            boolean fresh = pearl.entityTags().contains("solsmod_pd_fresh");
+            String ownerTag = pearl.entityTags().stream().filter(t -> t.startsWith("solsmod_pd_owner:")).findFirst().orElse(null);
+
+            for (String t : pearl.entityTags()) {
+                if (t.startsWith("solsmod_pd:")) {
+                    try {
+                        var13 = UUID.fromString(t.substring("solsmod_pd:".length()));
+                    } catch (IllegalArgumentException var12) {
+                    }
+                } else if (t.startsWith("solsmod_pd_npc:")) {
+                    npcId = t.substring("solsmod_pd_npc:".length());
+                } else if (t.startsWith("solsmod_pd_name:")) {
+                    npcName = t.substring("solsmod_pd_name:".length());
+                } else if (t.startsWith("solsmod_pd_block:")) {
+                    blockTag = t;
+                }
+            }
+
+            Vec3 at = landingSpot(level, pearl, hit);
+            pearl.discard();
+            if (npcId != null && npcName != null) {
+                Mannequin spawned = spawnNpc(level, at, npcId, npcName, blockTag, fresh);
+                if (ownerTag != null) {
+                    spawned.addTag(ownerTag);
+                }
+
+                level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
+            } else if (var13 != null) {
+                ServerPlayer member = level.getServer().getPlayerList().getPlayer(var13);
+                if (member != null && member.isAlive()) {
+                    member.stopRiding();
+                    member.teleport(new TeleportTransition(level, at, Vec3.ZERO, member.getYRot(), member.getXRot(), Set.of(), TeleportTransition.DO_NOTHING));
+                    member.resetFallDistance();
+                    level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
+                }
+            }
+        }
+    }
+
+    private static Vec3 landingSpot(ServerLevel level, ThrownEnderpearl pearl, HitResult hit) {
+        Vec3 at = pearl.position();
+        if (hit instanceof BlockHitResult bh && hit.getType() == Type.BLOCK) {
+            Vec3 loc = bh.getLocation();
+
+            at = switch (bh.getDirection()) {
+                case UP -> loc;
+                case DOWN -> loc.subtract(0.0, 1.85, 0.0);
+                default -> loc.add(bh.getDirection().getStepX() * 0.31, -0.5, bh.getDirection().getStepZ() * 0.31);
+            };
+        }
+
+        if (fits(level, at)) {
+            return at;
+        } else {
+            for (int up = 1; up <= 16; up++) {
+                Vec3 p = at.add(0.0, up * 0.5, 0.0);
+                if (fits(level, p)) {
+                    return p;
+                }
+            }
+
+            for (int r = 1; r <= 3; r++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    for (int dz = -r; dz <= r; dz++) {
+                        for (int upx = 0; upx <= 6; upx++) {
+                            Vec3 p = new Vec3(Math.floor(at.x) + dx + 0.5, Math.floor(at.y) + upx, Math.floor(at.z) + dz + 0.5);
+                            if (fits(level, p) && !level.noCollision(new AABB(p.x - 0.3, p.y - 0.1, p.z - 0.3, p.x + 0.3, p.y, p.z + 0.3))) {
+                                return p;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return at;
+        }
+    }
+
+    private static boolean fits(ServerLevel level, Vec3 feet) {
+        return level.noCollision(new AABB(feet.x - 0.3, feet.y + 0.01, feet.z - 0.3, feet.x + 0.3, feet.y + 1.8, feet.z + 0.3));
+    }
+
+    public static String blockTag(ServerLevel level, BlockPos pos) {
+        return "solsmod_pd_block:" + level.dimension().identifier() + "|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ();
+    }
+
+    private static Mannequin spawnNpc(ServerLevel level, Vec3 at, String slotId, String nameTag, String blockTag, boolean fresh) {
+        int bar = nameTag.lastIndexOf(124);
+        String name = bar < 0 ? nameTag : nameTag.substring(0, bar);
+        boolean skin = bar >= 0 && nameTag.substring(bar + 1).equals("skin");
+        Mannequin npc = new Mannequin(EntityTypes.MANNEQUIN, level);
+        npc.setCustomName(Component.literal(name));
+        npc.setCustomNameVisible(true);
+        if (skin && name.matches("[A-Za-z0-9_]{1,16}")) {
+            npc.setComponent(DataComponents.PROFILE, ResolvableProfile.createUnresolved(name));
+        }
+
+        float yaw = level.getRandom().nextFloat() * 360.0F;
+        npc.snapTo(at.x, at.y, at.z, yaw, 0.0F);
+        npc.setYHeadRot(yaw);
+        npc.setYBodyRot(yaw);
+        npc.addTag("solsmod_npc");
+        if (fresh) {
+            npc.addTag("solsmod_pd_fresh");
+        }
+
+        if (blockTag != null && blockFromTag(level, blockTag) instanceof PearlDropBlockEntity be) {
+            for (int i = 0; i < NpcGearMenu.SLOTS.length; i++) {
+                ItemStack g = be.getGear().get(i);
+                if (!g.isEmpty()) {
+                    npc.setItemSlot(NpcGearMenu.SLOTS[i], g.copy());
+                }
+            }
+
+            NpcInventory.set(npc, be.getInventory());
+        }
+
+        npc.addTag("solsmod_pd_npc:" + slotId);
+        if (blockTag != null) {
+            npc.addTag(blockTag);
+        }
+
+        level.addFreshEntity(npc);
+        return npc;
+    }
+
+    private static BlockEntity blockFromTag(ServerLevel any, String blockTag) {
+        try {
+            String[] parts = blockTag.substring("solsmod_pd_block:".length()).split("\\|");
+            ServerLevel bl = any.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(parts[0])));
+            BlockPos pos = new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
+            if (bl == null) {
+                return null;
+            } else {
+                bl.getChunk(pos);
+                return bl.getBlockEntity(pos);
+            }
+        } catch (RuntimeException var5) {
+            return null;
+        }
+    }
+
+    private static void onNpcDeath(Mannequin npc, ServerLevel level) {
+        MinecraftServer server = level.getServer();
+        OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
+        Component message = DEATH_MESSAGES.remove(npc.getUUID());
+        tell(npc, level, message != null ? message : npc.getCombatTracker().getDeathMessage());
+
+        for (EquipmentSlot slot : NpcGearMenu.SLOTS) {
+            ItemStack worn = npc.getItemBySlot(slot);
+            if (!worn.isEmpty() && !config.isNpcDropItems()) {
+                npc.setItemSlot(slot, ItemStack.EMPTY);
+            } else if (!worn.isEmpty()) {
+                npc.spawnAtLocation(level, worn.copy());
+                npc.setItemSlot(slot, ItemStack.EMPTY);
+            }
+        }
+
+        List<ItemStack> carried = NpcInventory.of(npc);
+
+        for (int i = 0; i < carried.size(); i++) {
+            if (!carried.get(i).isEmpty() && config.isNpcDropItems()) {
+                npc.spawnAtLocation(level, carried.get(i).copy());
+            }
+
+            carried.set(i, ItemStack.EMPTY);
+        }
+
+        DeathBanHandler.playDeathSound(npc);
+        if (config.isDeathBanEnabled()) {
+            if (npc.entityTags().contains("solsmod_pd_fresh")) {
+                sayLeft(npc, level, config);
+            } else {
+                UUID slotx = null;
+
+                for (String t : npc.entityTags()) {
+                    if (t.startsWith("solsmod_pd_npc:")) {
+                        try {
+                            slotx = UUID.fromString(t.substring("solsmod_pd_npc:".length()));
+                        } catch (IllegalArgumentException var12) {
+                        }
+                    }
+                }
+
+                if (slotx != null) {
+                    NpcBanData bans = NpcBanData.get(server);
+                    int deaths = bans.addDeath(slotx);
+                    if (deaths >= config.getDeathsUntilBan()) {
+                        String duration = config.getBanDuration();
+                        if (duration.equals("-2")) {
+                            bans.resetDeaths(slotx);
+                        } else {
+                            long ms = config.parseBanDurationToMillis(duration);
+                            bans.ban(slotx, ms > 0L ? Instant.now().plusMillis(ms).toEpochMilli() : -1L);
+                        }
+
+                        sayLeft(npc, level, config);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void sayLeft(final Mannequin npc, final ServerLevel level, OrbitalStrikeConfig config) {
+        final Component left = Component.translatable("multiplayer.player.left", npc.getDisplayName()).withStyle(ChatFormatting.YELLOW);
+        OrbitalStrikeWemmbuMod.DELAYS.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                level.getServer().execute(() -> PearlDrop.tell(npc, level, left));
+            }
+        }, Math.max(100L, config.getBanDelay() * 1000L));
+    }
+
+    private static void tell(LivingEntity npc, ServerLevel level, Component message) {
+        OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
+        if (config.isProximityMessagesEnabled()) {
+            for (ServerPlayer p : level.players()) {
+                if (p.position().distanceTo(npc.position()) <= config.getProximityRange()) {
+                    p.sendSystemMessage(message);
+                }
+            }
+        } else {
+            level.getServer().getPlayerList().broadcastSystemMessage(message, false);
+        }
+    }
+
+    private PearlDrop() {
+    }
+
+    private record Target(Entity player, PearlDropBlockEntity.NpcSlot npc) {
+    }
+}

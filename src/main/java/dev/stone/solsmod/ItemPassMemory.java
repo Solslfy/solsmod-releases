@@ -1,0 +1,78 @@
+package dev.stone.solsmod;
+
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.Container;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+
+public interface ItemPassMemory {
+    int HOLD = 8;
+    int BLINK = 4;
+
+    long solsmod$lastHad();
+
+    void solsmod$setLastHad(long var1);
+
+    long solsmod$blinkUntil();
+
+    void solsmod$setBlinkUntil(long var1);
+
+    private static boolean blinkOn() {
+        return OrbitalStrikeWemmbuMod.getConfig().isHopperBlink();
+    }
+
+    static void tick(Level level, BlockPos pos, BlockState state, Container c, ItemPassMemory mem) {
+        long now = level.getGameTime();
+        if (mem.solsmod$blinkUntil() >= 0L && now >= mem.solsmod$blinkUntil()) {
+            mem.solsmod$setBlinkUntil(-1L);
+            level.updateNeighbourForOutputSignal(pos, state.getBlock());
+        }
+
+        if (!c.isEmpty()) {
+            long last = mem.solsmod$lastHad();
+            if (blinkOn()
+                && OrbitalStrikeWemmbuMod.getConfig().isFastHoppers()
+                && last >= 0L
+                && now - last > 1L
+                && now - last < 8L
+                && mem.solsmod$blinkUntil() < 0L) {
+                mem.solsmod$setBlinkUntil(now + 4L);
+                mem.solsmod$setLastHad(now + 4L);
+                level.updateNeighbourForOutputSignal(pos, state.getBlock());
+                return;
+            }
+
+            if (last <= now) {
+                mem.solsmod$setLastHad(now);
+            }
+        } else if (mem.solsmod$lastHad() >= 0L && now - mem.solsmod$lastHad() >= 8L) {
+            mem.solsmod$setLastHad(-1L);
+            level.updateNeighbourForOutputSignal(pos, state.getBlock());
+        }
+    }
+
+    static void afterMove(Level level, Container c, ItemPassMemory mem) {
+        if (!c.isEmpty() && mem.solsmod$lastHad() <= level.getGameTime()) {
+            mem.solsmod$setLastHad(level.getGameTime());
+        }
+    }
+
+    static int signal(Level level, int real, Object be) {
+        if (be instanceof ItemPassMemory m
+            && m.solsmod$blinkUntil() >= 0L
+            && level.getGameTime() < m.solsmod$blinkUntil()
+            && OrbitalStrikeWemmbuMod.getConfig().isFastHoppers()) {
+            return 0;
+        } else {
+            return real == 0
+                    && be instanceof ItemPassMemory mem
+                    && mem.solsmod$lastHad() >= 0L
+                    && level.getGameTime() - mem.solsmod$lastHad() < 8L
+                    && level.getGameTime() - mem.solsmod$lastHad() > -8L
+                    && OrbitalStrikeWemmbuMod.getConfig().isFastHoppers()
+                ? 1
+                : real;
+        }
+    }
+}

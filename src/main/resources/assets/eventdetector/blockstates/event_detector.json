@@ -1,0 +1,28 @@
+{
+  "variants": {
+    "mode=none,powered=false": {
+      "model": "eventdetector:block/event_detector_none"
+    },
+    "mode=none,powered=true": {
+      "model": "eventdetector:block/event_detector_none"
+    },
+    "mode=totem,powered=false": {
+      "model": "eventdetector:block/event_detector_totem"
+    },
+    "mode=totem,powered=true": {
+      "model": "eventdetector:block/event_detector_totem"
+    },
+    "mode=goat_horn,powered=false": {
+      "model": "eventdetector:block/event_detector_goat_horn"
+    },
+    "mode=goat_horn,powered=true": {
+      "model": "eventdetector:block/event_detector_goat_horn"
+    },
+    "mode=fishing_rod,powered=false": {
+      "model": "eventdetector:block/event_detector_fishing_rod"
+    },
+    "mode=fishing_rod,powered=true": {
+      "model": "eventdetector:block/event_detector_fishing_rod"
+    }
+  }
+}
