@@ -32,6 +32,14 @@ import net.minecraft.world.phys.Vec3;
 public final class FoxCannon {
     public static final String TAG = "solsmod_fox";
     public static final String OWNER_PREFIX = "solsmod_fox_owner:";
+    /** Tag on wolves from the Orbital Wolf rod. */
+    public static final String WOLF_TAG = "solsmod_wolf";
+
+    /** A fox or wolf from an Orbital rod. */
+    public static boolean isPack(Entity e) {
+        return (e instanceof Fox && e.entityTags().contains(TAG))
+            || (e instanceof net.minecraft.world.entity.animal.wolf.Wolf && e.entityTags().contains(WOLF_TAG));
+    }
 
     public static void register() {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -41,6 +49,10 @@ public final class FoxCannon {
         });
         // never hurt the owner, the owner's NPCs/Assistant, or another fox of the pack
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> {
+            // cannon wolves and foxes never die from entity cramming
+            if (source.is(net.minecraft.world.damagesource.DamageTypes.CRAMMING) && isPack(victim)) {
+                return false;
+            }
             Entity attacker = source.getEntity();
             if (attacker instanceof Fox fox && fox.entityTags().contains(TAG)) {
                 return !friendly(fox, victim);
@@ -117,6 +129,9 @@ public final class FoxCannon {
 
     /** Twice a second: pick targets like a tamed wolf, keep up with the owner, never go after friends. */
     private static void tick(ServerLevel level) {
+        if (level.getGameTime() % 5 == 0) {
+            spread(level);
+        }
         if (level.getGameTime() % 10 != 0) {
             return;
         }
@@ -169,14 +184,66 @@ public final class FoxCannon {
             double d = fox.distanceTo(owner);
             if (target == null || d > 40) {
                 if (d > 40 && !owner.isFallFlying()) {
-                    Vec3 p = owner.position().add((fox.getRandom().nextDouble() - 0.5) * 4, 0, (fox.getRandom().nextDouble() - 0.5) * 4);
+                    Vec3 p = owner.position().add((fox.getRandom().nextDouble() - 0.5) * 8, 0, (fox.getRandom().nextDouble() - 0.5) * 8);
                     fox.teleportTo(p.x, owner.getY(), p.z);
                     fox.getNavigation().stop();
                     fox.setTarget(null);
                 } else if (d > 8) {
-                    fox.getNavigation().moveTo(owner, 1.5);
+                    // each fox heads for its own spot around the owner, so the pack doesn't pile up on one block
+                    long h = fox.getUUID().getLeastSignificantBits();
+                    double a = (h & 0xFFFF) / 65536.0 * Math.PI * 2;
+                    double r = 2.0 + ((h >>> 16) & 0xFF) / 255.0 * 4.0;
+                    fox.getNavigation().moveTo(owner.getX() + Math.cos(a) * r, owner.getY(), owner.getZ() + Math.sin(a) * r, 1.5);
                 }
                 fox.setSitting(false);
+            }
+        }
+    }
+
+    /**
+     * Four times a second: cannon wolves/foxes that are bunched up on the same spot get nudged apart (away from
+     * the others), so they never pile into one block. Crowded ones also walk to a free spot nearby.
+     */
+    private static void spread(ServerLevel level) {
+        for (Entity e : level.getAllEntities()) {
+            if (!(e instanceof Mob mob) || !mob.isAlive() || !isPack(mob) || mob.isPassenger()) {
+                continue;
+            }
+            java.util.List<Mob> near = level.getEntitiesOfClass(Mob.class, mob.getBoundingBox().inflate(0.3, 0.2, 0.3),
+                o -> o != mob && o.isAlive() && isPack(o));
+            if (near.size() < 2) {
+                continue;
+            }
+            double dx = 0, dz = 0;
+            for (Mob o : near) {
+                double ox = mob.getX() - o.getX(), oz = mob.getZ() - o.getZ();
+                double len = Math.sqrt(ox * ox + oz * oz);
+                if (len < 0.05) { // exactly on top of each other: pick a random way out
+                    double a = mob.getRandom().nextDouble() * Math.PI * 2;
+                    ox = Math.cos(a);
+                    oz = Math.sin(a);
+                    len = 1;
+                }
+                dx += ox / len;
+                dz += oz / len;
+            }
+            double len = Math.sqrt(dx * dx + dz * dz);
+            if (len < 1.0E-4) {
+                double a = mob.getRandom().nextDouble() * Math.PI * 2;
+                dx = Math.cos(a);
+                dz = Math.sin(a);
+                len = 1;
+            }
+            dx /= len;
+            dz /= len;
+            double push = Math.min(0.3, 0.08 + 0.03 * near.size());
+            Vec3 v = mob.getDeltaMovement();
+            mob.setDeltaMovement(v.x + dx * push, v.y, v.z + dz * push);
+            mob.hurtMarked = true;
+            // a real pile (4+ on one spot) and not fighting: walk out of it
+            if (near.size() >= 3 && mob.getTarget() == null && mob.onGround()) {
+                double step = 1.5 + mob.getRandom().nextDouble() * 2.0;
+                mob.getNavigation().moveTo(mob.getX() + dx * step, mob.getY(), mob.getZ() + dz * step, 1.2);
             }
         }
     }

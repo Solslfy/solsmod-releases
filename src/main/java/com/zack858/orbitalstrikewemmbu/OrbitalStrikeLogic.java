@@ -274,6 +274,7 @@ public class OrbitalStrikeLogic {
             wolf.setPos(playerX, playerY, playerZ);
             wolf.setOwner(player);
             wolf.setTame(true, true);
+            wolf.addTag(dev.stone.solsmod.FoxCannon.WOLF_TAG);
             ItemStack wolfArmor = new ItemStack(Items.WOLF_ARMOR);
             wolf.setItemSlot(EquipmentSlot.BODY, wolfArmor);
             wolf.addEffect(new MobEffectInstance(MobEffects.SPEED, 3600, 1, false, true));
