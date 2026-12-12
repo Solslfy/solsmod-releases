@@ -277,6 +277,7 @@ public final class SolsCommands {
         );
         give.then(rods("witherstab", "rods", null, 0, 0, (p, n, x) -> OrbitalItems.createWitherStab()));
         give.then(rods("wolf", "rods", "wolves", 1, 500, (p, n, x) -> OrbitalItems.createWolfShot(x == null ? 150 : x)));
+        give.then(rods("fox", "rods", "foxes", 1, 500, (p, n, x) -> OrbitalItems.createFoxShot(x == null ? 150 : x)));
         give.then(rods("railgun", "rods", "arrow_spread", 0, 50, (p, n, x) -> OrbitalItems.createRailgun("straight", x == null ? 1.0 : x.intValue())));
         give.then(
             ((LiteralArgumentBuilder)Commands.literal("stasis").executes(ctx -> giveStasis((CommandSourceStack)ctx.getSource(), 1, null)))

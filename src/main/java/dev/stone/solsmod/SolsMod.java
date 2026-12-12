@@ -317,7 +317,7 @@ public class SolsMod implements ModInitializer {
         new SolsMod.HelpEntry("/withercannon stop", "Stop all wither cannons", SolsMod::canStrike),
         new SolsMod.HelpEntry(
             "/solsmod-give <item>",
-            "stab, nuke, withernuke, witherstab, minecart, portal, wolf, railgun, stasis [rods] [...]; mob <mob> [mobs]; event-detector, wireless-redstone, copycat-panel, copycat-trapdoor, copycat-stairs, pearl-drop [amount]",
+            "stab, nuke, withernuke, witherstab, minecart, portal, wolf, fox, railgun, stasis [rods] [...]; mob <mob> [mobs]; event-detector, wireless-redstone, copycat-panel, copycat-trapdoor, copycat-stairs, pearl-drop [amount]",
             SolsMod::isOp
         ),
         new SolsMod.HelpEntry(
@@ -436,6 +436,7 @@ public class SolsMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        FoxCannon.register();
         CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) -> {
             registerHotbarShuffle(dispatcher);
             registerHelp(dispatcher);

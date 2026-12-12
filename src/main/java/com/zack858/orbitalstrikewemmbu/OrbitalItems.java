@@ -124,6 +124,18 @@ public class OrbitalItems {
         return stack;
     }
 
+    /** The Orbital Fox rod: a pack of foxes with maxed netherite swords that fight for you like wolves. */
+    public static ItemStack createFoxShot(int foxAmount) {
+        ItemStack stack = new ItemStack(Items.FISHING_ROD);
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("Orbital Fox"));
+        stack.set(DataComponents.DAMAGE, stack.getMaxDamage() - 1);
+        CompoundTag nbt = new CompoundTag();
+        nbt.putString("item_uuid", UUID.randomUUID().toString());
+        nbt.putInt("fox_amount", foxAmount);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(nbt));
+        return stack;
+    }
+
     public static ItemStack createWolfShot(int wolfAmount) {
         ItemStack stack = new ItemStack(Items.FISHING_ROD);
         stack.set(DataComponents.CUSTOM_NAME, Component.literal("Orbital Wolf"));
@@ -217,6 +229,7 @@ public class OrbitalItems {
                                     && !itemName.equals("Wither Nuke")
                                     && !itemName.equals("Wither Stab")
                                     && !itemName.equals("Orbital Wolf")
+                                    && !itemName.equals("Orbital Fox")
                                     && !itemName.equals("Orbital Mobs")
                                     && !itemName.equals("Stasis")) {
                                     return InteractionResult.PASS;
@@ -239,6 +252,13 @@ public class OrbitalItems {
 
                                             ServerLevel serverWorld = serverPlayer.level();
                                             switch (itemName) {
+                                                case "Orbital Fox": {
+                                                    int foxAmount = nbt.getInt("fox_amount").orElse(150);
+                                                    int finalFoxAmount = foxAmount <= 0 ? 150 : foxAmount;
+                                                    InteractionResult rodResult = useUpRod(serverPlayer, hand, stack, itemUUID);
+                                                    runAfterRodDelay(serverWorld, () -> dev.stone.solsmod.FoxCannon.summon(serverPlayer, finalFoxAmount));
+                                                    return rodResult;
+                                                }
                                                 case "Orbital Wolf": {
                                                     int wolfAmount = nbt.getInt("wolf_amount").orElse(150);
                                                     int finalWolfAmount = wolfAmount <= 0 ? 150 : wolfAmount;
