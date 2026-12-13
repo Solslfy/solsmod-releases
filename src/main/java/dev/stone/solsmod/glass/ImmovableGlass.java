@@ -44,7 +44,9 @@ public final class ImmovableGlass {
             BuiltInRegistries.ITEM, ik, new BlockItem(b, new net.minecraft.world.item.Item.Properties().setId(ik).useBlockDescriptionPrefix())
         );
         ITEMS.put(id, i);
-        TWIN.put(b, twin);
+        if (twin != null) {
+            TWIN.put(b, twin); // glass only: hides the seam between it and its vanilla twin
+        }
     }
 
     public static void init() {
@@ -57,6 +59,10 @@ public final class ImmovableGlass {
             Block vanilla = BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(c.getName() + "_stained_glass"));
             add("immovable_" + c.getName() + "_stained_glass", vanilla, k -> new ImmovableGlass.ColoredGlass(c, vanilla, props(vanilla, k)));
         }
+
+        // solid blocks pistons can't push or pull (look and break exactly like the vanilla block)
+        add("immovable_white_concrete", null, k -> new Block(props(BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace("white_concrete")), k)));
+        add("immovable_smooth_stone", null, k -> new Block(props(Blocks.SMOOTH_STONE, k)));
     }
 
     static class ClearGlass extends TransparentBlock {

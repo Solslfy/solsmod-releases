@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "redstone",
+  "ingredients": [
+    "minecraft:repeater",
+    "minecraft:redstone_torch",
+    "minecraft:stone"
+  ],
+  "result": {
+    "id": "solsmod:pulse_shortener"
+  }
+}

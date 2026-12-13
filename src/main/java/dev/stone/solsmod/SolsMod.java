@@ -271,6 +271,24 @@ public class SolsMod implements ModInitializer {
         PULSE_CONVERTER_ITEM_KEY,
         new BlockItem(PULSE_CONVERTER, new net.minecraft.world.item.Item.Properties().setId(PULSE_CONVERTER_ITEM_KEY).useBlockDescriptionPrefix())
     );
+    public static final ResourceKey<Block> PULSE_SHORTENER_KEY = ResourceKey.create(
+        Registries.BLOCK, Identifier.fromNamespaceAndPath("solsmod", "pulse_shortener")
+    );
+    public static final ResourceKey<Item> PULSE_SHORTENER_ITEM_KEY = ResourceKey.create(
+        Registries.ITEM, Identifier.fromNamespaceAndPath("solsmod", "pulse_shortener")
+    );
+    public static final Block PULSE_SHORTENER = Registry.register(
+        BuiltInRegistries.BLOCK,
+        PULSE_SHORTENER_KEY,
+        new dev.stone.solsmod.pulse.PulseShortenerBlock(
+            Properties.of().setId(PULSE_SHORTENER_KEY).instabreak().sound(SoundType.STONE).pushReaction(PushReaction.DESTROY)
+        )
+    );
+    public static final Item PULSE_SHORTENER_ITEM = Registry.register(
+        BuiltInRegistries.ITEM,
+        PULSE_SHORTENER_ITEM_KEY,
+        new BlockItem(PULSE_SHORTENER, new net.minecraft.world.item.Item.Properties().setId(PULSE_SHORTENER_ITEM_KEY).useBlockDescriptionPrefix())
+    );
     public static final ResourceKey<Block> PEARL_DROP_KEY = ResourceKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath("solsmod", "pearl_drop"));
     public static final ResourceKey<Item> PEARL_DROP_ITEM_KEY = ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("solsmod", "pearl_drop"));
     public static final Block PEARL_DROP = Registry.register(
@@ -504,6 +522,7 @@ public class SolsMod implements ModInitializer {
             .register(out -> {
                 out.accept(BLOCK_SENSOR_ITEM);
                 out.accept(PULSE_CONVERTER_ITEM);
+                out.accept(PULSE_SHORTENER_ITEM);
                 out.accept(SORTER_HOPPER_ITEM);
                 out.accept(AUTO_DROPPER_ITEM);
                 out.accept(ELDER_GUARDIAN_ITEM);

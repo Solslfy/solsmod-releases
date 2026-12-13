@@ -24,5 +24,8 @@
   "block.solsmod.copycat_stairs": "Copycat Stairs",
   "block.solsmod.sorter_hopper": "Sorter Hopper",
   "block.solsmod.auto_dropper": "Auto Dropper",
-  "block.solsmod.elder_guardian_block": "Elder Guardian Block"
+  "block.solsmod.elder_guardian_block": "Elder Guardian Block",
+  "block.solsmod.pulse_shortener": "Pulse Shortener",
+  "block.solsmod.immovable_white_concrete": "Immovable White Concrete",
+  "block.solsmod.immovable_smooth_stone": "Immovable Smooth Stone"
 }

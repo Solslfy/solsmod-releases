@@ -1,0 +1,124 @@
+{
+  "variants": {
+    "facing=south,length=1,powered=false": {
+      "model": "solsmod:block/pulse_shortener_1_off"
+    },
+    "facing=south,length=1,powered=true": {
+      "model": "solsmod:block/pulse_shortener_1_on"
+    },
+    "facing=south,length=2,powered=false": {
+      "model": "solsmod:block/pulse_shortener_2_off"
+    },
+    "facing=south,length=2,powered=true": {
+      "model": "solsmod:block/pulse_shortener_2_on"
+    },
+    "facing=south,length=3,powered=false": {
+      "model": "solsmod:block/pulse_shortener_3_off"
+    },
+    "facing=south,length=3,powered=true": {
+      "model": "solsmod:block/pulse_shortener_3_on"
+    },
+    "facing=south,length=4,powered=false": {
+      "model": "solsmod:block/pulse_shortener_4_off"
+    },
+    "facing=south,length=4,powered=true": {
+      "model": "solsmod:block/pulse_shortener_4_on"
+    },
+    "facing=west,length=1,powered=false": {
+      "model": "solsmod:block/pulse_shortener_1_off",
+      "y": 90
+    },
+    "facing=west,length=1,powered=true": {
+      "model": "solsmod:block/pulse_shortener_1_on",
+      "y": 90
+    },
+    "facing=west,length=2,powered=false": {
+      "model": "solsmod:block/pulse_shortener_2_off",
+      "y": 90
+    },
+    "facing=west,length=2,powered=true": {
+      "model": "solsmod:block/pulse_shortener_2_on",
+      "y": 90
+    },
+    "facing=west,length=3,powered=false": {
+      "model": "solsmod:block/pulse_shortener_3_off",
+      "y": 90
+    },
+    "facing=west,length=3,powered=true": {
+      "model": "solsmod:block/pulse_shortener_3_on",
+      "y": 90
+    },
+    "facing=west,length=4,powered=false": {
+      "model": "solsmod:block/pulse_shortener_4_off",
+      "y": 90
+    },
+    "facing=west,length=4,powered=true": {
+      "model": "solsmod:block/pulse_shortener_4_on",
+      "y": 90
+    },
+    "facing=north,length=1,powered=false": {
+      "model": "solsmod:block/pulse_shortener_1_off",
+      "y": 180
+    },
+    "facing=north,length=1,powered=true": {
+      "model": "solsmod:block/pulse_shortener_1_on",
+      "y": 180
+    },
+    "facing=north,length=2,powered=false": {
+      "model": "solsmod:block/pulse_shortener_2_off",
+      "y": 180
+    },
+    "facing=north,length=2,powered=true": {
+      "model": "solsmod:block/pulse_shortener_2_on",
+      "y": 180
+    },
+    "facing=north,length=3,powered=false": {
+      "model": "solsmod:block/pulse_shortener_3_off",
+      "y": 180
+    },
+    "facing=north,length=3,powered=true": {
+      "model": "solsmod:block/pulse_shortener_3_on",
+      "y": 180
+    },
+    "facing=north,length=4,powered=false": {
+      "model": "solsmod:block/pulse_shortener_4_off",
+      "y": 180
+    },
+    "facing=north,length=4,powered=true": {
+      "model": "solsmod:block/pulse_shortener_4_on",
+      "y": 180
+    },
+    "facing=east,length=1,powered=false": {
+      "model": "solsmod:block/pulse_shortener_1_off",
+      "y": 270
+    },
+    "facing=east,length=1,powered=true": {
+      "model": "solsmod:block/pulse_shortener_1_on",
+      "y": 270
+    },
+    "facing=east,length=2,powered=false": {
+      "model": "solsmod:block/pulse_shortener_2_off",
+      "y": 270
+    },
+    "facing=east,length=2,powered=true": {
+      "model": "solsmod:block/pulse_shortener_2_on",
+      "y": 270
+    },
+    "facing=east,length=3,powered=false": {
+      "model": "solsmod:block/pulse_shortener_3_off",
+      "y": 270
+    },
+    "facing=east,length=3,powered=true": {
+      "model": "solsmod:block/pulse_shortener_3_on",
+      "y": 270
+    },
+    "facing=east,length=4,powered=false": {
+      "model": "solsmod:block/pulse_shortener_4_off",
+      "y": 270
+    },
+    "facing=east,length=4,powered=true": {
+      "model": "solsmod:block/pulse_shortener_4_on",
+      "y": 270
+    }
+  }
+}
