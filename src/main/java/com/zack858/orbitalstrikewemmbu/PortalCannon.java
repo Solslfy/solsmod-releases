@@ -167,9 +167,10 @@ public final class PortalCannon {
             double out = 1.2 * side;
             double across = (RANDOM.nextDouble() - 0.5) * 1.6;
             double y = p.center().y + (RANDOM.nextDouble() - 0.5) * 2.0;
-            double speedOut = (0.35 + RANDOM.nextDouble() * 0.5) * side;
-            double speedAcross = (RANDOM.nextDouble() - 0.5) * 0.6;
-            double up = 0.4 + RANDOM.nextDouble() * 0.5;
+            // about 3x faster than before (vanilla capped carts at 0.4 sideways; PortalCartSpeedMixin lifts that)
+            double speedOut = (0.9 + RANDOM.nextDouble() * 0.6) * side;
+            double speedAcross = (RANDOM.nextDouble() - 0.5) * 0.9;
+            double up = 0.45 + RANDOM.nextDouble() * 0.45;
             Vec3 pos;
             Vec3 vel;
             if (p.axis() == Axis.X) {
@@ -182,6 +183,7 @@ public final class PortalCannon {
 
             cart.snapTo(pos.x, pos.y, pos.z, RANDOM.nextFloat() * 360.0F, 0.0F);
             cart.setDeltaMovement(vel);
+            cart.addTag("solsmod_portal_cart");
             p.level().addFreshEntity(cart);
             if (RANDOM.nextInt(3) == 0) {
                 p.level().playSound(null, pos.x, pos.y, pos.z, SoundEvents.PORTAL_TRAVEL, SoundSource.BLOCKS, 0.15F, 1.6F);

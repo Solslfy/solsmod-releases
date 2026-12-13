@@ -329,19 +329,24 @@ public final class NpcBuild {
                 BlockStateProperties.DOUBLE_BLOCK_HALF, half == DoubleBlockHalf.LOWER ? DoubleBlockHalf.UPPER : DoubleBlockHalf.LOWER
             );
             level.setBlock(t.pos(), st, 18);
+            NpcPath.changed(t.pos());
             level.setBlock(other, otherState, 18);
+            NpcPath.changed(other);
             plan.tasks.removeIf(o -> o != t && o.pos().equals(other));
         } else if (st.getBlock() instanceof BedBlock) {
             BedPart part = st.getValue(BedBlock.PART);
             Direction facing = st.getValue(BedBlock.FACING);
             BlockPos other = part == BedPart.FOOT ? t.pos().relative(facing) : t.pos().relative(facing.getOpposite());
             level.setBlock(t.pos(), st, 18);
+            NpcPath.changed(t.pos());
             level.setBlock(other, st.setValue(BedBlock.PART, part == BedPart.FOOT ? BedPart.HEAD : BedPart.FOOT), 18);
+            NpcPath.changed(other);
             plan.tasks.removeIf(o -> o != t && o.pos().equals(other));
         } else {
             level.setBlockAndUpdate(
                 t.pos(), !isConnecting(st) && !(st.getBlock() instanceof FenceGateBlock) ? st : Block.updateFromNeighbourShapes(st, level, t.pos())
             );
+            NpcPath.changed(t.pos());
         }
     }
 

@@ -1,6 +1,10 @@
 package dev.stone.solsmod;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import net.minecraft.util.Mth;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.Registry;
@@ -135,10 +139,8 @@ public final class FoxCannon {
         if (level.getGameTime() % 10 != 0) {
             return;
         }
-        for (Entity e : level.getAllEntities()) {
-            if (!(e instanceof Fox fox) || !fox.isAlive() || !fox.entityTags().contains(TAG)) {
-                continue;
-            }
+        java.util.Map<UUID, java.util.Optional<Mob>> attackers = new java.util.HashMap<>();
+        for (Fox fox : level.getEntities(EntityTypes.FOX, f -> f.isAlive() && f.entityTags().contains(TAG))) { // by type: no scan of every entity
             UUID id = ownerOf(fox);
             ServerPlayer owner = id == null ? null : level.getServer().getPlayerList().getPlayer(id);
             LivingEntity target = fox.getTarget();
@@ -163,11 +165,17 @@ public final class FoxCannon {
                 want = by;
             }
             if (want == null && target == null) {
-                for (Mob m : level.getEntitiesOfClass(Mob.class, owner.getBoundingBox().inflate(16), m -> m instanceof Enemy && m.isAlive())) {
-                    if (m.getTarget() == owner) {
-                        want = m;
-                        break;
+                // one search per owner per check, shared by the whole pack (was one per fox)
+                java.util.Optional<Mob> attacker = attackers.computeIfAbsent(owner.getUUID(), k -> {
+                    for (Mob m : level.getEntitiesOfClass(Mob.class, owner.getBoundingBox().inflate(16), m -> m instanceof Enemy && m.isAlive())) {
+                        if (m.getTarget() == owner) {
+                            return java.util.Optional.of(m);
+                        }
                     }
+                    return java.util.Optional.empty();
+                });
+                if (attacker.isPresent()) {
+                    want = attacker.get();
                 }
             }
             // no wandering off to hunt chickens/rabbits by itself: only animals its owner went after
@@ -205,12 +213,36 @@ public final class FoxCannon {
      * the others), so they never pile into one block. Crowded ones also walk to a free spot nearby.
      */
     private static void spread(ServerLevel level) {
-        for (Entity e : level.getAllEntities()) {
-            if (!(e instanceof Mob mob) || !mob.isAlive() || !isPack(mob) || mob.isPassenger()) {
-                continue;
+        // only the cannon animals, bucketed into 1x1 cells, so finding neighbours doesn't query the world per animal
+        List<Mob> pack = new ArrayList<>();
+        pack.addAll(level.getEntities(EntityTypes.FOX, f -> f.isAlive() && f.entityTags().contains(TAG) && !f.isPassenger()));
+        pack.addAll(level.getEntities(EntityTypes.WOLF, w -> w.isAlive() && w.entityTags().contains(WOLF_TAG) && !w.isPassenger()));
+        if (pack.size() < 3) {
+            return;
+        }
+        Long2ObjectOpenHashMap<List<Mob>> cells = new Long2ObjectOpenHashMap<>();
+        for (Mob m : pack) {
+            cells.computeIfAbsent(cell(Mth.floor(m.getX()), Mth.floor(m.getZ())), k -> new ArrayList<>(4)).add(m);
+        }
+        List<Mob> near = new ArrayList<>();
+        for (Mob mob : pack) {
+            near.clear();
+            int cx = Mth.floor(mob.getX());
+            int cz = Mth.floor(mob.getZ());
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    List<Mob> list = cells.get(cell(cx + dx, cz + dz));
+                    if (list == null) {
+                        continue;
+                    }
+                    for (Mob o : list) {
+                        // same test as before: bounding boxes within 0.3 sideways / 0.2 up and down
+                        if (o != mob && o.getBoundingBox().intersects(mob.getBoundingBox().inflate(0.3, 0.2, 0.3))) {
+                            near.add(o);
+                        }
+                    }
+                }
             }
-            java.util.List<Mob> near = level.getEntitiesOfClass(Mob.class, mob.getBoundingBox().inflate(0.3, 0.2, 0.3),
-                o -> o != mob && o.isAlive() && isPack(o));
             if (near.size() < 2) {
                 continue;
             }
@@ -246,6 +278,10 @@ public final class FoxCannon {
                 mob.getNavigation().moveTo(mob.getX() + dx * step, mob.getY(), mob.getZ() + dz * step, 1.2);
             }
         }
+    }
+
+    private static long cell(int x, int z) {
+        return ((long) x & 0xFFFFFFFFL) | ((long) z << 32);
     }
 
     private FoxCannon() {

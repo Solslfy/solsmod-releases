@@ -355,6 +355,15 @@ public final class NpcBrain {
     }
 
     private static void tick(ServerLevel level) {
+        NpcPath.beginTick();
+        try {
+            tickNpcs(level);
+        } finally {
+            NpcPath.endTick();
+        }
+    }
+
+    private static void tickNpcs(ServerLevel level) {
         pathBudget = 12;
         NpcPath.nodesLeft = 5000;
         ATTACKERS.clear();
@@ -624,6 +633,7 @@ public final class NpcBrain {
                 if (!st.canBeReplaced() && !NpcBuild.isBuildBlock(q)) {
                     if (level.getEntitiesOfClass(LivingEntity.class, new AABB(q).inflate(3.0)).isEmpty()) {
                         level.destroyBlock(q, false);
+                        NpcPath.changed(q);
                         NpcInventory.add(npc, new ItemStack(st.getBlock().asItem()));
                         it.remove();
                         done++;
@@ -653,6 +663,7 @@ public final class NpcBrain {
 
                     if (st.is(BlockTags.FENCE_GATES) && !st.getValue(FenceGateBlock.OPEN)) {
                         level.setBlockAndUpdate(q, st.setValue(FenceGateBlock.OPEN, true));
+                        NpcPath.changed(q);
                         level.playSound(null, q, SoundEvents.FENCE_GATE_OPEN, SoundSource.BLOCKS, 1.0F, 1.0F);
                         npc.swing(InteractionHand.MAIN_HAND, true);
                         return;
@@ -1645,6 +1656,7 @@ public final class NpcBrain {
                 if (!st.isAir()) {
                     NpcInventory.add(npc, new ItemStack(st.getBlock().asItem()));
                     level.setBlockAndUpdate(sc, Blocks.AIR.defaultBlockState());
+                    NpcPath.changed(sc);
                 }
             }
 
@@ -1784,6 +1796,7 @@ public final class NpcBrain {
                                 level.playSound(null, t.pos(), t.state().getSoundType().getPlaceSound(), SoundSource.BLOCKS, 1.0F, 0.9F);
                             } else if (!level.getBlockState(t.pos()).isAir()) {
                                 level.destroyBlock(t.pos(), true, npc);
+                                NpcPath.changed(t.pos());
                             }
 
                             finishTask(plan, s);
@@ -1919,6 +1932,7 @@ public final class NpcBrain {
                         npc.swing(InteractionHand.MAIN_HAND, true);
                     } else if (!level.getBlockState(t.pos()).isAir()) {
                         level.destroyBlock(t.pos(), true, npc);
+                        NpcPath.changed(t.pos());
                     }
 
                     long stuckSince = plan.lastProgress;
@@ -2709,6 +2723,7 @@ public final class NpcBrain {
             if (!block.isEmpty() && block.getItem() instanceof BlockItem bi) {
                 BlockState var15 = bi.getBlock().defaultBlockState();
                 level.setBlockAndUpdate(pos, var15);
+                NpcPath.changed(pos);
                 npc.swing(InteractionHand.MAIN_HAND, true);
                 SoundType sound = var15.getSoundType();
                 level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS, 1.0F, 0.9F);
@@ -2764,6 +2779,7 @@ public final class NpcBrain {
                     ? Block.getDrops(state, level, pos, level.getBlockEntity(pos), npc, tool.isEmpty() ? new ItemStack(Items.IRON_PICKAXE) : tool)
                     : List.of();
                 level.destroyBlock(pos, false, npc);
+                NpcPath.changed(pos);
 
                 for (ItemStack drop : got) {
                     if (keep && s.job != null) {

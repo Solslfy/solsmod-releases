@@ -58,6 +58,9 @@ public final class NpcPath {
     }
 
     public static List<NpcPath.Node> find(Level level, BlockPos start, BlockPos goal, int dig, boolean canPlace) {
+        if (tickCache) { // NpcBrain's tick already caches block info for every search this tick
+            return search(level, start, goal, dig, canPlace);
+        }
         CACHE.clear();
         caching = true;
 
@@ -72,12 +75,74 @@ public final class NpcPath {
         return var5;
     }
 
+    // ---- performance: shared block info for a whole NPC tick + direct chunk access ----
+    private static boolean tickCache;
+    private static Level chunkLevel;
+    private static long chunkKey = Long.MIN_VALUE;
+    private static net.minecraft.world.level.chunk.LevelChunk chunk;
+    private static final it.unimi.dsi.fastutil.objects.Reference2ByteOpenHashMap<BlockState> DANGER = new it.unimi.dsi.fastutil.objects.Reference2ByteOpenHashMap<>();
+    private static final BlockState UNLOADED = Blocks.BARRIER.defaultBlockState();
+
+    /**
+     * Called by NpcBrain at the start of each level tick: every path search and block check during the tick shares
+     * one block-info cache (many NPCs path through the same blocks), cleared again at the end of the tick.
+     */
+    public static void beginTick() {
+        CACHE.clear();
+        DANGER.clear();
+        chunkLevel = null;
+        chunk = null;
+        chunkKey = Long.MIN_VALUE;
+        tickCache = true;
+    }
+
+    public static void endTick() {
+        tickCache = false;
+        CACHE.clear();
+        chunkLevel = null;
+        chunk = null;
+    }
+
+    /** An NPC changed this block: forget what the cache knew about it (and the block above, whose floor it is). */
+    public static void changed(BlockPos p) {
+        CACHE.remove(p.asLong());
+        CACHE.remove(p.above().asLong());
+    }
+
+    /**
+     * Block lookup that skips the chunk-cache lookup on every call (it remembers the last chunk) and never loads or
+     * generates a chunk: blocks in chunks that aren't loaded count as solid walls.
+     */
+    private static BlockState bs(Level level, BlockPos p) {
+        if (!(level instanceof net.minecraft.server.level.ServerLevel sl) || !sl.getServer().isSameThread()) {
+            return level.getBlockState(p);
+        }
+        if (level.isOutsideBuildHeight(p)) {
+            return Blocks.VOID_AIR.defaultBlockState();
+        }
+        int cx = p.getX() >> 4;
+        int cz = p.getZ() >> 4;
+        long key = ((long) cx & 0xFFFFFFFFL) | ((long) cz << 32);
+        if (level != chunkLevel || key != chunkKey) {
+            chunkLevel = level;
+            chunkKey = key;
+            chunk = sl.getChunkSource().getChunkNow(cx, cz);
+        }
+        return chunk == null ? UNLOADED : chunk.getBlockState(p);
+    }
+
+    private static net.minecraft.world.level.material.FluidState fs(Level level, BlockPos p) {
+        return bs(level, p).getFluidState();
+    }
+
     private static List<NpcPath.Node> search(Level level, BlockPos start, BlockPos goal, int dig, boolean canPlace) {
-        Map<BlockPos, Double> g = new HashMap<>();
-        Map<BlockPos, BlockPos> from = new HashMap<>();
-        Map<BlockPos, NpcPath.Move> how = new HashMap<>();
+        // long-keyed maps: much cheaper than HashMap<BlockPos, ...> for thousands of nodes
+        Long2DoubleOpenHashMap g = new Long2DoubleOpenHashMap();
+        g.defaultReturnValue(Double.NaN);
+        Long2LongOpenHashMap from = new Long2LongOpenHashMap();
+        it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<NpcPath.Move> how = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
         PriorityQueue<NpcPath.Open> open = new PriorityQueue<>((a, b) -> Double.compare(a.f, b.f));
-        g.put(start, 0.0);
+        g.put(start.asLong(), 0.0);
         open.add(new NpcPath.Open(start, h(start, goal)));
         BlockPos best = start;
         double bestH = h(start, goal);
@@ -87,7 +152,7 @@ public final class NpcPath {
         while (!open.isEmpty() && expanded < limit) {
             NpcPath.Open cur = open.poll();
             BlockPos p = cur.pos;
-            double gp = g.get(p);
+            double gp = g.get(p.asLong());
             if (!(cur.f > gp + h(p, goal) + 1.0E-6)) {
                 expanded++;
                 double hp = h(p, goal);
@@ -101,7 +166,7 @@ public final class NpcPath {
                     break;
                 }
 
-                NpcPath.Move came = how.get(p);
+                NpcPath.Move came = how.get(p.asLong());
                 boolean placedFloor = came == NpcPath.Move.PILLAR || came == NpcPath.Move.BRIDGE;
                 List<NpcPath.Step> steps = (List<NpcPath.Step>)(placedFloor && dig > 0 ? new ArrayList<>() : neighbors(level, p));
                 if (dig > 0) {
@@ -120,11 +185,12 @@ public final class NpcPath {
                     BlockPos q = st.pos;
                     if (Math.abs(q.getX() - start.getX()) <= 80 && Math.abs(q.getZ() - start.getZ()) <= 80) {
                         double ng = gp + st.cost;
-                        Double old = g.get(q);
-                        if (old == null || ng < old - 1.0E-6) {
-                            g.put(q, ng);
-                            from.put(q, p);
-                            how.put(q, st.move);
+                        long qk = q.asLong();
+                        double old = g.get(qk);
+                        if (Double.isNaN(old) || ng < old - 1.0E-6) {
+                            g.put(qk, ng);
+                            from.put(qk, p.asLong());
+                            how.put(qk, st.move);
                             open.add(new NpcPath.Open(q, ng + h(q, goal)));
                         }
                     }
@@ -136,8 +202,9 @@ public final class NpcPath {
         lastExhausted = open.isEmpty() && Math.abs(best.getX() - goal.getX()) + Math.abs(best.getZ() - goal.getZ()) > 1;
         List<NpcPath.Node> path = new ArrayList<>();
 
-        for (BlockPos p = best; p != null && !p.equals(start); p = from.get(p)) {
-            path.add(new NpcPath.Node(p, how.get(p)));
+        long startKey = start.asLong();
+        for (long pk = best.asLong(); pk != startKey && from.containsKey(pk) && path.size() < 100000; pk = from.get(pk)) {
+            path.add(new NpcPath.Node(BlockPos.of(pk), how.get(pk)));
         }
 
         Collections.reverse(path);
@@ -298,8 +365,8 @@ public final class NpcPath {
     }
 
     public static boolean breakableAny(Level level, BlockPos p, int dig) {
-        BlockState s = level.getBlockState(p);
-        if (!s.isAir() && level.getFluidState(p).isEmpty()) {
+        BlockState s = bs(level, p);
+        if (!s.isAir() && fs(level, p).isEmpty()) {
             float hardness = s.getDestroySpeed(level, p);
             if (hardness < 0.0F || hardness > 50.0F || s.hasBlockEntity()) {
                 return false;
@@ -339,7 +406,7 @@ public final class NpcPath {
 
     private static boolean dangerousNear(Level level, BlockPos p) {
         for (Direction d : Direction.values()) {
-            if (level.getFluidState(p.relative(d)).is(FluidTags.LAVA) || level.getFluidState(p.above().relative(d)).is(FluidTags.LAVA)) {
+            if (fs(level, p.relative(d)).is(FluidTags.LAVA) || fs(level, p.above().relative(d)).is(FluidTags.LAVA)) {
                 return true;
             }
         }
@@ -352,12 +419,12 @@ public final class NpcPath {
     }
 
     private static int digCost(Level level, BlockPos p) {
-        return passable(level, p) ? 0 : 3 + (int)Math.min(8.0F, level.getBlockState(p).getDestroySpeed(level, p) * 2.0F);
+        return passable(level, p) ? 0 : 3 + (int)Math.min(8.0F, bs(level, p).getDestroySpeed(level, p) * 2.0F);
     }
 
     private static boolean floorOrPlaceable(Level level, BlockPos feet) {
         BlockPos b = feet.below();
-        return !level.getBlockState(b).getCollisionShape(level, b).isEmpty() || level.getBlockState(b).canBeReplaced();
+        return !bs(level, b).getCollisionShape(level, b).isEmpty() || bs(level, b).canBeReplaced();
     }
 
     private static List<NpcPath.Step> digSteps(Level level, BlockPos p, BlockPos goal, int dig, boolean placedFloor, boolean canPlace) {
@@ -369,7 +436,7 @@ public final class NpcPath {
                 int c = digCost(level, q) + digCost(level, q.above());
                 if (solidFloor(level, q)) {
                     out.add(new NpcPath.Step(q, NpcPath.Move.DIG, 1.0 + c));
-                } else if (canPlace && level.getBlockState(q.below()).canBeReplaced() && !water(level, q.below())) {
+                } else if (canPlace && bs(level, q.below()).canBeReplaced() && !water(level, q.below())) {
                     out.add(new NpcPath.Step(q, NpcPath.Move.BRIDGE, 5.5 + c));
                 }
             }
@@ -380,7 +447,7 @@ public final class NpcPath {
                 && clearable(level, up, dig)
                 && clearable(level, up.above(), dig)
                 && clearable(level, p.above(2), dig)
-                && !level.getBlockState(q).getCollisionShape(level, q).isEmpty()) {
+                && !bs(level, q).getCollisionShape(level, q).isEmpty()) {
                 out.add(new NpcPath.Step(up, NpcPath.Move.DIG, 2.0 + digCost(level, up) + digCost(level, up.above()) + digCost(level, p.above(2))));
             }
         }
@@ -388,8 +455,8 @@ public final class NpcPath {
         BlockPos below = p.below();
         if (goal.getY() < p.getY() - 1
             && breakable(level, below, dig)
-            && !level.getBlockState(below.below()).getCollisionShape(level, below.below()).isEmpty()
-            && !level.getFluidState(below.below()).is(FluidTags.LAVA)) {
+            && !bs(level, below.below()).getCollisionShape(level, below.below()).isEmpty()
+            && !fs(level, below.below()).is(FluidTags.LAVA)) {
             out.add(new NpcPath.Step(below, NpcPath.Move.DIG_DOWN, 2.0 + digCost(level, below)));
         }
 
@@ -403,12 +470,12 @@ public final class NpcPath {
     public static boolean safeBelow(Level level, BlockPos p, int depth) {
         for (int k = 0; k <= depth; k++) {
             BlockPos q = p.below(k);
-            if (level.getFluidState(q).is(FluidTags.WATER)) {
+            if (fs(level, q).is(FluidTags.WATER)) {
                 return true;
             }
 
             if (!passable(level, q)) {
-                return !dangerous(level.getBlockState(q)) && !level.getFluidState(q).is(FluidTags.LAVA);
+                return !dangerous(bs(level, q)) && !fs(level, q).is(FluidTags.LAVA);
             }
 
             if (solidFloor(level, q)) {
@@ -429,12 +496,17 @@ public final class NpcPath {
 
     private static boolean solidFloorRaw(Level level, BlockPos p) {
         BlockPos b = p.below();
-        BlockState s = level.getBlockState(b);
-        return dangerous(s) ? false : !s.getCollisionShape(level, b).isEmpty() && s.getCollisionShape(level, b).max(Axis.Y) > 0.5;
+        BlockState s = bs(level, b);
+        if (dangerous(s)) {
+            return false;
+        }
+        net.minecraft.world.phys.shapes.VoxelShape shape = s.getCollisionShape(level, b);
+        return !shape.isEmpty() && shape.max(Axis.Y) > 0.5;
     }
 
     private static byte info(Level level, BlockPos p) {
         long k = p.asLong();
+        boolean caching = NpcPath.caching || tickCache;
         if (caching) {
             byte b = CACHE.get(k);
             if (b != 0) {
@@ -451,7 +523,7 @@ public final class NpcPath {
             b = (byte)(b | 2);
         }
 
-        if (level.getFluidState(p).is(FluidTags.WATER)) {
+        if (fs(level, p).is(FluidTags.WATER)) {
             b = (byte)(b | 4);
         }
 
@@ -467,8 +539,8 @@ public final class NpcPath {
     }
 
     private static boolean passableRaw(Level level, BlockPos p) {
-        BlockState s = level.getBlockState(p);
-        if (dangerous(s) || level.getFluidState(p).is(FluidTags.LAVA)) {
+        BlockState s = bs(level, p);
+        if (dangerous(s) || fs(level, p).is(FluidTags.LAVA)) {
             return false;
         } else {
             return !s.is(BlockTags.WOODEN_DOORS) && !s.is(BlockTags.FENCE_GATES) ? s.getCollisionShape(level, p).isEmpty() || s.is(BlockTags.CLIMBABLE) : true;
@@ -476,6 +548,16 @@ public final class NpcPath {
     }
 
     private static boolean dangerous(BlockState s) {
+        byte known = DANGER.getOrDefault(s, (byte) 0);
+        if (known != 0) {
+            return known == 2;
+        }
+        boolean d = dangerousRaw(s);
+        DANGER.put(s, (byte) (d ? 2 : 1));
+        return d;
+    }
+
+    private static boolean dangerousRaw(BlockState s) {
         return s.is(Blocks.LAVA)
             || s.is(BlockTags.FIRE)
             || s.is(Blocks.MAGMA_BLOCK)
@@ -494,7 +576,7 @@ public final class NpcPath {
     }
 
     private static boolean climbable(Level level, BlockPos p) {
-        return level.getBlockState(p).is(BlockTags.CLIMBABLE);
+        return bs(level, p).is(BlockTags.CLIMBABLE);
     }
 
     private NpcPath() {
@@ -526,7 +608,10 @@ public final class NpcPath {
         }
 
         public void grow(int n) {
-            NpcPath.CACHE.clear();
+            boolean shared = NpcPath.tickCache;
+            if (!shared) {
+                NpcPath.CACHE.clear();
+            }
             NpcPath.caching = true;
 
             try {
@@ -573,7 +658,9 @@ public final class NpcPath {
                 }
             } finally {
                 NpcPath.caching = false;
-                NpcPath.CACHE.clear();
+                if (!shared) {
+                    NpcPath.CACHE.clear();
+                }
             }
         }
 
