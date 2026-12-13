@@ -530,6 +530,7 @@ public class SolsMod implements ModInitializer {
         NpcInventory.init();
         NpcBrain.register();
         dev.stone.solsmod.pearl.PortalDrop.register();
+        SoundRange.register();
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> HotbarShuffle.clearAll());
         ServerPlayConnectionEvents.JOIN
             .register(
