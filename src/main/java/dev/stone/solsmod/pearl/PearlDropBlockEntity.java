@@ -22,6 +22,18 @@ public class PearlDropBlockEntity extends BlockEntity {
     private final List<ItemStack> gear = new ArrayList<>(Collections.nCopies(6, ItemStack.EMPTY));
     private final List<ItemStack> inventory = new ArrayList<>(Collections.nCopies(36, ItemStack.EMPTY));
 
+    /** Portal drop: everyone comes flying out of nether portals instead of falling as pearls. Off by default. */
+    private boolean portalDrop;
+
+    public boolean isPortalDrop() {
+        return this.portalDrop;
+    }
+
+    public void setPortalDrop(boolean on) {
+        this.portalDrop = on;
+        this.setChanged();
+    }
+
     public List<ItemStack> getInventory() {
         return this.inventory;
     }
@@ -97,6 +109,7 @@ public class PearlDropBlockEntity extends BlockEntity {
             this.gear.set(i, i < saved.size() ? saved.get(i) : ItemStack.EMPTY);
         }
 
+        this.portalDrop = input.getBooleanOr("portal_drop", false);
         List<ItemStack> inv = input.<List<ItemStack>>read("inventory", ItemStack.OPTIONAL_CODEC.listOf()).orElse(List.of());
 
         for (int i = 0; i < 36; i++) {
@@ -117,6 +130,7 @@ public class PearlDropBlockEntity extends BlockEntity {
         output.store("npcs", PearlDropBlockEntity.NpcSlot.CODEC.listOf(), new ArrayList<>(this.npcs));
         output.store("gear", ItemStack.OPTIONAL_CODEC.listOf(), new ArrayList<>(this.gear));
         output.store("inventory", ItemStack.OPTIONAL_CODEC.listOf(), new ArrayList<>(this.inventory));
+        output.putBoolean("portal_drop", this.portalDrop);
     }
 
     public record NpcSlot(UUID id, String name) {

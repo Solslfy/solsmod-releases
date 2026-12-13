@@ -307,11 +307,15 @@ public final class PearlDrop {
                         }
                     }
 
-                    drop(puller.level(), blockHit.getBlockPos(), targets, be.getNpcs(), blockTag + "\u0000" + puller.getUUID(), fresh);
+                    if (be.isPortalDrop()) {
+                        PortalDrop.start(puller.level(), blockHit.getBlockPos(), targets, be.getNpcs(), blockTag, puller.getUUID(), fresh);
+                    } else {
+                        drop(puller.level(), blockHit.getBlockPos(), targets, be.getNpcs(), blockTag + "\u0000" + puller.getUUID(), fresh);
+                    }
                     String extra = (offline > 0 ? ", " + offline + " offline" : "")
                         + (banned > 0 ? ", " + banned + " NPC" + (banned == 1 ? "" : "s") + " death-banned" : "");
                     puller.sendOverlayMessage(
-                        Component.literal("Dropped " + targets.size() + (targets.size() == 1 ? " pearl" : " pearls") + extra)
+                        Component.literal((be.isPortalDrop() ? "Portal drop: " + targets.size() + (targets.size() == 1 ? " coming" : " coming") : "Dropped " + targets.size() + (targets.size() == 1 ? " pearl" : " pearls")) + extra)
                             .withStyle(ChatFormatting.LIGHT_PURPLE)
                     );
                 }
@@ -468,7 +472,7 @@ public final class PearlDrop {
         return "solsmod_pd_block:" + level.dimension().identifier() + "|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ();
     }
 
-    private static Mannequin spawnNpc(ServerLevel level, Vec3 at, String slotId, String nameTag, String blockTag, boolean fresh) {
+    static Mannequin spawnNpc(ServerLevel level, Vec3 at, String slotId, String nameTag, String blockTag, boolean fresh) {
         int bar = nameTag.lastIndexOf(124);
         String name = bar < 0 ? nameTag : nameTag.substring(0, bar);
         boolean skin = bar >= 0 && nameTag.substring(bar + 1).equals("skin");
@@ -611,6 +615,6 @@ public final class PearlDrop {
     private PearlDrop() {
     }
 
-    private record Target(Entity player, PearlDropBlockEntity.NpcSlot npc) {
+    record Target(Entity player, PearlDropBlockEntity.NpcSlot npc) {
     }
 }
