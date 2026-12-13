@@ -18,6 +18,7 @@ import net.minecraft.core.Direction.Axis;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
@@ -45,6 +46,7 @@ public final class PortalDrop {
     private static final int MAX_PORTALS = 30;
     private static final int SPIT_EVERY = 4; // ticks between people from the same portal
     private static final int VANISH_AFTER = 60; // ticks after the last one comes out
+    private static final int OPEN_DELAY = 40; // ticks a portal swirls after opening before the first one comes out
     private static final List<Run> RUNS = new ArrayList<>();
     /** Players launched out of a portal -> game time until which they take no fall damage. */
     private static final Map<UUID, Long> SAFE = new HashMap<>();
@@ -91,32 +93,21 @@ public final class PortalDrop {
                 spots.add(new BlockPos(x, level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, x, z), z));
             }
         }
-        for (BlockPos s : spots) {
-            Axis axis = rnd.nextBoolean() ? Axis.X : Axis.Z;
-            Portal p = run.build(s, axis);
-            if (p == null) {
-                p = run.build(s, axis == Axis.X ? Axis.Z : Axis.X); // try the other way round
-            }
-            if (p != null) {
-                run.portals.add(p);
-            }
+        if (spots.isEmpty()) {
+            spots.add(target.above(3));
         }
-        if (run.portals.isEmpty()) { // nowhere to build (e.g. build height): fall back to one at the aim point, high up
-            Portal p = run.build(target.above(3), Axis.X);
-            if (p != null) {
-                run.portals.add(p);
-            }
-        }
-        if (run.portals.isEmpty()) {
-            return;
+        // like the Portal Cannon: the portals open one after another (over up to a second), each one swirls for
+        // a moment, then people start coming out (about 2 seconds after using the rod for the first one)
+        int span = Math.min(20, 3 * (spots.size() - 1));
+        for (int i = 0; i < spots.size(); i++) {
+            Plan plan = new Plan(spots.get(i), rnd.nextBoolean() ? Axis.X : Axis.Z, spots.size() == 1 ? 0 : i * span / (spots.size() - 1));
+            run.plans.add(plan);
         }
         for (int i = 0; i < targets.size(); i++) {
-            run.portals.get(i % run.portals.size()).queue.add(targets.get(i));
+            run.plans.get(i % run.plans.size()).queue.add(targets.get(i));
         }
-        dev.stone.solsmod.SolsMod.LOGGER.info("Portal drop: {} portals (wanted {}) for {} NPCs/players", run.portals.size(), n, targets.size());
-        for (Portal p : run.portals) {
-            level.playSound(null, p.center.x, p.center.y, p.center.z, SoundEvents.PORTAL_TRIGGER, SoundSource.BLOCKS, 1.0F, 1.2F);
-        }
+        run.fallback = target.above(3);
+        dev.stone.solsmod.SolsMod.LOGGER.info("Portal drop: {} portals for {} NPCs/players", run.plans.size(), targets.size());
         RUNS.add(run);
     }
 
@@ -134,12 +125,26 @@ public final class PortalDrop {
         Iterator<Run> it = RUNS.iterator();
         while (it.hasNext()) {
             Run run = it.next();
+            run.age++;
             boolean busy = false;
+            for (Plan plan : run.plans) {
+                if (plan.done) {
+                    continue;
+                }
+                busy = true;
+                if (run.age >= plan.opensAt) {
+                    plan.done = true;
+                    run.open(plan);
+                }
+            }
             for (Portal p : run.portals) {
                 if (p.queue.isEmpty()) {
                     continue;
                 }
                 busy = true;
+                if (p.wait > SPIT_EVERY && p.wait % 4 == 0) { // swirling before anyone comes out
+                    run.level.sendParticles(ParticleTypes.PORTAL, p.center.x, p.center.y, p.center.z, 25, 0.6, 1.2, 0.6, 0.8);
+                }
                 if (--p.wait <= 0) {
                     p.wait = SPIT_EVERY;
                     run.spit(p, p.queue.poll());
@@ -154,11 +159,26 @@ public final class PortalDrop {
         }
     }
 
+    /** A portal that hasn't opened yet: where, which way, when (ticks after the rod), and who comes out of it. */
+    private static final class Plan {
+        final BlockPos spot;
+        final Axis axis;
+        final int opensAt;
+        final ArrayDeque<PearlDrop.Target> queue = new ArrayDeque<>();
+        boolean done;
+
+        Plan(BlockPos spot, Axis axis, int opensAt) {
+            this.spot = spot;
+            this.axis = axis;
+            this.opensAt = opensAt;
+        }
+    }
+
     private static final class Portal {
         final Vec3 center;
         final Axis axis;
         final ArrayDeque<PearlDrop.Target> queue = new ArrayDeque<>();
-        int wait = 6; // a short moment after the portal opens
+        int wait = OPEN_DELAY; // swirls for a moment after opening before anyone comes out
 
         Portal(Vec3 center, Axis axis) {
             this.center = center;
@@ -173,6 +193,9 @@ public final class PortalDrop {
         final boolean fresh;
         final List<PearlDropBlockEntity.NpcSlot> allSlots;
         final List<Portal> portals = new ArrayList<>();
+        final List<Plan> plans = new ArrayList<>();
+        BlockPos fallback;
+        int age;
         /** Every block we changed, with what was there before (put back when the portals vanish). */
         final Map<BlockPos, BlockState> before = new LinkedHashMap<>();
         /** Ground blocks under the frames (grass turns to dirt under obsidian: put it back). */
@@ -186,6 +209,38 @@ public final class PortalDrop {
             this.owner = owner;
             this.fresh = fresh;
             this.allSlots = allSlots;
+        }
+
+        /** Opens a planned portal (with a sound and a burst); if it can't be built there, its people go elsewhere. */
+        void open(Plan plan) {
+            Portal p = this.build(plan.spot, plan.axis);
+            if (p == null) {
+                p = this.build(plan.spot, plan.axis == Axis.X ? Axis.Z : Axis.X);
+            }
+            if (p != null) {
+                p.queue.addAll(plan.queue);
+                this.portals.add(p);
+                this.level.playSound(null, p.center.x, p.center.y, p.center.z, SoundEvents.PORTAL_TRIGGER, SoundSource.BLOCKS, 1.0F, 1.2F);
+                this.level.sendParticles(ParticleTypes.REVERSE_PORTAL, p.center.x, p.center.y, p.center.z, 60, 0.8, 1.4, 0.8, 0.1);
+                return;
+            }
+            // blocked: hand the people to a portal that's still coming, else one that's open, else one at the aim point
+            for (Plan other : this.plans) {
+                if (!other.done) {
+                    other.queue.addAll(plan.queue);
+                    return;
+                }
+            }
+            if (!this.portals.isEmpty()) {
+                this.portals.get(0).queue.addAll(plan.queue);
+                return;
+            }
+            if (this.fallback != null && !this.fallback.equals(plan.spot)) {
+                Plan last = new Plan(this.fallback, Axis.X, 0);
+                last.queue.addAll(plan.queue);
+                this.fallback = null;
+                this.open(last);
+            }
         }
 
         /** A 4x5 obsidian frame standing on the ground at s, or null if something there can't be replaced. */
@@ -289,7 +344,6 @@ public final class PortalDrop {
                 launched.setPortalCooldown();
                 launched.setDeltaMovement(vel);
                 launched.hurtMarked = true; // sends the launch to the player's client
-                this.level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.PORTAL_TRAVEL, SoundSource.PLAYERS, 0.25F, 1.6F);
             }
         }
 
