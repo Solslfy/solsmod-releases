@@ -18,6 +18,7 @@ public class SolsModClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         HotkeyProfiles.register();
+        UpdateNotice.register();
         ClientPlayNetworking.registerGlobalReceiver(SensorPayloads.Open.TYPE, (payload, ctx) -> {
             Gui gui = ctx.client().gui;
             if (gui.screen() instanceof SensorScreen open && open.getPos().equals(payload.pos())) {

@@ -60,6 +60,10 @@ public final class AutoUpdater {
         }
     }
 
+    /**
+     * Game launch: only checks and downloads (no more surprise restart while the game is starting). When you join a
+     * world you get an [Update now] button instead, and anything not installed by then installs when the game closes.
+     */
     public static void preLaunch() {
         try {
             if (FabricLoader.getInstance().getEnvironmentType() != EnvType.CLIENT) {
@@ -73,29 +77,54 @@ public final class AutoUpdater {
 
             currentJar = jar;
             check(3, 25);
-            Path next = pendingJar;
-            if (next == null) {
-                return;
-            }
-
-            Path marker = next.resolveSibling("restarted-" + pendingVersion + ".txt");
-            if (Files.exists(marker) && System.currentTimeMillis() - Files.getLastModifiedTime(marker).toMillis() < 600000L) {
-                LOG.warn("[auto-update] Already restarted once for {}; it will install when the game closes instead", pendingVersion);
-                return;
-            }
-
-            Files.writeString(marker, String.valueOf(System.currentTimeMillis()));
-            if (restartInto(next, jar)) {
-                LOG.info("[auto-update] Restarting Minecraft to load Solsmod {}", pendingVersion);
-                closing = true;
-                System.exit(0);
-            }
         } catch (Throwable var3) {
-            LOG.info("[auto-update] Pre-launch update failed: {}", var3.toString());
+            LOG.info("[auto-update] Pre-launch update check failed: {}", var3.toString());
         }
     }
 
-    private static boolean restartInto(Path next, Path old) throws Exception {
+    /** Called (once, on the game thread's request) after an update finished downloading. */
+    public static volatile Runnable onReady;
+    private static volatile boolean restarting;
+
+    /** Checks for an update right now, in the background (used when you join a world). */
+    public static java.util.concurrent.CompletableFuture<Void> checkSoon() {
+        return java.util.concurrent.CompletableFuture.runAsync(() -> check(5, 90), r -> {
+            Thread t = new Thread(r, "Solsmod update check");
+            t.setDaemon(true);
+            t.start();
+        });
+    }
+
+    /** Whether this system can restart Minecraft by itself (Windows and Linux; not macOS). */
+    public static boolean canRestart() {
+        return currentJar != null
+            && (System.getProperty("os.name", "").toLowerCase().contains("win") || Files.isReadable(Path.of("/proc/self/cmdline")));
+    }
+
+    /**
+     * Installs the downloaded update by restarting Minecraft into it, with extra launch arguments (e.g.
+     * --quickPlaySingleplayer world) so you land back where you were. The caller must then quit the game normally;
+     * the helper waits for that, swaps the jar and starts Minecraft again.
+     */
+    public static boolean restartNow(java.util.List<String> extraArgs) {
+        Path next = pendingJar;
+        Path old = currentJar;
+        if (next == null || old == null || !Files.exists(next)) {
+            return false;
+        }
+        try {
+            if (restartInto(next, old, extraArgs)) {
+                restarting = true;
+                LOG.info("[auto-update] Restarting Minecraft to load Solsmod {}", pendingVersion);
+                return true;
+            }
+        } catch (Exception e) {
+            LOG.warn("[auto-update] Couldn't restart into the update: {}", e.toString());
+        }
+        return false;
+    }
+
+    private static boolean restartInto(Path next, Path old, java.util.List<String> extra) throws Exception {
         long pid = ProcessHandle.current().pid();
         Path target = old.getParent().resolve(next.getFileName());
         Path disabled = old.resolveSibling(old.getFileName() + ".disabled");
@@ -116,6 +145,8 @@ public final class AutoUpdater {
                 "if ($cl) {",
                 "  if ($cl.StartsWith('\"')) { $e = $cl.IndexOf('\"', 1); $exe = $cl.Substring(1, $e - 1); $rest = $cl.Substring($e + 1).TrimStart() }",
                 "  else { $e = $cl.IndexOf(' '); $exe = $cl.Substring(0, $e); $rest = $cl.Substring($e + 1) }",
+                "  $rest = [regex]::Replace($rest, '\\s--quickPlay\\w+\\s+(\"[^\"]*\"|\\S+)', '')",
+                "  $rest = $rest + " + ps(winArgs(extra)),
                 "  $psi = New-Object System.Diagnostics.ProcessStartInfo $exe, $rest",
                 "  $psi.WorkingDirectory = " + ps(Path.of(workDir)),
                 "  $psi.UseShellExecute = $false",
@@ -148,7 +179,14 @@ public final class AutoUpdater {
                 String[] args = new String(Files.readAllBytes(cmdline), StandardCharsets.UTF_8).split("\u0000");
                 StringBuilder cmd = new StringBuilder();
 
-                for (String a : args) {
+                for (int i = 0; i < args.length; i++) {
+                    if (args[i].startsWith("--quickPlay")) {
+                        i++; // drop an old quick play target and its value
+                        continue;
+                    }
+                    cmd.append(sh(args[i])).append(' ');
+                }
+                for (String a : extra) {
                     cmd.append(sh(a)).append(' ');
                 }
 
@@ -170,6 +208,19 @@ public final class AutoUpdater {
                 return true;
             }
         }
+    }
+
+    /** Extra arguments as Windows command-line text (each one quoted), with a leading space. */
+    private static String winArgs(java.util.List<String> extra) {
+        StringBuilder b = new StringBuilder();
+        for (String a : extra) {
+            b.append(" \"").append(a.replace("\"", "\\\"")).append('"');
+        }
+        return b.toString();
+    }
+
+    private static String ps(String s) {
+        return "'" + s.replace("'", "''") + "'";
     }
 
     private static String ps(Path p) {
@@ -207,12 +258,15 @@ public final class AutoUpdater {
         }
     }
 
-    private static String currentVersion() {
+    public static String currentVersion() {
         return FabricLoader.getInstance().getModContainer("solsmod").map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("0");
     }
 
     private static void onClose() {
         closing = true;
+        if (restarting) {
+            return; // the restart helper is swapping the jar
+        }
         check(4, 20);
         install();
     }
@@ -300,6 +354,10 @@ public final class AutoUpdater {
             }
 
             LOG.info("[auto-update] Downloaded Solsmod {} (you have {}). It will be installed when the game closes.", latest, current);
+            Runnable notify = onReady;
+            if (notify != null && !closing) {
+                notify.run();
+            }
         } catch (Exception var21) {
             LOG.info("[auto-update] Update check failed: {}", var21.toString());
         }

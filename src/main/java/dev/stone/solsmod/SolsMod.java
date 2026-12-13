@@ -533,12 +533,16 @@ public class SolsMod implements ModInitializer {
         ServerPlayConnectionEvents.JOIN
             .register(
                 (handler, sender, server) -> {
-                    if (AutoUpdater.pendingVersion != null && isOp(handler.player.createCommandSourceStack())) {
-                        handler.player
-                            .sendSystemMessage(
-                                Component.literal("Solsmod " + AutoUpdater.pendingVersion + " was downloaded and installs when the game/server closes.")
-                                    .withStyle(ChatFormatting.LIGHT_PURPLE)
-                            );
+                    // singleplayer shows its own [Update now] message (client side); this is for dedicated servers
+                    if (server.isDedicatedServer() && isOp(handler.player.createCommandSourceStack())) {
+                        AutoUpdater.checkSoon().thenRun(() -> server.execute(() -> {
+                            if (AutoUpdater.pendingVersion != null && !handler.player.hasDisconnected()) {
+                                handler.player.sendSystemMessage(
+                                    Component.literal("Solsmod " + AutoUpdater.pendingVersion + " was downloaded for this server and installs when the server restarts.")
+                                        .withStyle(ChatFormatting.LIGHT_PURPLE)
+                                );
+                            }
+                        }));
                     }
                 }
             );
