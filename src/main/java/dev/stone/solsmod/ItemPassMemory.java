@@ -32,7 +32,7 @@ public interface ItemPassMemory {
         if (!c.isEmpty()) {
             long last = mem.solsmod$lastHad();
             if (blinkOn()
-                && OrbitalStrikeWemmbuMod.getConfig().isFastHoppers()
+                && FastHoppers.isFast(level, pos)
                 && last >= 0L
                 && now - last > 1L
                 && now - last < 8L
@@ -62,7 +62,7 @@ public interface ItemPassMemory {
         if (be instanceof ItemPassMemory m
             && m.solsmod$blinkUntil() >= 0L
             && level.getGameTime() < m.solsmod$blinkUntil()
-            && OrbitalStrikeWemmbuMod.getConfig().isFastHoppers()) {
+            && be instanceof net.minecraft.world.level.block.entity.BlockEntity b && FastHoppers.isFast(level, b.getBlockPos())) {
             return 0;
         } else {
             return real == 0
@@ -70,7 +70,7 @@ public interface ItemPassMemory {
                     && mem.solsmod$lastHad() >= 0L
                     && level.getGameTime() - mem.solsmod$lastHad() < 8L
                     && level.getGameTime() - mem.solsmod$lastHad() > -8L
-                    && OrbitalStrikeWemmbuMod.getConfig().isFastHoppers()
+                    && be instanceof net.minecraft.world.level.block.entity.BlockEntity b2 && FastHoppers.isFast(level, b2.getBlockPos())
                 ? 1
                 : real;
         }

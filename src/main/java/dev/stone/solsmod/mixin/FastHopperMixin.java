@@ -14,6 +14,8 @@ public abstract class FastHopperMixin {
         argsOnly = true
     )
     private int solsmod$fast(int cooldown) {
-        return cooldown > 0 && OrbitalStrikeWemmbuMod.getConfig().isFastHoppers() ? 1 : cooldown;
+        HopperBlockEntity self = (HopperBlockEntity) (Object) this;
+        // fast only for plain item transport; hoppers that are part of redstone keep vanilla timing
+        return cooldown > 0 && dev.stone.solsmod.FastHoppers.isFast(self.getLevel(), self.getBlockPos()) ? 1 : cooldown;
     }
 }
