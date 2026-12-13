@@ -31,10 +31,14 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
- * /solsmod-soundrange: toggles see-through "ghost" glass showing how far every sound block near you can be heard
+ * /solsmod-soundrange: toggles a see-through glass ball (plus a ring on the ground) showing how far every sound block near you can be heard
  * (note blocks 48, jukeboxes 64, bells 32, sculk shriekers 80) and how far sculk sensors hear vibrations (8 / 16).
  * Each kind has its own colour; the ring is drawn at the block's height, following the ground, and the sound block
  * itself glows. It refreshes every few seconds while on, so new/moved blocks show up.
@@ -43,7 +47,7 @@ public final class SoundRange {
     public static final String TAG = "solsmod_soundrange";
     private static final int SCAN_RADIUS = 64; // look for sound blocks this far around you (sideways)
     private static final int SCAN_HEIGHT = 32;
-    private static final int MAX_GHOSTS = 6000;
+    private static final int MAX_GHOSTS = 10000;
     private static final Map<UUID, Shown> SHOWN = new HashMap<>();
     private static boolean spawning;
 
@@ -160,6 +164,11 @@ public final class SoundRange {
             }
             Kind k = e.getValue();
             s.ghosts.add(ghost(level, e.getKey(), k, 1.04F, true)); // the sound block itself glows
+            // the whole reach as a see-through ball of glass panels (about 1,800 per ball, bigger panels for bigger balls)
+            for (Entity tile : ball(level, e.getKey(), k, MAX_GHOSTS - s.ghosts.size())) {
+                s.ghosts.add(tile);
+            }
+            // plus where it meets the ground at the block's height
             for (BlockPos q : ring(level, e.getKey(), k.range())) {
                 if (s.ghosts.size() >= MAX_GHOSTS) {
                     break;
@@ -272,6 +281,61 @@ public final class SoundRange {
             }
         }
         return new BlockPos(x, y, z); // in a solid area (underground): just show it at the block's height
+    }
+
+    /**
+     * Glass panels covering a sphere of the kind's range around the block: latitude bands of panels about
+     * range/12 blocks wide (at least 1), each turned to face the centre and lined up with the band.
+     */
+    private static List<Entity> ball(ServerLevel level, BlockPos c, Kind k, int budget) {
+        List<Entity> out = new ArrayList<>();
+        double r = k.range();
+        double tile = Math.max(1.0, r / 12.0);
+        Vec3 center = Vec3.atCenterOf(c);
+        int bands = Math.max(2, (int) Math.round(Math.PI * r / tile));
+        for (int b = 0; b <= bands && out.size() < budget; b++) {
+            double theta = Math.PI * b / bands; // 0 = top, PI = bottom
+            double ringR = r * Math.sin(theta);
+            int around = b == 0 || b == bands ? 1 : Math.max(3, (int) Math.round(2 * Math.PI * ringR / tile));
+            for (int i = 0; i < around && out.size() < budget; i++) {
+                double phi = 2 * Math.PI * (i + (b % 2) * 0.5) / around;
+                Vector3f n = new Vector3f((float) (Math.sin(theta) * Math.cos(phi)), (float) Math.cos(theta), (float) (Math.sin(theta) * Math.sin(phi)));
+                Vec3 at = center.add(n.x * r, n.y * r, n.z * r);
+                if (level.isOutsideBuildHeight(BlockPos.containing(at)) || level.getChunkSource().getChunkNow(Mth.floor(at.x) >> 4, Mth.floor(at.z) >> 4) == null) {
+                    continue;
+                }
+                // panel axes: x along the band (east), y along the meridian, z = out from the centre
+                Vector3f east = new Vector3f((float) -Math.sin(phi), 0, (float) Math.cos(phi));
+                Vector3f north = new Vector3f(n).cross(east);
+                if (north.lengthSquared() < 1.0E-6F) {
+                    north.set(0, 0, 1);
+                }
+                north.normalize();
+                Quaternionf rot = new Quaternionf().setFromNormalized(new Matrix3f(east, north, n));
+                out.add(panel(level, at, rot, (float) (tile * 1.08), k));
+            }
+        }
+        return out;
+    }
+
+    private static Entity panel(ServerLevel level, Vec3 at, Quaternionf rot, float w, Kind k) {
+        Display.BlockDisplay d = new Display.BlockDisplay(EntityTypes.BLOCK_DISPLAY, level);
+        ((BlockDisplayInvoker) d).solsmod$setBlockState(k.glass().defaultBlockState());
+        float thick = 0.06F;
+        // centre the w x w x thick panel on the point, then turn it to face outwards
+        Vector3f offset = rot.transform(new Vector3f(-w / 2, -w / 2, -thick / 2), new Vector3f());
+        ((DisplayInvoker) d).solsmod$setTransformation(new Transformation(offset, rot, new Vector3f(w, w, thick), null));
+        ((DisplayInvoker) d).solsmod$setBrightness(new Brightness(15, 15));
+        ((DisplayInvoker) d).solsmod$setViewRange(4.0F);
+        d.setPos(at.x, at.y, at.z);
+        d.addTag(TAG);
+        spawning = true;
+        try {
+            level.addFreshEntity(d);
+        } finally {
+            spawning = false;
+        }
+        return d;
     }
 
     private static Entity ghost(ServerLevel level, BlockPos at, Kind k, float size, boolean source) {
