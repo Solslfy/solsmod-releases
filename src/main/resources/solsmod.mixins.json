@@ -28,7 +28,8 @@
     "FoxKeepSwordMixin",
     "PortalCartSpeedMixin",
     "DisplayInvoker",
-    "BlockDisplayInvoker"
+    "BlockDisplayInvoker",
+    "MannequinInvoker"
   ],
   "injectors": {
     "defaultRequire": 1

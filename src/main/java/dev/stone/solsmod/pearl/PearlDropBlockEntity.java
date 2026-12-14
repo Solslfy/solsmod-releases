@@ -34,6 +34,35 @@ public class PearlDropBlockEntity extends BlockEntity {
         this.setChanged();
     }
 
+    /** Copy-skin: the player whose skin every NPC wears (whoever turned it on). Null = off. */
+    private java.util.UUID skinId;
+    private String skinName;
+    /** NPCs get random player-like usernames and no "NPC" line under the name. */
+    private boolean randomNames;
+
+    public java.util.UUID getSkinId() {
+        return this.skinId;
+    }
+
+    public String getSkinName() {
+        return this.skinName;
+    }
+
+    public void setSkin(java.util.UUID id, String name) {
+        this.skinId = id;
+        this.skinName = name;
+        this.setChanged();
+    }
+
+    public boolean isRandomNames() {
+        return this.randomNames;
+    }
+
+    public void setRandomNames(boolean on) {
+        this.randomNames = on;
+        this.setChanged();
+    }
+
     public List<ItemStack> getInventory() {
         return this.inventory;
     }
@@ -110,6 +139,18 @@ public class PearlDropBlockEntity extends BlockEntity {
         }
 
         this.portalDrop = input.getBooleanOr("portal_drop", false);
+        this.randomNames = input.getBooleanOr("random_names", false);
+        this.skinName = input.getStringOr("skin_name", "");
+        if (this.skinName.isEmpty()) {
+            this.skinName = null;
+            this.skinId = null;
+        } else {
+            try {
+                this.skinId = java.util.UUID.fromString(input.getStringOr("skin_id", ""));
+            } catch (IllegalArgumentException e) {
+                this.skinId = null;
+            }
+        }
         List<ItemStack> inv = input.<List<ItemStack>>read("inventory", ItemStack.OPTIONAL_CODEC.listOf()).orElse(List.of());
 
         for (int i = 0; i < 36; i++) {
@@ -131,6 +172,13 @@ public class PearlDropBlockEntity extends BlockEntity {
         output.store("gear", ItemStack.OPTIONAL_CODEC.listOf(), new ArrayList<>(this.gear));
         output.store("inventory", ItemStack.OPTIONAL_CODEC.listOf(), new ArrayList<>(this.inventory));
         output.putBoolean("portal_drop", this.portalDrop);
+        output.putBoolean("random_names", this.randomNames);
+        if (this.skinName != null) {
+            output.putString("skin_name", this.skinName);
+            if (this.skinId != null) {
+                output.putString("skin_id", this.skinId.toString());
+            }
+        }
     }
 
     public record NpcSlot(UUID id, String name) {

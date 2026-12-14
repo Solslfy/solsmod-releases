@@ -39,6 +39,8 @@ public class NpcGearMenu extends ChestMenu {
     private static final int HELP = 8;
     private static final int INVENTORY = 7;
     private static final int PORTAL = 6;
+    private static final int SKIN = 15;
+    private static final int NAMES = 16;
     private static final int PRESET_LABEL = 22;
     private static final int[] PRESET_SLOTS = new int[]{23, 24, 25, 26};
     private static final String[] PRESET_NAMES = new String[]{"Netherite", "Diamond", "Iron", "Leather"};
@@ -81,6 +83,8 @@ public class NpcGearMenu extends ChestMenu {
         SimpleContainer box = new SimpleContainer(36);
         fillButtons(box);
         box.setItem(PORTAL, portalButton(be.isPortalDrop()));
+        box.setItem(SKIN, skinButton(be.getSkinName()));
+        box.setItem(NAMES, namesButton(be.isRandomNames()));
         List<ItemStack> gear = be.getGear();
 
         for (int g = 0; g < GEAR_SLOT.length; g++) {
@@ -182,6 +186,34 @@ public class NpcGearMenu extends ChestMenu {
         }
     }
 
+    private static ItemStack skinButton(String who) {
+        boolean on = who != null;
+        return named(
+            on ? Items.PLAYER_HEAD : Items.SKELETON_SKULL,
+            "Copy my skin: " + (on ? "ON (" + who + ")" : "OFF"),
+            on ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
+            line("ON: every NPC from this Pearl Drop"),
+            line("wears the skin of whoever turned"),
+            line("this on."),
+            line(""),
+            line(on ? "Click to turn off" : "Click to use your skin")
+        );
+    }
+
+    private static ItemStack namesButton(boolean on) {
+        return named(
+            on ? Items.NAME_TAG : Items.PAPER,
+            "Random usernames: " + (on ? "ON" : "OFF"),
+            on ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
+            line("ON: NPCs get random player-like names"),
+            line("(e.g. qbUMZl95eys5Gk) instead of their"),
+            line("own, and the grey \"NPC\" line under"),
+            line("their name is hidden."),
+            line(""),
+            line("Click to turn " + (on ? "off" : "on"))
+        );
+    }
+
     private static ItemStack portalButton(boolean on) {
         return named(
             on ? Items.CRYING_OBSIDIAN : Items.OBSIDIAN,
@@ -278,6 +310,19 @@ public class NpcGearMenu extends ChestMenu {
                             Component.literal("NPC Inventory (bottom row = hotbar)")
                         )
                     );
+                } else if (slotId == SKIN && this.be != null) {
+                    if (this.be.getSkinName() != null) {
+                        this.be.setSkin(null, null);
+                    } else {
+                        this.be.setSkin(player.getUUID(), player.getGameProfile().name());
+                    }
+                    this.box.setItem(SKIN, skinButton(this.be.getSkinName()));
+                    this.click(player);
+                } else if (slotId == NAMES && this.be != null) {
+                    boolean on = !this.be.isRandomNames();
+                    this.be.setRandomNames(on);
+                    this.box.setItem(NAMES, namesButton(on));
+                    this.click(player);
                 } else if (slotId == PORTAL && this.be != null) {
                     boolean on = !this.be.isPortalDrop();
                     this.be.setPortalDrop(on);

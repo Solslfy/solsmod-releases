@@ -493,6 +493,17 @@ public final class PearlDrop {
         }
 
         if (blockTag != null && blockFromTag(level, blockTag) instanceof PearlDropBlockEntity be) {
+            if (be.isRandomNames()) {
+                npc.setCustomName(Component.literal(randomName(slotId)));
+                ((dev.stone.solsmod.mixin.MannequinInvoker) npc).solsmod$setHideDescription(true);
+            }
+            if (be.getSkinName() != null) {
+                ServerPlayer source = be.getSkinId() == null ? null : level.getServer().getPlayerList().getPlayer(be.getSkinId());
+                npc.setComponent(
+                    DataComponents.PROFILE,
+                    source != null ? ResolvableProfile.createResolved(source.getGameProfile()) : ResolvableProfile.createUnresolved(be.getSkinName())
+                );
+            }
             for (int i = 0; i < NpcGearMenu.SLOTS.length; i++) {
                 ItemStack g = be.getGear().get(i);
                 if (!g.isEmpty()) {
@@ -510,6 +521,21 @@ public final class PearlDrop {
 
         level.addFreshEntity(npc);
         return npc;
+    }
+
+    /**
+     * A random-looking 12-14 character username (letters and digits). The same NPC slot always gets the same one,
+     * so an NPC keeps "its" name from drop to drop.
+     */
+    static String randomName(String slotId) {
+        java.util.Random r = new java.util.Random(slotId.hashCode() * 0x9E3779B97F4A7C15L);
+        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        int len = 12 + r.nextInt(3);
+        StringBuilder b = new StringBuilder(len);
+        for (int i = 0; i < len; i++) {
+            b.append(chars.charAt(r.nextInt(chars.length())));
+        }
+        return b.toString();
     }
 
     private static BlockEntity blockFromTag(ServerLevel any, String blockTag) {
