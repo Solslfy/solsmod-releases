@@ -20,6 +20,7 @@ public class SorterMenu extends HopperMenu {
 
     @Override
     public MenuType<?> getType() {
-        return SolsMod.SORTER_MENU;
+        // on a Polymer server everyone gets the plain hopper screen (the filter screen opens separately)
+        return dev.stone.solsmod.SolsPolymer.active() ? MenuType.HOPPER : SolsMod.SORTER_MENU;
     }
 }

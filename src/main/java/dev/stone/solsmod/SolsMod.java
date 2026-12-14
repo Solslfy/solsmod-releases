@@ -552,6 +552,8 @@ public class SolsMod implements ModInitializer {
         Assistant.register();
         SolsLog.init();
         LOGGER.info("Solsmod loaded");
+        // last: let players without Solsmod join dedicated servers (Polymer)
+        SolsPolymer.init();
     }
 
     private static void registerHotbarShuffle(CommandDispatcher<CommandSourceStack> dispatcher) {

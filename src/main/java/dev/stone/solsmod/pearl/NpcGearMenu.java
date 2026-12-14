@@ -38,6 +38,12 @@ public class NpcGearMenu extends ChestMenu {
     private static final int CLEAR = 5;
     private static final int HELP = 8;
     private static final int INVENTORY = 7;
+
+    @Override
+    public net.minecraft.world.inventory.MenuType<?> getType() {
+        // on a Polymer server players without Solsmod need a vanilla menu type (same 9x4 layout)
+        return dev.stone.solsmod.SolsPolymer.active() ? net.minecraft.world.inventory.MenuType.GENERIC_9x4 : super.getType();
+    }
     private static final int PORTAL = 6;
     private static final int SKIN = 15;
     private static final int NAMES = 16;

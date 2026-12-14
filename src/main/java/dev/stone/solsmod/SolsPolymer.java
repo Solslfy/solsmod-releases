@@ -1,0 +1,469 @@
+package dev.stone.solsmod;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.stone.solsmod.copycat.CopycatPanelBlock;
+import dev.stone.solsmod.copycat.CopycatPanelBlockEntity;
+import dev.stone.solsmod.copycat.CopycatTrapdoorBlockEntity;
+import eu.pb4.polymer.blocks.api.BlockModelType;
+import eu.pb4.polymer.blocks.api.PolymerBlockModel;
+import eu.pb4.polymer.blocks.api.PolymerBlockResourceUtils;
+import eu.pb4.polymer.core.api.block.PolymerBlock;
+import eu.pb4.polymer.core.api.block.PolymerBlockUtils;
+import eu.pb4.polymer.core.api.item.PolymerItem;
+import eu.pb4.polymer.core.api.other.PolymerComponent;
+import eu.pb4.polymer.core.api.other.PolymerMenuUtils;
+import eu.pb4.polymer.resourcepack.api.PolymerResourcePackUtils;
+import eu.pb4.polymer.virtualentity.api.BlockWithElementHolder;
+import eu.pb4.polymer.virtualentity.api.ElementHolder;
+import eu.pb4.polymer.virtualentity.api.elements.BlockDisplayElement;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ComparatorBlock;
+import net.minecraft.world.level.block.HopperBlock;
+import net.minecraft.world.level.block.RepeaterBlock;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.phys.AABB;
+import org.joml.Vector3f;
+import net.fabricmc.fabric.api.networking.v1.context.PacketContext;
+
+/**
+ * Lets players WITHOUT Solsmod join a dedicated server that runs it (via Polymer, bundled in the jar).
+ * Every Solsmod block and item is shown to them as a vanilla block/item; when they accept the server's resource
+ * pack (hosted automatically through the normal server port) they see Solsmod's real textures instead. Copycat
+ * blocks are drawn with display entities showing the copied block.
+ * Only active on dedicated servers: singleplayer and LAN worlds work exactly as before.
+ */
+public final class SolsPolymer {
+    private static final Set<String> NAMESPACES = Set.of("solsmod", "eventdetector", "wirelessredstone", "orbitalstrikewemmbu");
+    private static final Map<String, String> ENGLISH = new HashMap<>();
+    private static boolean active;
+
+    public static boolean active() {
+        return active;
+    }
+
+    /** Called last in Solsmod's init, after every Solsmod block, item and menu is registered. */
+    public static void init() {
+        active = FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER;
+        if (!active) {
+            return;
+        }
+        enableAutoHost();
+        loadEnglish();
+        PolymerResourcePackUtils.addModAssets("solsmod");
+
+        for (BlockEntityType<?> type : BuiltInRegistries.BLOCK_ENTITY_TYPE) {
+            if (ours(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(type))) {
+                PolymerBlockUtils.registerBlockEntity(type);
+            }
+        }
+        BuiltInRegistries.DATA_COMPONENT_TYPE.forEach(t -> {
+            if (ours(BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(t))) {
+                PolymerComponent.registerDataComponent(t);
+            }
+        });
+        for (MenuType<?> type : BuiltInRegistries.MENU) {
+            if (ours(BuiltInRegistries.MENU.getKey(type))) {
+                PolymerMenuUtils.registerType(type);
+            }
+        }
+        for (Block block : BuiltInRegistries.BLOCK) {
+            Identifier id = BuiltInRegistries.BLOCK.getKey(block);
+            if (ours(id)) {
+                try {
+                    block(block, id);
+                } catch (Exception e) {
+                    SolsMod.LOGGER.warn("[polymer] couldn't set up {}: {}", id, e.toString());
+                }
+            }
+        }
+        for (Item item : BuiltInRegistries.ITEM) {
+            Identifier id = BuiltInRegistries.ITEM.getKey(item);
+            if (ours(id)) {
+                PolymerItem.registerOverlay(item, new StandInItem(standInItem(item, id), id));
+            }
+        }
+        SolsMod.LOGGER.info("[polymer] Players without Solsmod can join this server (resource pack is auto-hosted)");
+    }
+
+    private static boolean ours(Identifier id) {
+        return id != null && NAMESPACES.contains(id.getNamespace());
+    }
+
+    // ---------------------------------------------------------------- blocks
+
+    private static void block(Block block, Identifier id) {
+        String path = id.getPath();
+        Function<BlockState, BlockState> fallback = fallback(block, path);
+        Map<BlockState, BlockState> textured = new HashMap<>();
+        if (Set.of("event_detector", "wireless_redstone_block", "block_sensor", "elder_guardian_block", "pearl_drop").contains(path)) {
+            textured = requestAll(block, id, BlockModelType.FULL_BLOCK);
+        } else if (path.equals("pulse_converter") || path.equals("pulse_shortener")) {
+            textured = requestAll(block, id, BlockModelType.TRIPWIRE, BlockModelType.TRIPWIRE_FLAT);
+        }
+        PolymerBlock.registerOverlay(block, new Shown(textured, fallback));
+        if (path.startsWith("copycat_")) {
+            BlockWithElementHolder.registerOverlay(block, new CopycatLook());
+        }
+    }
+
+    /** What players without the resource pack see (always used for blocks that look vanilla anyway). */
+    private static Function<BlockState, BlockState> fallback(Block block, String path) {
+        if (path.startsWith("immovable_")) {
+            Block twin = BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(path.substring("immovable_".length())));
+            BlockState s = twin.defaultBlockState();
+            return st -> s;
+        }
+        return switch (path) {
+            case "event_detector" -> st -> Blocks.TARGET.defaultBlockState();
+            case "wireless_redstone_block" -> st -> Blocks.REDSTONE_LAMP.defaultBlockState();
+            case "block_sensor" -> st -> Blocks.OBSERVER.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, st.getValue(BlockStateProperties.FACING))
+                .setValue(BlockStateProperties.POWERED, st.getValue(BlockStateProperties.POWERED));
+            case "auto_dropper" -> st -> Blocks.DROPPER.withPropertiesOf(st);
+            case "sorter_hopper" -> st -> {
+                Direction f = st.hasProperty(HopperBlock.FACING) ? st.getValue(HopperBlock.FACING) : Direction.DOWN;
+                return Blocks.HOPPER.defaultBlockState().setValue(HopperBlock.FACING, f == Direction.UP ? Direction.DOWN : f);
+            };
+            case "elder_guardian_block" -> st -> st.hasProperty(BlockStateProperties.POWERED) && st.getValue(BlockStateProperties.POWERED)
+                ? Blocks.SEA_LANTERN.defaultBlockState() : Blocks.PRISMARINE_BRICKS.defaultBlockState();
+            case "pearl_drop" -> st -> Blocks.LODESTONE.defaultBlockState();
+            case "pulse_converter" -> st -> Blocks.COMPARATOR.defaultBlockState()
+                .setValue(ComparatorBlock.FACING, st.getValue(BlockStateProperties.HORIZONTAL_FACING))
+                .setValue(ComparatorBlock.POWERED, st.getValue(BlockStateProperties.POWERED));
+            case "pulse_shortener" -> st -> Blocks.REPEATER.defaultBlockState()
+                .setValue(RepeaterBlock.FACING, st.getValue(BlockStateProperties.HORIZONTAL_FACING))
+                .setValue(RepeaterBlock.DELAY, intProp(st, "length", 1))
+                .setValue(RepeaterBlock.POWERED, st.getValue(BlockStateProperties.POWERED));
+            case "copycat_panel" -> st -> Blocks.BARRIER.defaultBlockState();
+            case "copycat_trapdoor" -> st -> Blocks.OAK_TRAPDOOR.withPropertiesOf(st);
+            case "copycat_stairs" -> st -> Blocks.OAK_STAIRS.withPropertiesOf(st);
+            default -> st -> Blocks.STONE.defaultBlockState();
+        };
+    }
+
+    private static int intProp(BlockState st, String name, int def) {
+        for (Property<?> p : st.getProperties()) {
+            if (p.getName().equals(name) && st.getValue(p) instanceof Integer i) {
+                return Math.max(1, Math.min(4, i));
+            }
+        }
+        return def;
+    }
+
+    /**
+     * Asks Polymer for a spare vanilla block state per model in the block's blockstate file (the resource pack then
+     * draws our model on it). Same model + rotation share one state.
+     */
+    private static Map<BlockState, BlockState> requestAll(Block block, Identifier id, BlockModelType... types) {
+        JsonObject variants = readJson("assets/" + id.getNamespace() + "/blockstates/" + id.getPath() + ".json").getAsJsonObject("variants");
+        Map<BlockState, BlockState> out = new HashMap<>();
+        Map<String, BlockState> byModel = new HashMap<>();
+        for (BlockState st : block.getStateDefinition().getPossibleStates()) {
+            JsonObject v = match(variants, st);
+            if (v == null) {
+                continue;
+            }
+            Identifier model = Identifier.parse(v.get("model").getAsString());
+            int x = v.has("x") ? v.get("x").getAsInt() : 0;
+            int y = v.has("y") ? v.get("y").getAsInt() : 0;
+            String key = model + "/" + x + "/" + y;
+            BlockState client = byModel.get(key);
+            if (client == null) {
+                for (BlockModelType type : types) {
+                    if (PolymerBlockResourceUtils.getBlocksLeft(type) > 0) {
+                        client = PolymerBlockResourceUtils.requestBlock(type, PolymerBlockModel.of(model, x, y));
+                        if (client != null) {
+                            break;
+                        }
+                    }
+                }
+                if (client == null) {
+                    SolsMod.LOGGER.warn("[polymer] out of spare block states for {}", id);
+                    continue;
+                }
+                byModel.put(key, client);
+            }
+            out.put(st, client);
+        }
+        return out;
+    }
+
+    private static JsonObject match(JsonObject variants, BlockState st) {
+        for (Map.Entry<String, JsonElement> e : variants.entrySet()) {
+            boolean ok = true;
+            if (!e.getKey().isEmpty()) {
+                for (String pair : e.getKey().split(",")) {
+                    String[] kv = pair.split("=");
+                    Property<?> p = st.getBlock().getStateDefinition().getProperty(kv[0]);
+                    if (p == null || !valueName(st, p).equals(kv[1])) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if (ok) {
+                JsonElement v = e.getValue();
+                return v.isJsonArray() ? v.getAsJsonArray().get(0).getAsJsonObject() : v.getAsJsonObject();
+            }
+        }
+        return null;
+    }
+
+    private static <T extends Comparable<T>> String valueName(BlockState st, Property<T> p) {
+        return p.getName(st.getValue(p));
+    }
+
+    /** Textured state for players with the pack, else the vanilla look-alike. */
+    private record Shown(Map<BlockState, BlockState> textured, Function<BlockState, BlockState> fallback) implements eu.pb4.polymer.blocks.api.PolymerTexturedBlock {
+        // (Textured: Polymer must not remap the spare note block / tripwire states we hand out back to plain ones)
+        @Override
+        public BlockState getPolymerBlockState(BlockState state, PacketContext context) {
+            if (!this.textured.isEmpty() && context != null && PolymerResourcePackUtils.hasMainPack(context)) {
+                BlockState t = this.textured.get(state);
+                if (t != null) {
+                    return t;
+                }
+            }
+            return this.fallback.apply(state);
+        }
+    }
+
+    // ---------------------------------------------------------------- copycats
+
+    /** Draws a copycat block as display entities of the block it copies, in the copycat's shape. */
+    private static final class CopycatLook implements BlockWithElementHolder {
+        @Override
+        public ElementHolder createElementHolder(ServerLevel world, BlockPos pos, BlockState state) {
+            return new CopycatHolder(world, pos.immutable());
+        }
+
+        @Override
+        public boolean tickElementHolder(ServerLevel world, BlockPos pos, BlockState state) {
+            return true;
+        }
+    }
+
+    private static final class CopycatHolder extends ElementHolder {
+        private final ServerLevel level;
+        private final BlockPos pos;
+        private Object last;
+
+        CopycatHolder(ServerLevel level, BlockPos pos) {
+            // the holder is made while its chunk is still loading: never touch the world here (that deadlocks);
+            // the displays are built on the first tick instead
+            this.level = level;
+            this.pos = pos;
+        }
+
+        @Override
+        protected void onTick() {
+            if (this.level.getChunkSource().getChunkNow(this.pos.getX() >> 4, this.pos.getZ() >> 4) == null) {
+                return;
+            }
+            if ((this.last == null || this.level.getGameTime() % 4 == 0) && !Objects.equals(this.key(), this.last)) {
+                this.rebuild();
+            }
+        }
+
+        private Object key() {
+            BlockState st = this.level.getBlockState(this.pos);
+            List<Object> k = new ArrayList<>();
+            k.add(st);
+            if (this.level.getBlockEntity(this.pos) instanceof CopycatPanelBlockEntity be) {
+                for (Direction d : Direction.values()) {
+                    k.add(be.getCopied(d));
+                }
+            } else if (this.level.getBlockEntity(this.pos) instanceof CopycatTrapdoorBlockEntity be) {
+                k.add(be.getCopied());
+            }
+            return k;
+        }
+
+        private void rebuild() {
+            this.last = this.key();
+            for (var e : new ArrayList<>(this.getElements())) {
+                this.removeElement(e);
+            }
+            BlockState st = this.level.getBlockState(this.pos);
+            BlockState glass = Blocks.GLASS.defaultBlockState();
+            if (this.level.getBlockEntity(this.pos) instanceof CopycatPanelBlockEntity be) {
+                for (Direction d : Direction.values()) {
+                    if (st.hasProperty(CopycatPanelBlock.SIDE.get(d)) && CopycatPanelBlock.has(st, d)) {
+                        BlockState copied = be.getCopied(d);
+                        AABB box = st.getBlock() instanceof CopycatPanelBlock
+                            ? sideBox(d) : new AABB(0, 0, 0, 1, 1, 1);
+                        this.box(copied != null ? copied : glass, box, 0.0);
+                    }
+                }
+            } else if (this.level.getBlockEntity(this.pos) instanceof CopycatTrapdoorBlockEntity be && be.getCopied() != null) {
+                BlockState copied = be.getCopied();
+                BlockState stairs = st.hasProperty(BlockStateProperties.STAIRS_SHAPE) ? stairsOf(copied, st) : null;
+                if (stairs != null) {
+                    this.box(stairs, new AABB(0, 0, 0, 1, 1, 1), 0.002); // the real stairs of that material
+                } else {
+                    for (AABB b : st.getShape(this.level, this.pos).toAabbs()) {
+                        this.box(copied, b, 0.002);
+                    }
+                }
+            }
+        }
+
+        /** One display of a block, stretched to fill box (block-local 0..1), grown a tiny bit to cover the base. */
+        private void box(BlockState show, AABB b, double grow) {
+            BlockDisplayElement e = new BlockDisplayElement(show);
+            b = b.inflate(grow);
+            e.setTranslation(new Vector3f((float) (b.minX - 0.5), (float) (b.minY - 0.5), (float) (b.minZ - 0.5)));
+            e.setScale(new Vector3f((float) b.getXsize(), (float) b.getYsize(), (float) b.getZsize()));
+            this.addElement(e);
+        }
+
+        private static AABB sideBox(Direction d) {
+            double t = 0.25 / 16.0;
+            return switch (d) {
+                case DOWN -> new AABB(0, 0, 0, 1, t, 1);
+                case UP -> new AABB(0, 1 - t, 0, 1, 1, 1);
+                case NORTH -> new AABB(0, 0, 0, 1, 1, t);
+                case SOUTH -> new AABB(0, 0, 1 - t, 1, 1, 1);
+                case WEST -> new AABB(0, 0, 0, t, 1, 1);
+                case EAST -> new AABB(1 - t, 0, 0, 1, 1, 1);
+            };
+        }
+    }
+
+    /** The vanilla stairs made of the copied block (stone_bricks -> stone_brick_stairs), if there is one. */
+    private static BlockState stairsOf(BlockState copied, BlockState shape) {
+        String p = BuiltInRegistries.BLOCK.getKey(copied.getBlock()).getPath();
+        for (String c : List.of(p + "_stairs", p.replaceAll("s$", "") + "_stairs", p.replace("_planks", "") + "_stairs",
+            p.replace("_bricks", "_brick") + "_stairs", p.replace("_tiles", "_tile") + "_stairs")) {
+            Identifier id = Identifier.withDefaultNamespace(c);
+            if (BuiltInRegistries.BLOCK.containsKey(id)) {
+                Block b = BuiltInRegistries.BLOCK.getValue(id);
+                return b.withPropertiesOf(shape);
+            }
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- items
+
+    private static Item standInItem(Item item, Identifier id) {
+        String path = id.getPath();
+        if (path.startsWith("immovable_")) {
+            return BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(path.substring("immovable_".length())));
+        }
+        if (item instanceof BlockItem bi && BuiltInRegistries.BLOCK.getKey(bi.getBlock()) != null) {
+            BlockState shown = PolymerBlockUtils.getPolymerBlockState(bi.getBlock().defaultBlockState(), null);
+            Item vanilla = shown.getBlock().asItem();
+            if (vanilla != Items.AIR && !ours(BuiltInRegistries.ITEM.getKey(vanilla))) {
+                return vanilla;
+            }
+        }
+        return switch (path) {
+            case "copycat_panel" -> Items.GLASS_PANE;
+            default -> Items.PAPER;
+        };
+    }
+
+    /** A Solsmod item as a vanilla item: our icon + name with the pack, the look-alike + English name without. */
+    private record StandInItem(Item vanilla, Identifier id) implements PolymerItem {
+        @Override
+        public Item getPolymerItem(ItemStack stack, PacketContext context) {
+            return this.vanilla;
+        }
+
+        @Override
+        public Identifier getPolymerItemModel(ItemStack stack, PacketContext context, HolderLookup.Provider lookup) {
+            return PolymerResourcePackUtils.hasMainPack(context) ? stack.get(DataComponents.ITEM_MODEL) : null;
+        }
+
+        @Override
+        public void modifyBasePolymerItemStack(ItemStack out, ItemStack stack, PacketContext context, HolderLookup.Provider lookup) {
+            if (stack.get(DataComponents.CUSTOM_NAME) != null) {
+                return;
+            }
+            String key = stack.getItem().getDescriptionId();
+            out.set(DataComponents.ITEM_NAME, PolymerResourcePackUtils.hasMainPack(context)
+                ? Component.translatable(key) : Component.literal(ENGLISH.getOrDefault(key, key)));
+        }
+    }
+
+    // ---------------------------------------------------------------- setup helpers
+
+    /** Turns on Polymer's resource pack auto-hosting (through the Minecraft port) unless the owner configured it. */
+    private static void enableAutoHost() {
+        try {
+            Path cfg = FabricLoader.getInstance().getConfigDir().resolve("polymer").resolve("auto-host.json");
+            if (!Files.exists(cfg)) {
+                Files.createDirectories(cfg.getParent());
+                Files.writeString(cfg, "{\n  \"enabled\": true,\n  \"require\": false\n}\n");
+            }
+        } catch (Exception e) {
+            SolsMod.LOGGER.warn("[polymer] couldn't write auto-host config: {}", e.toString());
+        }
+    }
+
+    private static void loadEnglish() {
+        for (String ns : NAMESPACES) {
+            JsonElement j = readJsonOrNull("assets/" + ns + "/lang/en_us.json");
+            if (j != null && j.isJsonObject()) {
+                for (Map.Entry<String, JsonElement> e : j.getAsJsonObject().entrySet()) {
+                    if (e.getValue().isJsonPrimitive()) {
+                        ENGLISH.put(e.getKey(), e.getValue().getAsString());
+                    }
+                }
+            }
+        }
+    }
+
+    private static JsonObject readJson(String path) {
+        JsonElement j = readJsonOrNull(path);
+        if (j == null) {
+            throw new IllegalStateException("missing " + path);
+        }
+        return j.getAsJsonObject();
+    }
+
+    private static JsonElement readJsonOrNull(String path) {
+        try (InputStream in = SolsPolymer.class.getClassLoader().getResourceAsStream(path)) {
+            return in == null ? null : JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private SolsPolymer() {
+    }
+}

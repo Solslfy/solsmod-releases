@@ -17,10 +17,21 @@ loom {
 	}
 }
 
+repositories {
+	maven { url = "https://maven.nucleoid.xyz/" } // Polymer (lets players join without the mod)
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	// Polymer, bundled inside the Solsmod jar: vanilla players can join a Solsmod server
+	for (m in ["polymer-core", "polymer-common", "polymer-networking", "polymer-reg-sync-manipulator", "polymer-blocks",
+	           "polymer-resource-pack", "polymer-autohost", "polymer-virtual-entity"]) {
+		implementation "eu.pb4:${m}:${project.polymer_version}"
+		include "eu.pb4:${m}:${project.polymer_version}"
+	}
 }
 
 processResources {
