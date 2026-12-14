@@ -1235,6 +1235,22 @@ public class OrbitalStrikeCommands {
                 source.sendSuccess(() -> Component.literal(msg).withStyle(ChatFormatting.GREEN), true);
                 return 1;
             }
+        } else if (setting.equalsIgnoreCase("npc-tab-list")) {
+            String v = value.trim().toLowerCase();
+            if (!v.equals("true") && !v.equals("false")) {
+                source.sendFailure(Component.literal("Use true or false"));
+                return 0;
+            } else {
+                boolean on = v.equals("true");
+                config.setNpcTabList(on);
+                config.save();
+                source.sendSuccess(
+                    () -> Component.literal(on ? "NPCs now show in the Tab player list" : "NPCs no longer show in the Tab player list")
+                        .withStyle(ChatFormatting.GREEN),
+                    true
+                );
+                return 1;
+            }
         } else if (setting.equalsIgnoreCase("pearl-drop-fresh-npcs")) {
             String v = value.trim().toLowerCase();
             if (!v.equals("true") && !v.equals("false")) {

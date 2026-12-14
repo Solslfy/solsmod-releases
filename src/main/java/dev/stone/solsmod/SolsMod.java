@@ -358,7 +358,7 @@ public class SolsMod implements ModInitializer {
         ),
         new SolsMod.HelpEntry(
             "  Pearl Drop settings",
-            "pearl-drop-totem-sound <true|false>, pearl-drop-npcs-per-click <1-50>, pearl-drop-detector-rod <true|false>, pearl-drop-replace-npcs <true|false>, pearl-drop-rod-count <true|false>, pearl-drop-fresh-npcs <true|false>, npc-behavior <idle|walk|fight|chungie|wedge|life>, npc-guard-radius <4-64>, npc-smart-shield <true|false>, npc-attack-all <true|false>, npc-drop-items <true|false>, npc-dig <off|natural|anything>",
+            "pearl-drop-totem-sound <true|false>, pearl-drop-npcs-per-click <1-50>, pearl-drop-detector-rod <true|false>, pearl-drop-replace-npcs <true|false>, pearl-drop-rod-count <true|false>, pearl-drop-fresh-npcs <true|false>, npc-tab-list <true|false>, npc-behavior <idle|walk|fight|chungie|wedge|life>, npc-guard-radius <4-64>, npc-smart-shield <true|false>, npc-attack-all <true|false>, npc-drop-items <true|false>, npc-dig <off|natural|anything>",
             SolsMod::isOp
         ),
         new SolsMod.HelpEntry(
@@ -530,6 +530,7 @@ public class SolsMod implements ModInitializer {
         NpcInventory.init();
         NpcBrain.register();
         dev.stone.solsmod.pearl.PortalDrop.register();
+        dev.stone.solsmod.pearl.NpcTabList.register();
         SoundRange.register();
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> HotbarShuffle.clearAll());
         ServerPlayConnectionEvents.JOIN

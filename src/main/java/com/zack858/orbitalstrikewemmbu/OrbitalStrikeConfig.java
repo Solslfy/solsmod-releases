@@ -73,6 +73,7 @@ public class OrbitalStrikeConfig {
     private boolean pearlDropReplaceNpcs = false;
     private boolean pearlDropRodCount = true;
     private boolean pearlDropFreshNpcs = false;
+    private boolean npcTabList = false;
     private String npcBehavior = "idle";
     private boolean deathSoundEnabled = true;
 
@@ -133,6 +134,7 @@ public class OrbitalStrikeConfig {
                     this.pearlDropReplaceNpcs = data.pearl_drop_replace_npcs;
                     this.pearlDropRodCount = data.pearl_drop_rod_count;
                     this.pearlDropFreshNpcs = data.pearl_drop_fresh_npcs;
+                    this.npcTabList = data.npc_tab_list;
                     this.npcBehavior = List.of("idle", "walk", "fight", "chungie", "wedge", "life").contains(data.npc_behavior) ? data.npc_behavior : "idle";
                     this.deathSoundEnabled = data.death_sound_enabled;
                     this.nukeIngredients.clear();
@@ -240,6 +242,7 @@ public class OrbitalStrikeConfig {
             data.pearl_drop_replace_npcs = this.pearlDropReplaceNpcs;
             data.pearl_drop_rod_count = this.pearlDropRodCount;
             data.pearl_drop_fresh_npcs = this.pearlDropFreshNpcs;
+            data.npc_tab_list = this.npcTabList;
             data.npc_behavior = this.npcBehavior;
             data.death_sound_enabled = this.deathSoundEnabled;
 
@@ -350,6 +353,7 @@ public class OrbitalStrikeConfig {
         this.pearlDropReplaceNpcs = false;
         this.pearlDropRodCount = true;
         this.pearlDropFreshNpcs = false;
+        this.npcTabList = false;
         this.npcBehavior = "idle";
         this.deathSoundEnabled = true;
         this.nukeIngredients.clear();
@@ -598,6 +602,14 @@ public class OrbitalStrikeConfig {
 
     public void setNpcBehavior(String mode) {
         this.npcBehavior = mode;
+    }
+
+    public boolean isNpcTabList() {
+        return this.npcTabList;
+    }
+
+    public void setNpcTabList(boolean on) {
+        this.npcTabList = on;
     }
 
     public boolean isPearlDropFreshNpcs() {
@@ -880,6 +892,7 @@ public class OrbitalStrikeConfig {
         public boolean pearl_drop_replace_npcs = false;
         public boolean pearl_drop_rod_count = true;
         public boolean pearl_drop_fresh_npcs = false;
+        public boolean npc_tab_list = false;
         public String npc_behavior = "idle";
         public boolean death_sound_enabled = true;
 

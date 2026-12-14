@@ -92,6 +92,7 @@ public final class SolsCommands {
             case "pearl-drop-replace-npcs" -> String.valueOf(c.isPearlDropReplaceNpcs());
             case "pearl-drop-rod-count" -> String.valueOf(c.isPearlDropRodCount());
             case "pearl-drop-fresh-npcs" -> String.valueOf(c.isPearlDropFreshNpcs());
+            case "npc-tab-list" -> String.valueOf(c.isNpcTabList());
             case "npc-behavior" -> c.getNpcBehavior();
             case "rod-vanishing", "vanishing" -> String.valueOf(c.isRodVanishing());
             case "pearls-keep-on-death" -> String.valueOf(c.isPearlsKeepOnDeath());
@@ -486,6 +487,7 @@ public final class SolsCommands {
         OS_SETTINGS.put("pearl-drop-replace-npcs", bool);
         OS_SETTINGS.put("pearl-drop-rod-count", bool);
         OS_SETTINGS.put("pearl-drop-fresh-npcs", bool);
+        OS_SETTINGS.put("npc-tab-list", bool);
         OS_SETTINGS.put("npc-behavior", List.of("idle", "walk", "fight", "chungie", "wedge", "life"));
         OS_SETTINGS.put("npc-guard-radius", List.of("8", "16", "24", "32"));
         OS_SETTINGS.put("npc-smart-shield", bool);

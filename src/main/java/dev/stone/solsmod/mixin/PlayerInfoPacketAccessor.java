@@ -2,14 +2,14 @@ package dev.stone.solsmod.mixin;
 
 import java.util.List;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
-import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket.Entry;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-@Mixin({ClientboundPlayerInfoUpdatePacket.class})
+/** Lets Solsmod fill a tab-list packet with its own entries (NPCs), not just real players. */
+@Mixin(ClientboundPlayerInfoUpdatePacket.class)
 public interface PlayerInfoPacketAccessor {
     @Mutable
     @Accessor("entries")
-    void solsmod$setEntries(List<Entry> var1);
+    void solsmod$setEntries(List<ClientboundPlayerInfoUpdatePacket.Entry> entries);
 }

@@ -29,7 +29,8 @@
     "PortalCartSpeedMixin",
     "DisplayInvoker",
     "BlockDisplayInvoker",
-    "MannequinInvoker"
+    "MannequinInvoker",
+    "PlayerInfoPacketAccessor"
   ],
   "injectors": {
     "defaultRequire": 1
