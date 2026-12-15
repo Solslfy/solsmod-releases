@@ -539,6 +539,7 @@ public class SolsMod implements ModInitializer {
         dev.stone.solsmod.pearl.NpcTabList.register();
         SoundRange.register();
         dev.stone.solsmod.sub.SubServers.register();
+        dev.stone.solsmod.sub.Ranks.register();
         dev.stone.solsmod.sub.KillStick.register(KILL_STICK);
         CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("op_blocks")))
             .register(out -> out.accept(dev.stone.solsmod.sub.KillStickItem.make(KILL_STICK, out.getContext().holders())));

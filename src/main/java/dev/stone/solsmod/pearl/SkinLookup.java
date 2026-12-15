@@ -48,6 +48,27 @@ public final class SkinLookup {
         }));
     }
 
+    /** Looks up a Minecraft account by name (with its skin), off the server thread; `done` runs on the server thread (null = not found). */
+    public static void fetch(MinecraftServer server, String name, java.util.function.Consumer<GameProfile> done) {
+        ServerPlayer online = server.getPlayerList().getPlayerByName(name);
+        if (online != null) {
+            done.accept(online.getGameProfile());
+            return;
+        }
+        CompletableFuture.supplyAsync(() -> {
+            try {
+                var found = server.services().profileResolver().fetchByName(name);
+                if (found.isEmpty()) {
+                    return null;
+                }
+                var full = server.services().sessionService().fetchProfile(found.get().id(), true);
+                return full != null && full.profile() != null ? full.profile() : found.get();
+            } catch (Exception e) {
+                return null;
+            }
+        }, Util.backgroundExecutor()).thenAccept(p -> server.execute(() -> done.accept(p)));
+    }
+
     private static void save(ServerPlayer who, PearlDropBlockEntity block, GameProfile profile) {
         block.setSkin(profile.id(), profile.name());
         Property tex = profile.properties().get("textures").stream().findFirst().orElse(null);

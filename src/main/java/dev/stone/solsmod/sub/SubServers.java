@@ -156,6 +156,9 @@ public final class SubServers {
         if (!lobbyMode || !groupOf(level).equals(LOBBY)) {
             return false;
         }
+        if (player instanceof ServerPlayer sp && Ranks.isBuilder(sp)) {
+            return false; // builders can build in the lobby
+        }
         return !(player.isCreative() && player instanceof ServerPlayer sp && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER));
     }
 
@@ -554,7 +557,25 @@ public final class SubServers {
             .append(Component.literal("  " + n + " playing - punch to join").withStyle(ChatFormatting.GRAY).withStyle(s -> s.withBold(false)));
     }
 
-    private static void spawnNpc(ServerPlayer op, String name) {
+    private static void setSkin(Mannequin npc, String skin) {
+        dev.stone.solsmod.pearl.SkinLookup.fetch(server, skin, profile -> {
+            if (profile != null && npc.isAlive()) {
+                npc.setComponent(DataComponents.PROFILE, net.minecraft.world.item.component.ResolvableProfile.createResolved(profile));
+            }
+        });
+    }
+
+    private static Mannequin nearestNpc(ServerPlayer p) {
+        Mannequin best = null;
+        for (Mannequin m : p.level().getEntities(EntityTypes.MANNEQUIN, e -> e.entityTags().contains(NPC_TAG) && e.distanceToSqr(p) < 100)) {
+            if (best == null || m.distanceToSqr(p) < best.distanceToSqr(p)) {
+                best = m;
+            }
+        }
+        return best;
+    }
+
+    private static Mannequin spawnNpc(ServerPlayer op, String name) {
         ServerLevel level = op.level();
         Mannequin npc = new Mannequin(EntityTypes.MANNEQUIN, level);
         npc.snapTo(op.getX(), op.getY(), op.getZ(), op.getYRot(), 0.0F);
@@ -569,6 +590,7 @@ public final class SubServers {
         npc.addTag(NPC_SUB + name);
         npc.addTag(NPC_HOME + op.getX() + "," + op.getY() + "," + op.getZ());
         level.addFreshEntity(npc);
+        return npc;
     }
 
     private static void tickNpcs() {
@@ -877,14 +899,18 @@ public final class SubServers {
                     })
                     .then(Commands.literal("confirm").executes(SubServers::delete))))
             .then(Commands.literal("npc").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES).executes(c -> {
-                    String name = StringArgumentType.getString(c, "name");
-                    if (!SUBS.containsKey(name)) {
-                        c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES).executes(c -> placeNpc(c, null))
+                    .then(Commands.argument("skin", StringArgumentType.word()).executes(c -> placeNpc(c, StringArgumentType.getString(c, "skin"))))))
+            .then(Commands.literal("npcskin").requires(SubServers::op)
+                .then(Commands.argument("skin", StringArgumentType.word()).executes(c -> {
+                    Mannequin npc = nearestNpc(c.getSource().getPlayerOrException());
+                    if (npc == null) {
+                        c.getSource().sendFailure(Component.literal("Stand within 10 blocks of a join NPC"));
                         return 0;
                     }
-                    spawnNpc(c.getSource().getPlayerOrException(), name);
-                    msg(c, "Placed a join NPC for " + name + ". Sneak-punch it in creative to remove it.", ChatFormatting.GREEN);
+                    String skin = StringArgumentType.getString(c, "skin");
+                    setSkin(npc, skin);
+                    msg(c, "Looking up " + skin + "'s skin for the " + npcSub(npc) + " NPC...", ChatFormatting.GRAY);
                     return 1;
                 })))
             .then(Commands.literal("setspawn").requires(SubServers::op).executes(c -> {
@@ -915,6 +941,20 @@ public final class SubServers {
                     msg(c, "Lobby off: the main world is a normal world again", ChatFormatting.YELLOW);
                     return 1;
                 }))));
+    }
+
+    private static int placeNpc(CommandContext<CommandSourceStack> c, String skin) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        String name = StringArgumentType.getString(c, "name");
+        if (!SUBS.containsKey(name)) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        Mannequin npc = spawnNpc(c.getSource().getPlayerOrException(), name);
+        if (skin != null) {
+            setSkin(npc, skin);
+        }
+        msg(c, "Placed a join NPC for " + name + (skin != null ? " wearing " + skin + "'s skin" : "") + ". Sneak-punch it in creative to remove it.", ChatFormatting.GREEN);
+        return 1;
     }
 
     private static int unban(CommandContext<CommandSourceStack> c, String only) {

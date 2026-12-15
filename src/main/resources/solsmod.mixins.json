@@ -31,6 +31,8 @@
     "SubEndPortalMixin",
     "SubRespawnMixin",
     "PolymerTabSyncMixin",
+    "RankNameMixin",
+    "RankChatNameMixin",
     "DisplayInvoker",
     "BlockDisplayInvoker",
     "MannequinInvoker",
