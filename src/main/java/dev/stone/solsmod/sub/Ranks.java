@@ -69,17 +69,19 @@ public final class Ranks {
         return SET.get(p.getUUID()) == Rank.BUILDER;
     }
 
-    /** The rank tag, exactly as asked: "Owner Name", "OP Name", "Builder Name". Null for no rank. */
+    /** The rank tag the way most servers show it: "[OWNER] Name", tag and name in the rank's colour. Null for no rank. */
     public static MutableComponent decorate(ServerPlayer p, Component name) {
         return switch (of(p)) {
-            case OWNER -> Component.empty().append(Component.literal("Owner").withStyle(ChatFormatting.BOLD, ChatFormatting.GOLD))
-                .append(Component.literal(" ")).append(name);
-            case OP -> Component.empty().append(Component.literal("OP").withStyle(ChatFormatting.BOLD, ChatFormatting.RED))
-                .append(Component.literal(" ")).append(name);
-            case BUILDER -> Component.empty().append(Component.literal("Builder").withStyle(ChatFormatting.BOLD, ChatFormatting.DARK_GREEN))
-                .append(Component.literal(" ")).append(name);
+            case OWNER -> tag("OWNER", ChatFormatting.GOLD, name);
+            case OP -> tag("OP", ChatFormatting.RED, name);
+            case BUILDER -> tag("BUILDER", ChatFormatting.DARK_GREEN, name);
             case NONE -> null;
         };
+    }
+
+    private static MutableComponent tag(String rank, ChatFormatting color, Component name) {
+        return Component.empty().append(Component.literal("[" + rank + "] ").withStyle(color))
+            .append(name.copy().withStyle(color));
     }
 
     public static int tabOrder(ServerPlayer p) {
