@@ -393,6 +393,7 @@ public final class SolsPolymer {
         }
         return switch (path) {
             case "copycat_panel" -> Items.GLASS_PANE;
+            case "kill_stick" -> Items.STICK;
             default -> Items.PAPER;
         };
     }

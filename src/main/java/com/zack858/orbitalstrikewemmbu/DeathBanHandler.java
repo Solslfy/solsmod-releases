@@ -228,6 +228,9 @@ public class DeathBanHandler {
                     Component.literal("You have died " + deaths + " time(s). " + (config.getDeathsUntilBan() - deaths) + " more death(s) until ban!")
                         .withStyle(ChatFormatting.RED)
                 );
+            } else if (dev.stone.solsmod.sub.SubServers.deathBanToLobby(player)) {
+                // in a sub server: locked out of it and back to the lobby instead of a server ban
+                deathCounts.remove(playerUUID);
             } else {
                 DeathBanHandler.DeathSpot spot = new DeathBanHandler.DeathSpot(world.dimension(), deathPos, player.getYRot(), player.getXRot());
                 if (isUnsafeDeath(player, damageSource)) {

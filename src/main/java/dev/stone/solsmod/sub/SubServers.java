@@ -1,0 +1,939 @@
+package dev.stone.solsmod.sub;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
+import dev.stone.solsmod.SolsMod;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemStackWithSlot;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.decoration.Mannequin;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
+import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.phys.Vec3;
+import xyz.nucleoid.fantasy.Fantasy;
+import xyz.nucleoid.fantasy.RuntimeLevelConfig;
+import xyz.nucleoid.fantasy.RuntimeLevelHandle;
+import xyz.nucleoid.fantasy.util.VoidChunkGenerator;
+
+/**
+ * Sub servers: extra worlds inside one Solsmod server (each with its own nether and end, inventories and spawn),
+ * a lobby (the main world), join NPCs you punch, /lobby, and a death ban that sends you to the lobby and locks
+ * you out of that sub server instead of banning you from the server.
+ */
+public final class SubServers {
+    public static final String LOBBY = "";
+    static final String NPC_TAG = "solsmod_sub_npc";
+    static final String NPC_SUB = "solsmod_sub=";
+    static final String NPC_HOME = "solsmod_home=";
+
+    /** One sub server. */
+    static final class Sub {
+        final String name;
+        final String type;
+        final long seed;
+        BlockPos spawn;
+        RuntimeLevelHandle over;
+        RuntimeLevelHandle nether;
+        RuntimeLevelHandle end;
+        /** Death-banned players (uuid -> name). */
+        final Map<UUID, String> locked = new LinkedHashMap<>();
+
+        Sub(String name, String type, long seed, BlockPos spawn) {
+            this.name = name;
+            this.type = type;
+            this.seed = seed;
+            this.spawn = spawn;
+        }
+    }
+
+    private static final Map<String, Sub> SUBS = new LinkedHashMap<>();
+    /** Which group each player's current inventory belongs to. */
+    private static final Map<UUID, String> CURRENT = new HashMap<>();
+    /** Where each player last stood (for moves we didn't make, like /tp). */
+    private static final Map<UUID, Spot> LAST = new HashMap<>();
+    /** The group each player died in, until they respawn. */
+    private static final Map<UUID, String> DIED_IN = new HashMap<>();
+    private static final Set<UUID> MOVING = new HashSet<>();
+    /** Players to send to the lobby once their game has loaded the world (just joined). */
+    private static final Set<UUID> TO_LOBBY = new HashSet<>();
+    private static boolean lobbyMode;
+    private static MinecraftServer server;
+
+    record Spot(ResourceKey<Level> dim, Vec3 pos, float yRot, float xRot) {
+    }
+
+    // ------------------------------------------------------------------ groups
+
+    public static boolean lobbyMode() {
+        return lobbyMode;
+    }
+
+    /** "" for the lobby (the main worlds), otherwise the sub server's name. */
+    public static String groupOf(ResourceKey<Level> dim) {
+        Identifier id = dim.identifier();
+        if (!id.getNamespace().equals("solsmod") || !id.getPath().startsWith("sub_")) {
+            return LOBBY;
+        }
+        String name = id.getPath().substring(4);
+        if (name.endsWith("_nether")) {
+            name = name.substring(0, name.length() - 7);
+        } else if (name.endsWith("_end")) {
+            name = name.substring(0, name.length() - 4);
+        }
+        return name;
+    }
+
+    public static String groupOf(Level level) {
+        return groupOf(level.dimension());
+    }
+
+    static ResourceKey<Level> key(String name, String suffix) {
+        return ResourceKey.create(Registries.DIMENSION, Identifier.fromNamespaceAndPath("solsmod", "sub_" + name + suffix));
+    }
+
+    /** Is this player protected-from in the lobby (everyone but ops in creative)? */
+    static boolean lobbyLocked(Player player, Level level) {
+        if (!lobbyMode || !groupOf(level).equals(LOBBY)) {
+            return false;
+        }
+        return !(player.isCreative() && player instanceof ServerPlayer sp && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER));
+    }
+
+    // ------------------------------------------------------------------ portals
+
+    /** Where a nether/end portal in a sub server leads: that sub server's own nether, end or overworld. */
+    public static ServerLevel portalTarget(MinecraftServer server, ServerLevel from, ResourceKey<Level> wanted) {
+        String g = groupOf(from);
+        Sub sub = g.equals(LOBBY) ? null : SUBS.get(g);
+        if (sub == null || sub.over == null) {
+            return server.getLevel(wanted);
+        }
+        if (from.dimension().equals(sub.over.getRegistryKey())) {
+            return wanted.equals(Level.END) ? sub.end.asLevel() : sub.nether.asLevel();
+        }
+        return sub.over.asLevel();
+    }
+
+    /** Leaving a sub server's end: your bed in that sub server, else its spawn. Null = not a sub end. */
+    public static TeleportTransition endExit(ServerLevel from, Entity entity) {
+        String g = groupOf(from);
+        Sub sub = g.equals(LOBBY) ? null : SUBS.get(g);
+        if (sub == null || sub.end == null || !from.dimension().equals(sub.end.getRegistryKey())) {
+            return null;
+        }
+        if (entity instanceof ServerPlayer sp) {
+            return sp.findRespawnPositionAndUseSpawnBlock(false, TeleportTransition.DO_NOTHING); // see respawnAt
+        }
+        return new TeleportTransition(sub.over.asLevel(), Vec3.atBottomCenterOf(sub.spawn), Vec3.ZERO, 0.0F, 0.0F, TeleportTransition.DO_NOTHING);
+    }
+
+    /**
+     * Where a player in a sub server respawns (after dying or leaving its end): their bed if it's in that sub server,
+     * else its spawn; the lobby if they're death banned from it. Null = keep vanilla's choice.
+     */
+    public static TeleportTransition respawnAt(ServerPlayer p, TeleportTransition vanilla, TeleportTransition.PostTeleportTransition post) {
+        String g = groupOf(p.level());
+        Sub sub = g.equals(LOBBY) ? null : SUBS.get(g);
+        if (sub == null || sub.over == null) {
+            return null;
+        }
+        if (lobbyMode && sub.locked.containsKey(p.getUUID())) {
+            Spot s = spawnOf(LOBBY);
+            return new TeleportTransition(server.overworld(), s.pos(), Vec3.ZERO, s.yRot(), 0.0F, post);
+        }
+        if (vanilla != null && groupOf(vanilla.newLevel()).equals(g)) {
+            return null;
+        }
+        return new TeleportTransition(sub.over.asLevel(), Vec3.atBottomCenterOf(sub.spawn), Vec3.ZERO, 0.0F, 0.0F, post);
+    }
+
+    // ------------------------------------------------------------------ worlds
+
+    private static RuntimeLevelHandle open(String name, String suffix, ResourceKey<net.minecraft.world.level.dimension.DimensionType> type,
+                                           ChunkGenerator gen, long seed) {
+        RuntimeLevelConfig cfg = new RuntimeLevelConfig()
+            .setDimensionType(type)
+            .setGenerator(gen)
+            .setSeed(seed)
+            .setShouldTickTime(true)
+            .setMirrorOverworldGameRules(true)
+            .setMirrorOverworldDifficulty(true);
+        return Fantasy.get(server).getOrOpenPersistentLevel(Identifier.fromNamespaceAndPath("solsmod", "sub_" + name + suffix), cfg);
+    }
+
+    private static void openAll(Sub sub) {
+        ChunkGenerator over = switch (sub.type) {
+            case "flat" -> {
+                var reg = server.registryAccess();
+                yield new FlatLevelSource(FlatLevelGeneratorSettings.getDefault(
+                    reg.lookupOrThrow(Registries.BIOME), reg.lookupOrThrow(Registries.STRUCTURE_SET), reg.lookupOrThrow(Registries.PLACED_FEATURE)));
+            }
+            case "void" -> new VoidChunkGenerator(server);
+            default -> server.overworld().getChunkSource().getGenerator();
+        };
+        sub.over = open(sub.name, "", BuiltinDimensionTypes.OVERWORLD, over, sub.seed);
+        sub.nether = open(sub.name, "_nether", BuiltinDimensionTypes.NETHER, server.getLevel(Level.NETHER).getChunkSource().getGenerator(), sub.seed);
+        sub.end = open(sub.name, "_end", BuiltinDimensionTypes.END, server.getLevel(Level.END).getChunkSource().getGenerator(), sub.seed);
+    }
+
+    private static BlockPos findSpawn(Sub sub) {
+        ServerLevel level = sub.over.asLevel();
+        if (sub.type.equals("void")) {
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    level.setBlockAndUpdate(new BlockPos(x, 63, z), Blocks.STONE.defaultBlockState());
+                }
+            }
+            return new BlockPos(0, 64, 0);
+        }
+        BlockPos best = null;
+        for (int r = 0; r <= 256 && best == null; r += 16) {
+            for (int dx = -r; dx <= r && best == null; dx += 16) {
+                for (int dz = -r; dz <= r && best == null; dz += 16) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) {
+                        continue;
+                    }
+                    level.getChunk(dx >> 4, dz >> 4);
+                    int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, dx, dz);
+                    BlockPos ground = new BlockPos(dx, y - 1, dz);
+                    if (level.getFluidState(ground).isEmpty() && level.getFluidState(ground.above()).isEmpty() && y > level.getMinY() + 1) {
+                        best = ground.above();
+                    }
+                }
+            }
+        }
+        return best != null ? best : new BlockPos(0, level.getHeight(Heightmap.Types.MOTION_BLOCKING, 0, 0), 0);
+    }
+
+    // ------------------------------------------------------------------ moving players
+
+    private static Path dir() {
+        return server.getWorldPath(LevelResource.ROOT).resolve("solsmod").resolve("subservers");
+    }
+
+    private static Path stateFile(UUID id, String group) {
+        return dir().resolve("players").resolve(id.toString()).resolve((group.equals(LOBBY) ? "_lobby" : group) + ".dat");
+    }
+
+    private static Spot here(ServerPlayer p) {
+        return new Spot(p.level().dimension(), p.position(), p.getYRot(), p.getXRot());
+    }
+
+    /** Saves the player's inventory, stats and spot as their state for `group`. */
+    private static void saveState(ServerPlayer p, String group, Spot at) {
+        TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, p.registryAccess());
+        p.getInventory().save(out.list("inv", ItemStackWithSlot.CODEC));
+        p.getEnderChestInventory().storeAsSlots(out.list("ender", ItemStackWithSlot.CODEC));
+        out.putInt("slot", p.getInventory().getSelectedSlot());
+        out.putInt("xp_level", p.experienceLevel);
+        out.putFloat("xp_progress", p.experienceProgress);
+        out.putInt("xp_total", p.totalExperience);
+        out.putFloat("health", p.getHealth());
+        out.putInt("food", p.getFoodData().getFoodLevel());
+        out.putFloat("saturation", p.getFoodData().getSaturationLevel());
+        out.store("effects", MobEffectInstance.CODEC.listOf(), List.copyOf(p.getActiveEffects()));
+        out.putInt("mode", p.gameMode.getGameModeForPlayer().getId());
+        out.storeNullable("respawn", ServerPlayer.RespawnConfig.CODEC, p.getRespawnConfig());
+        if (at != null) {
+            out.putString("dim", at.dim().identifier().toString());
+            out.putDouble("x", at.pos().x);
+            out.putDouble("y", at.pos().y);
+            out.putDouble("z", at.pos().z);
+            out.putFloat("yaw", at.yRot());
+            out.putFloat("pitch", at.xRot());
+        }
+        try {
+            Path f = stateFile(p.getUUID(), group);
+            Files.createDirectories(f.getParent());
+            NbtIo.writeCompressed(out.buildResult(), f);
+        } catch (IOException e) {
+            SolsMod.LOGGER.error("Couldn't save {}'s state for sub server '{}'", p.getName().getString(), group, e);
+        }
+    }
+
+    private static CompoundTag readState(UUID id, String group) {
+        Path f = stateFile(id, group);
+        if (!Files.exists(f)) {
+            return null;
+        }
+        try {
+            return NbtIo.readCompressed(f, NbtAccounter.unlimitedHeap());
+        } catch (IOException e) {
+            SolsMod.LOGGER.error("Couldn't read sub server state {}", f, e);
+            return null;
+        }
+    }
+
+    /** Puts a saved state (or a fresh one when null) on the player. Returns the saved spot, if any. */
+    private static Spot applyState(ServerPlayer p, CompoundTag tag, String group) {
+        p.closeContainer();
+        p.getInventory().clearContent();
+        p.getEnderChestInventory().clearContent();
+        p.removeAllEffects();
+        p.clearFire();
+        if (tag == null) {
+            p.experienceProgress = 0.0F;
+            p.totalExperience = 0;
+            p.setExperienceLevels(0);
+            p.setHealth(p.getMaxHealth());
+            p.getFoodData().setFoodLevel(20);
+            p.getFoodData().setSaturation(5.0F);
+            if (!group.equals(LOBBY)) {
+                p.setGameMode(server.getDefaultGameType());
+            }
+            p.setRespawnPosition(null, false);
+            p.inventoryMenu.sendAllDataToRemote();
+            return null;
+        }
+        ValueInput in = TagValueInput.create(ProblemReporter.DISCARDING, p.registryAccess(), tag);
+        p.getInventory().load(in.listOrEmpty("inv", ItemStackWithSlot.CODEC));
+        p.getEnderChestInventory().fromSlots(in.listOrEmpty("ender", ItemStackWithSlot.CODEC));
+        p.getInventory().setSelectedSlot(in.getIntOr("slot", 0));
+        p.experienceProgress = in.getFloatOr("xp_progress", 0.0F);
+        p.totalExperience = in.getIntOr("xp_total", 0);
+        p.setExperienceLevels(in.getIntOr("xp_level", 0));
+        p.getFoodData().setFoodLevel(in.getIntOr("food", 20));
+        p.getFoodData().setSaturation(in.getFloatOr("saturation", 5.0F));
+        in.read("effects", MobEffectInstance.CODEC.listOf()).ifPresent(list -> list.forEach(e -> p.addEffect(new MobEffectInstance(e))));
+        p.setHealth(Math.max(1.0F, in.getFloatOr("health", p.getMaxHealth())));
+        p.setGameMode(GameType.byId(in.getIntOr("mode", server.getDefaultGameType().getId())));
+        p.setRespawnPosition(in.read("respawn", ServerPlayer.RespawnConfig.CODEC).orElse(null), false);
+        p.inventoryMenu.sendAllDataToRemote();
+        String dim = tag.getStringOr("dim", "");
+        if (dim.isEmpty()) {
+            return null;
+        }
+        ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, Identifier.parse(dim));
+        return new Spot(key, new Vec3(tag.getDoubleOr("x", 0), tag.getDoubleOr("y", 0), tag.getDoubleOr("z", 0)),
+            tag.getFloatOr("yaw", 0), tag.getFloatOr("pitch", 0));
+    }
+
+    private static Spot spawnOf(String group) {
+        if (group.equals(LOBBY)) {
+            ServerLevel o = server.overworld();
+            return new Spot(Level.OVERWORLD, Vec3.atBottomCenterOf(o.getRespawnData().pos()), o.getRespawnData().yaw(), 0.0F);
+        }
+        Sub sub = SUBS.get(group);
+        return new Spot(sub.over.getRegistryKey(), Vec3.atBottomCenterOf(sub.spawn), 0.0F, 0.0F);
+    }
+
+    private static void teleport(ServerPlayer p, Spot s) {
+        ServerLevel level = server.getLevel(s.dim());
+        if (level == null) {
+            return;
+        }
+        MOVING.add(p.getUUID());
+        try {
+            p.teleport(new TeleportTransition(level, s.pos(), Vec3.ZERO, s.yRot(), s.xRot(), TeleportTransition.DO_NOTHING));
+            p.resetFallDistance();
+        } finally {
+            MOVING.remove(p.getUUID());
+        }
+    }
+
+    /** Moves a player to another group: saves what they have here, then loads what they had there. */
+    public static void transfer(ServerPlayer p, String target, boolean useSaved) {
+        String from = CURRENT.getOrDefault(p.getUUID(), groupOf(p.level()));
+        if (from.equals(target)) {
+            return;
+        }
+        if (from.equals(LOBBY) || SUBS.containsKey(from)) {
+            saveState(p, from, here(p));
+        }
+        CompoundTag saved = readState(p.getUUID(), target);
+        Spot spot = spawnOf(target);
+        if (useSaved && saved != null && saved.contains("dim")) {
+            ResourceKey<Level> k = ResourceKey.create(Registries.DIMENSION, Identifier.parse(saved.getStringOr("dim", "")));
+            if (server.getLevel(k) != null && groupOf(k).equals(target)) {
+                spot = new Spot(k, new Vec3(saved.getDoubleOr("x", 0), saved.getDoubleOr("y", 0), saved.getDoubleOr("z", 0)),
+                    saved.getFloatOr("yaw", 0), saved.getFloatOr("pitch", 0));
+            }
+        }
+        teleport(p, spot);
+        applyState(p, saved, target);
+        CURRENT.put(p.getUUID(), target);
+        save();
+    }
+
+    public static boolean join(ServerPlayer p, String name) {
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            p.sendSystemMessage(Component.literal("There's no sub server called " + name).withStyle(ChatFormatting.RED));
+            return false;
+        }
+        if (sub.locked.containsKey(p.getUUID())) {
+            p.sendSystemMessage(Component.literal("You were death banned from " + name + ". An op can let you back in.").withStyle(ChatFormatting.RED));
+            return false;
+        }
+        if (groupOf(p.level()).equals(name)) {
+            return false;
+        }
+        transfer(p, name, true);
+        p.sendSystemMessage(Component.literal("Joined " + name + ". Type /lobby to go back.").withStyle(ChatFormatting.GREEN));
+        return true;
+    }
+
+    public static void toLobby(ServerPlayer p) {
+        if (groupOf(p.level()).equals(LOBBY)) {
+            p.sendSystemMessage(Component.literal("You're already in the lobby").withStyle(ChatFormatting.GRAY));
+            return;
+        }
+        transfer(p, LOBBY, true);
+        p.sendSystemMessage(Component.literal("Back in the lobby").withStyle(ChatFormatting.GREEN));
+    }
+
+    /**
+     * Called by the death ban when a player reaches the death limit. In a sub server (with the lobby on) they're
+     * locked out of it and sent to the lobby when they respawn, instead of being banned. Returns true if handled.
+     */
+    public static boolean deathBanToLobby(ServerPlayer p) {
+        String g = groupOf(p.level());
+        Sub sub = g.equals(LOBBY) ? null : SUBS.get(g);
+        if (!lobbyMode || sub == null) {
+            return false;
+        }
+        sub.locked.put(p.getUUID(), p.getGameProfile().name());
+        try {
+            Files.deleteIfExists(stateFile(p.getUUID(), g));
+        } catch (IOException ignored) {
+        }
+        save();
+        p.sendSystemMessage(Component.literal("You were death banned from " + g + ". You'll go back to the lobby.").withStyle(ChatFormatting.RED));
+        return true;
+    }
+
+    // ------------------------------------------------------------------ data
+
+    private static void load() {
+        SUBS.clear();
+        CURRENT.clear();
+        lobbyMode = false;
+        Path f = dir().resolve("servers.dat");
+        if (!Files.exists(f)) {
+            return;
+        }
+        try {
+            CompoundTag t = NbtIo.readCompressed(f, NbtAccounter.unlimitedHeap());
+            lobbyMode = t.getBooleanOr("lobby", false);
+            for (var e : t.getListOrEmpty("servers")) {
+                if (e instanceof CompoundTag s) {
+                    Sub sub = new Sub(s.getStringOr("name", "x"), s.getStringOr("type", "normal"), s.getLongOr("seed", 0L),
+                        new BlockPos(s.getIntOr("sx", 0), s.getIntOr("sy", 64), s.getIntOr("sz", 0)));
+                    CompoundTag locked = s.getCompoundOrEmpty("locked");
+                    for (String k : locked.keySet()) {
+                        sub.locked.put(UUID.fromString(k), locked.getStringOr(k, "?"));
+                    }
+                    SUBS.put(sub.name, sub);
+                }
+            }
+            CompoundTag cur = t.getCompoundOrEmpty("current");
+            for (String k : cur.keySet()) {
+                CURRENT.put(UUID.fromString(k), cur.getStringOr(k, LOBBY));
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            SolsMod.LOGGER.error("Couldn't read sub servers", e);
+        }
+    }
+
+    static void save() {
+        if (server == null) {
+            return;
+        }
+        CompoundTag t = new CompoundTag();
+        t.putBoolean("lobby", lobbyMode);
+        ListTag list = new ListTag();
+        for (Sub sub : SUBS.values()) {
+            CompoundTag s = new CompoundTag();
+            s.putString("name", sub.name);
+            s.putString("type", sub.type);
+            s.putLong("seed", sub.seed);
+            s.putInt("sx", sub.spawn.getX());
+            s.putInt("sy", sub.spawn.getY());
+            s.putInt("sz", sub.spawn.getZ());
+            CompoundTag locked = new CompoundTag();
+            sub.locked.forEach((id, n) -> locked.putString(id.toString(), n));
+            s.put("locked", locked);
+            list.add(s);
+        }
+        t.put("servers", list);
+        CompoundTag cur = new CompoundTag();
+        CURRENT.forEach((id, g) -> cur.putString(id.toString(), g));
+        t.put("current", cur);
+        try {
+            Files.createDirectories(dir());
+            NbtIo.writeCompressed(t, dir().resolve("servers.dat"));
+        } catch (IOException e) {
+            SolsMod.LOGGER.error("Couldn't save sub servers", e);
+        }
+    }
+
+    // ------------------------------------------------------------------ join NPCs
+
+    private static String npcSub(Entity e) {
+        for (String t : e.entityTags()) {
+            if (t.startsWith(NPC_SUB)) {
+                return t.substring(NPC_SUB.length());
+            }
+        }
+        return null;
+    }
+
+    static int playing(String name) {
+        int n = 0;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (groupOf(p.level()).equals(name)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static Component label(String name) {
+        int n = playing(name);
+        return Component.literal(name).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+            .append(Component.literal("  " + n + " playing - punch to join").withStyle(ChatFormatting.GRAY).withStyle(s -> s.withBold(false)));
+    }
+
+    private static void spawnNpc(ServerPlayer op, String name) {
+        ServerLevel level = op.level();
+        Mannequin npc = new Mannequin(EntityTypes.MANNEQUIN, level);
+        npc.snapTo(op.getX(), op.getY(), op.getZ(), op.getYRot(), 0.0F);
+        npc.setYHeadRot(op.getYRot());
+        npc.setYBodyRot(op.getYRot());
+        npc.setInvulnerable(true);
+        npc.setNoGravity(true);
+        npc.setCustomName(label(name));
+        npc.setCustomNameVisible(true);
+        ((dev.stone.solsmod.mixin.MannequinInvoker) npc).solsmod$setHideDescription(true);
+        npc.addTag(NPC_TAG);
+        npc.addTag(NPC_SUB + name);
+        npc.addTag(NPC_HOME + op.getX() + "," + op.getY() + "," + op.getZ());
+        level.addFreshEntity(npc);
+    }
+
+    private static void tickNpcs() {
+        for (ServerLevel level : server.getAllLevels()) {
+            if (!groupOf(level).equals(LOBBY)) {
+                continue;
+            }
+            for (Mannequin npc : level.getEntities(EntityTypes.MANNEQUIN, e -> e.entityTags().contains(NPC_TAG))) {
+                String name = npcSub(npc);
+                if (name == null) {
+                    continue;
+                }
+                npc.setCustomName(SUBS.containsKey(name) ? label(name)
+                    : Component.literal(name + " (deleted)").withStyle(ChatFormatting.DARK_GRAY));
+                for (String t : npc.entityTags()) {
+                    if (t.startsWith(NPC_HOME)) {
+                        String[] xyz = t.substring(NPC_HOME.length()).split(",");
+                        try {
+                            Vec3 home = new Vec3(Double.parseDouble(xyz[0]), Double.parseDouble(xyz[1]), Double.parseDouble(xyz[2]));
+                            if (npc.position().distanceToSqr(home) > 0.01) {
+                                npc.snapTo(home.x, home.y, home.z, npc.getYRot(), 0.0F);
+                                npc.setDeltaMovement(Vec3.ZERO);
+                            }
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Punching (or right-clicking) a join NPC. Op in creative + sneaking removes it. */
+    private static InteractionResult npcHit(Player player, Entity entity) {
+        String name = npcSub(entity);
+        if (name == null || !entity.entityTags().contains(NPC_TAG)) {
+            return null;
+        }
+        if (player instanceof ServerPlayer sp) {
+            if (sp.isShiftKeyDown() && sp.isCreative() && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {
+                entity.discard();
+                sp.sendSystemMessage(Component.literal("Removed the join NPC for " + name).withStyle(ChatFormatting.GRAY));
+            } else {
+                join(sp, name);
+            }
+        }
+        return InteractionResult.SUCCESS;
+    }
+
+    // ------------------------------------------------------------------ events
+
+    /** Rejoining puts you in the lobby (your spot in the sub server is saved). */
+    public static void onJoin(ServerPlayer p) {
+        if (server == null) {
+            return;
+        }
+        String actual = groupOf(p.level());
+        String recorded = CURRENT.get(p.getUUID());
+        if (recorded != null && !recorded.equals(actual)) {
+            // the world they were in is gone (deleted sub server): their items belong to that group
+            if (SUBS.containsKey(recorded) || recorded.equals(LOBBY)) {
+                saveState(p, recorded, null);
+            }
+            applyState(p, readState(p.getUUID(), actual), actual);
+            CURRENT.put(p.getUUID(), actual);
+        }
+        if (lobbyMode && !actual.equals(LOBBY)) {
+            TO_LOBBY.add(p.getUUID()); // once their game has loaded in
+        }
+    }
+
+    public static void register() {
+        ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+            server = s;
+            load();
+            for (Sub sub : SUBS.values()) {
+                openAll(sub);
+            }
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(s -> save());
+        ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
+            server = null;
+            SUBS.clear();
+            CURRENT.clear();
+            LAST.clear();
+            DIED_IN.clear();
+            TO_LOBBY.clear();
+        });
+
+        // rejoining puts you in the lobby (your spot in the sub server is saved)
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> onJoin(handler.getPlayer()));
+
+
+
+        // moved between groups by something else (/tp, /execute in ...): swap inventories, keep where they landed
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((p, origin, dest) -> {
+            if (MOVING.contains(p.getUUID())) {
+                return;
+            }
+            String from = groupOf(origin);
+            String to = groupOf(dest);
+            if (from.equals(to) || (!SUBS.containsKey(from) && !from.equals(LOBBY)) || (!SUBS.containsKey(to) && !to.equals(LOBBY))) {
+                return;
+            }
+            Spot last = LAST.get(p.getUUID());
+            saveState(p, from, last != null && groupOf(last.dim()).equals(from) ? last : null);
+            applyState(p, readState(p.getUUID(), to), to);
+            CURRENT.put(p.getUUID(), to);
+        });
+
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity instanceof ServerPlayer p) {
+                DIED_IN.put(p.getUUID(), groupOf(p.level()));
+            }
+        });
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldP, p, alive) -> {
+            String died = DIED_IN.remove(p.getUUID());
+            if (alive || died == null || died.equals(LOBBY)) {
+                return;
+            }
+            // respawnAt already picked the place; a death ban lands them in the lobby with their lobby things
+            if (groupOf(p.level()).equals(LOBBY) && !LOBBY.equals(CURRENT.get(p.getUUID()))) {
+                applyState(p, readState(p.getUUID(), LOBBY), LOBBY);
+                CURRENT.put(p.getUUID(), LOBBY);
+                save();
+            }
+        });
+
+        ServerTickEvents.END_SERVER_TICK.register(s -> {
+            if (s.getTickCount() % 20 == 0) {
+                for (ServerPlayer p : s.getPlayerList().getPlayers()) {
+                    if (!p.isDeadOrDying()) {
+                        LAST.put(p.getUUID(), here(p));
+                    }
+                }
+            }
+            if (!TO_LOBBY.isEmpty()) {
+                TO_LOBBY.removeIf(id -> {
+                    ServerPlayer p = s.getPlayerList().getPlayer(id);
+                    if (p == null) {
+                        return true;
+                    }
+                    if (!p.connection.hasClientLoaded() || p.isDeadOrDying()) {
+                        return false;
+                    }
+                    if (!groupOf(p.level()).equals(LOBBY)) {
+                        transfer(p, LOBBY, true);
+                    }
+                    return true;
+                });
+            }
+            if (s.getTickCount() % 40 == 0 && (!SUBS.isEmpty() || lobbyMode)) {
+                tickNpcs();
+            }
+        });
+
+        // join NPCs come first, then the lobby protection
+        AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+            if (level.isClientSide()) {
+                return InteractionResult.PASS;
+            }
+            InteractionResult npc = npcHit(player, entity);
+            if (npc != null) {
+                return npc;
+            }
+            return lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS;
+        });
+        UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+            if (level.isClientSide()) {
+                return InteractionResult.PASS;
+            }
+            if (entity.entityTags().contains(NPC_TAG)) {
+                return hand == net.minecraft.world.InteractionHand.MAIN_HAND ? npcHit(player, entity) : InteractionResult.FAIL;
+            }
+            return lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS;
+        });
+        PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> !lobbyLocked(player, level));
+        UseBlockCallback.EVENT.register((player, level, hand, hit) ->
+            !level.isClientSide() && lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS);
+        UseItemCallback.EVENT.register((player, level, hand) -> {
+            if (level.isClientSide() || !lobbyLocked(player, level)) {
+                return InteractionResult.PASS;
+            }
+            // eating and drinking still work
+            return player.getItemInHand(hand).has(DataComponents.CONSUMABLE) ? InteractionResult.PASS : InteractionResult.FAIL;
+        });
+        // no PvP in the lobby (melee, arrows, anything a player caused)
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            if (!lobbyMode || !(entity instanceof ServerPlayer) || !groupOf(entity.level()).equals(LOBBY)) {
+                return true;
+            }
+            return !(source.getEntity() instanceof Player);
+        });
+
+        CommandRegistrationCallback.EVENT.register((d, ctx, env) -> commands(d));
+    }
+
+    // ------------------------------------------------------------------ commands
+
+    private static boolean op(CommandSourceStack s) {
+        return s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
+    }
+
+    private static final SuggestionProvider<CommandSourceStack> NAMES = (c, b) -> SharedSuggestionProvider.suggest(SUBS.keySet(), b);
+    private static final SuggestionProvider<CommandSourceStack> LOCKED = (c, b) -> {
+        List<String> names = new ArrayList<>();
+        SUBS.values().forEach(s -> names.addAll(s.locked.values()));
+        return SharedSuggestionProvider.suggest(names, b);
+    };
+
+    private static void msg(CommandContext<CommandSourceStack> c, String text, ChatFormatting color) {
+        c.getSource().sendSuccess(() -> Component.literal(text).withStyle(color), false);
+    }
+
+    private static int create(CommandContext<CommandSourceStack> c, long seed) {
+        String name = StringArgumentType.getString(c, "name").toLowerCase(java.util.Locale.ROOT);
+        String type = StringArgumentType.getString(c, "type").toLowerCase(java.util.Locale.ROOT);
+        if (!name.matches("[a-z0-9_]{1,24}") || name.endsWith("_nether") || name.endsWith("_end")) {
+            c.getSource().sendFailure(Component.literal("Names can use a-z, 0-9 and _ (up to 24), and can't end in _nether or _end"));
+            return 0;
+        }
+        if (!List.of("normal", "flat", "void").contains(type)) {
+            c.getSource().sendFailure(Component.literal("Type must be normal, flat or void"));
+            return 0;
+        }
+        if (SUBS.containsKey(name)) {
+            c.getSource().sendFailure(Component.literal("There's already a sub server called " + name));
+            return 0;
+        }
+        Sub sub = new Sub(name, type, seed, BlockPos.ZERO);
+        SUBS.put(name, sub);
+        openAll(sub);
+        sub.spawn = findSpawn(sub);
+        boolean first = !lobbyMode;
+        lobbyMode = true;
+        save();
+        msg(c, "Made sub server " + name + " (" + type + ", seed " + seed + "). Put a join NPC with /solsmod-sub npc " + name, ChatFormatting.GREEN);
+        if (first) {
+            msg(c, "The lobby is on: the main world is now break, place and interact proof (ops in creative can still build).", ChatFormatting.YELLOW);
+        }
+        return 1;
+    }
+
+    private static int delete(CommandContext<CommandSourceStack> c) {
+        String name = StringArgumentType.getString(c, "name");
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        for (ServerPlayer p : List.copyOf(server.getPlayerList().getPlayers())) {
+            if (groupOf(p.level()).equals(name)) {
+                transfer(p, LOBBY, true);
+                p.sendSystemMessage(Component.literal("The sub server " + name + " was deleted").withStyle(ChatFormatting.RED));
+            }
+        }
+        for (RuntimeLevelHandle h : new RuntimeLevelHandle[]{sub.over, sub.nether, sub.end}) {
+            if (h != null) {
+                h.delete();
+            }
+        }
+        SUBS.remove(name);
+        CURRENT.values().removeIf(name::equals);
+        try (var players = Files.list(dir().resolve("players"))) {
+            players.forEach(pd -> {
+                try {
+                    Files.deleteIfExists(pd.resolve(name + ".dat"));
+                } catch (IOException ignored) {
+                }
+            });
+        } catch (IOException ignored) {
+        }
+        save();
+        msg(c, "Deleted sub server " + name, ChatFormatting.GREEN);
+        return 1;
+    }
+
+    private static void commands(CommandDispatcher<CommandSourceStack> d) {
+        d.register(Commands.literal("lobby").executes(c -> {
+            toLobby(c.getSource().getPlayerOrException());
+            return 1;
+        }));
+        d.register(Commands.literal("solsmod-sub")
+            .then(Commands.literal("list").executes(c -> {
+                if (SUBS.isEmpty()) {
+                    msg(c, "No sub servers yet. Ops: /solsmod-sub create <name> <normal|flat|void>", ChatFormatting.GRAY);
+                }
+                for (Sub s : SUBS.values()) {
+                    msg(c, s.name + " - " + s.type + ", " + playing(s.name) + " playing, " + s.locked.size() + " death banned", ChatFormatting.GOLD);
+                }
+                msg(c, "Lobby protection: " + (lobbyMode ? "on" : "off"), ChatFormatting.GRAY);
+                return 1;
+            }))
+            .then(Commands.literal("join").then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES).executes(c ->
+                join(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "name")) ? 1 : 0)))
+            .then(Commands.literal("create").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word())
+                    .then(Commands.argument("type", StringArgumentType.word())
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("normal", "flat", "void"), b))
+                        .executes(c -> create(c, new java.util.Random().nextLong()))
+                        .then(Commands.argument("seed", LongArgumentType.longArg()).executes(c -> create(c, LongArgumentType.getLong(c, "seed")))))))
+            .then(Commands.literal("delete").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(c -> {
+                        msg(c, "This deletes the world for good. Type /solsmod-sub delete " + StringArgumentType.getString(c, "name") + " confirm", ChatFormatting.RED);
+                        return 0;
+                    })
+                    .then(Commands.literal("confirm").executes(SubServers::delete))))
+            .then(Commands.literal("npc").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES).executes(c -> {
+                    String name = StringArgumentType.getString(c, "name");
+                    if (!SUBS.containsKey(name)) {
+                        c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+                        return 0;
+                    }
+                    spawnNpc(c.getSource().getPlayerOrException(), name);
+                    msg(c, "Placed a join NPC for " + name + ". Sneak-punch it in creative to remove it.", ChatFormatting.GREEN);
+                    return 1;
+                })))
+            .then(Commands.literal("setspawn").requires(SubServers::op).executes(c -> {
+                ServerPlayer p = c.getSource().getPlayerOrException();
+                Sub sub = SUBS.get(groupOf(p.level()));
+                if (sub == null || !p.level().dimension().equals(sub.over.getRegistryKey())) {
+                    c.getSource().sendFailure(Component.literal("Stand in a sub server's overworld to set its spawn"));
+                    return 0;
+                }
+                sub.spawn = p.blockPosition();
+                save();
+                msg(c, "Spawn for " + sub.name + " set here", ChatFormatting.GREEN);
+                return 1;
+            }))
+            .then(Commands.literal("unban").requires(SubServers::op)
+                .then(Commands.argument("player", StringArgumentType.word()).suggests(LOCKED).executes(c -> unban(c, null))
+                    .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES).executes(c -> unban(c, StringArgumentType.getString(c, "name"))))))
+            .then(Commands.literal("lobby").requires(SubServers::op)
+                .then(Commands.literal("on").executes(c -> {
+                    lobbyMode = true;
+                    save();
+                    msg(c, "Lobby on: the main world is protected and players rejoin in the lobby", ChatFormatting.GREEN);
+                    return 1;
+                }))
+                .then(Commands.literal("off").executes(c -> {
+                    lobbyMode = false;
+                    save();
+                    msg(c, "Lobby off: the main world is a normal world again", ChatFormatting.YELLOW);
+                    return 1;
+                }))));
+    }
+
+    private static int unban(CommandContext<CommandSourceStack> c, String only) {
+        String player = StringArgumentType.getString(c, "player");
+        int n = 0;
+        for (Sub s : SUBS.values()) {
+            if (only == null || s.name.equals(only)) {
+                n += s.locked.values().removeIf(v -> v.equalsIgnoreCase(player)) ? 1 : 0;
+            }
+        }
+        save();
+        if (n == 0) {
+            c.getSource().sendFailure(Component.literal(player + " isn't death banned from " + (only == null ? "any sub server" : only)));
+            return 0;
+        }
+        msg(c, player + " can join again (" + n + " sub server" + (n == 1 ? "" : "s") + ")", ChatFormatting.GREEN);
+        return n;
+    }
+
+    private SubServers() {
+    }
+}
