@@ -39,6 +39,14 @@ public class SolsModClient implements ClientModInitializer {
             }
         });
         MenuScreens.register(SolsMod.SORTER_MENU, SorterHopperScreen::new);
+        // skin changer button in the pause menu
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
+            if (screen instanceof net.minecraft.client.gui.screens.PauseScreen pause && pause.showsPauseMenu()) {
+                net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(net.minecraft.client.gui.components.Button.builder(
+                    net.minecraft.network.chat.Component.literal("Change Skin"), b -> mc.gui.setScreen(new dev.stone.solsmod.client.skin.SkinScreen(screen)))
+                    .bounds(4, 4, 90, 20).build());
+            }
+        });
         ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.pearl.SpawnMap.Open.TYPE,
             (payload, ctx) -> ctx.client().gui.setScreen(new SpawnMapScreen(payload)));
         ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.pearl.SpawnMap.Tile.TYPE, (payload, ctx) -> {

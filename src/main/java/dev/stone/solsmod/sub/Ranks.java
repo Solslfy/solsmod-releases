@@ -74,7 +74,8 @@ public final class Ranks {
         return switch (of(p)) {
             case OWNER -> Component.empty().append(Component.literal("Owner").withStyle(ChatFormatting.BOLD, ChatFormatting.GOLD))
                 .append(Component.literal(" ")).append(name);
-            case OP -> Component.empty().append(Component.literal("OP ").withStyle(ChatFormatting.BOLD, ChatFormatting.RED)).append(name);
+            case OP -> Component.empty().append(Component.literal("OP").withStyle(ChatFormatting.BOLD, ChatFormatting.RED))
+                .append(Component.literal(" ")).append(name);
             case BUILDER -> Component.empty().append(Component.literal("Builder").withStyle(ChatFormatting.BOLD, ChatFormatting.DARK_GREEN))
                 .append(Component.literal(" ")).append(name);
             case NONE -> null;

@@ -325,6 +325,20 @@ public class SolsMod implements ModInitializer {
         Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("building_blocks")
     );
     private static final Identifier LATE = Identifier.fromNamespaceAndPath("solsmod", "late");
+    private static final java.util.Set<String> VANILLA_COMMANDS = new java.util.HashSet<>();
+    /** Descriptions for commands that aren't in HELP (keyed by command name). */
+    private static final java.util.Map<String, String> MORE_HELP = java.util.Map.ofEntries(
+        java.util.Map.entry("lobby", "Go back to the lobby from a sub server"),
+        java.util.Map.entry("os", "Short for /orbitalstrike"),
+        java.util.Map.entry("strike", "Short for /orbitalstrike"),
+        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create, delete, npc, npcskin, setspawn, lock, unban, lobby on|off"),
+        java.util.Map.entry("solsmod-rank", "Give a player a rank: owner, builder or none (ops show OP)"),
+        java.util.Map.entry("solsmod-give", "Give yourself a Solsmod block or item"),
+        java.util.Map.entry("solsmod-soundrange", "Show how far nearby sound blocks can be heard"),
+        java.util.Map.entry("solsmod-setting", "Change a Solsmod setting"),
+        java.util.Map.entry("gamemode", "Change your game mode (builders can use it on themselves)")
+    );
+
     private static final List<SolsMod.HelpEntry> HELP = List.of(
         new SolsMod.HelpEntry("/help", "Show this list", s -> true),
         new SolsMod.HelpEntry("/hs", "Toggle hotbar shuffle: after you place a block, switch to a random block in your hotbar (works with /rm)", SolsMod::isOp),
@@ -461,6 +475,13 @@ public class SolsMod implements ModInitializer {
     @Override
     public void onInitialize() {
         FoxCannon.register();
+        // remember which commands are Minecraft's own (registered before any mod), so /help can list everything else
+        Identifier first = Identifier.fromNamespaceAndPath("solsmod", "help_snapshot");
+        CommandRegistrationCallback.EVENT.addPhaseOrdering(first, net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE);
+        CommandRegistrationCallback.EVENT.register(first, (dispatcher, buildContext, selection) -> {
+            VANILLA_COMMANDS.clear();
+            dispatcher.getRoot().getChildren().forEach(n -> VANILLA_COMMANDS.add(n.getName()));
+        });
         CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) -> {
             registerHotbarShuffle(dispatcher);
             registerHelp(dispatcher);
@@ -511,6 +532,7 @@ public class SolsMod implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(SensorPayloads.Open.TYPE, SensorPayloads.Open.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SensorPayloads.SetDir.TYPE, SensorPayloads.SetDir.CODEC);
         dev.stone.solsmod.pearl.SpawnMap.register();
+        SkinRefresh.register();
         ServerPlayNetworking.registerGlobalReceiver(
             SensorPayloads.SetDir.TYPE, (payload, ctx) -> BlockSensorBlock.setFacing(ctx.player(), payload.pos(), payload.dir())
         );
@@ -612,6 +634,33 @@ public class SolsMod implements ModInitializer {
                             }
                         }
 
+                        // every other mod command this player can use, straight from the command list
+                        java.util.Set<String> listed = new java.util.HashSet<>();
+                        for (SolsMod.HelpEntry entry : HELP) {
+                            listed.add(entry.usage().substring(1).split(" ")[0]);
+                        }
+                        var root = ctx.getSource().getServer().getCommands().getDispatcher().getRoot();
+                        List<String> extra = new java.util.ArrayList<>();
+                        for (var node : root.getChildren()) {
+                            String name = node.getName();
+                            if ((!VANILLA_COMMANDS.contains(name) || name.equals("gamemode") && !source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                                && !listed.contains(name) && !name.equals("polymer") && node.canUse(source)) {
+                                extra.add(name);
+                            }
+                        }
+                        java.util.Collections.sort(extra);
+                        for (String name : extra) {
+                            String desc = MORE_HELP.get(name);
+                            if (desc == null) {
+                                var node = root.getChild(name);
+                                var usage = ctx.getSource().getServer().getCommands().getDispatcher().getSmartUsage(node, source).values();
+                                desc = usage.isEmpty() ? "" : String.join("  |  ", usage.stream().limit(3).toList());
+                            }
+                            String d = desc;
+                            source.sendSuccess(() -> Component.literal("/" + name).withStyle(ChatFormatting.AQUA)
+                                .append(Component.literal(d.isEmpty() ? "" : " - " + d).withStyle(ChatFormatting.GRAY)), false);
+                            shown++;
+                        }
                         source.sendSuccess(() -> Component.literal("For Minecraft commands, use /help <command>").withStyle(ChatFormatting.DARK_GRAY), false);
                         return shown;
                     }

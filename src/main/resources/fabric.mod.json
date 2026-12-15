@@ -22,7 +22,7 @@
       "dev.stone.solsmod.client.SolsModClient"
     ]
   },
-  "mixins": ["eventdetector.mixins.json", "solsmod.mixins.json"],
+  "mixins": ["eventdetector.mixins.json", "solsmod.mixins.json", {"config": "solsmod.client.mixins.json", "environment": "client"}],
   "breaks": {
     "orbitalstrikewemmbu": "*",
     "eventdetector": "*",

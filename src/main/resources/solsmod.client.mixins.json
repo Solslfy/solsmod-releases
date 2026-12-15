@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "dev.stone.solsmod.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "PlayerInfoCacheMixin",
+    "ClientPlayerInfoAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
