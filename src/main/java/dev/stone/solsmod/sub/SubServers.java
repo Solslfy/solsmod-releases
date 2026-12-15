@@ -97,6 +97,12 @@ public final class SubServers {
         RuntimeLevelHandle end;
         /** Death-banned players (uuid -> name). */
         final Map<UUID, String> locked = new LinkedHashMap<>();
+        /** Who may join, build and PvP here ("join", "build", "pvp"). */
+        final Map<String, SubLock> locks = new LinkedHashMap<>();
+
+        SubLock lock(String what) {
+            return this.locks.computeIfAbsent(what, k -> new SubLock());
+        }
 
         Sub(String name, String type, long seed, BlockPos spawn) {
             this.name = name;
@@ -154,12 +160,32 @@ public final class SubServers {
     /** Is this player protected-from in the lobby (everyone but ops in creative)? */
     static boolean lobbyLocked(Player player, Level level) {
         if (!lobbyMode || !groupOf(level).equals(LOBBY)) {
-            return false;
+            return buildLocked(player, level);
         }
         if (player instanceof ServerPlayer sp && Ranks.isBuilder(sp)) {
             return false; // builders can build in the lobby
         }
         return !(player.isCreative() && player instanceof ServerPlayer sp && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER));
+    }
+
+    /** A sub server whose build lock doesn't let this player build. */
+    static boolean buildLocked(Player player, Level level) {
+        Sub sub = SUBS.get(groupOf(level));
+        return sub != null && player instanceof ServerPlayer sp && !sub.lock("build").allows(sp);
+    }
+
+    static boolean isOp(Player player) {
+        return player instanceof ServerPlayer sp && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
+    }
+
+    /** May `attacker` hurt the player `victim` here? Lobby: ops only. Sub servers: their PvP lock. */
+    public static boolean pvpAllowed(Player attacker, Player victim) {
+        String g = groupOf(victim.level());
+        if (g.equals(LOBBY)) {
+            return !lobbyMode || isOp(attacker);
+        }
+        Sub sub = SUBS.get(g);
+        return sub == null || !(attacker instanceof ServerPlayer sp) || sub.lock("pvp").allows(sp);
     }
 
     // ------------------------------------------------------------------ portals
@@ -424,6 +450,11 @@ public final class SubServers {
             p.sendSystemMessage(Component.literal("There's no sub server called " + name).withStyle(ChatFormatting.RED));
             return false;
         }
+        SubLock lock = sub.lock("join");
+        if (!lock.allows(p)) {
+            p.sendSystemMessage(Component.literal(name + " is " + lock.describe() + " only").withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (sub.locked.containsKey(p.getUUID())) {
             p.sendSystemMessage(Component.literal("You were death banned from " + name + ". An op can let you back in.").withStyle(ChatFormatting.RED));
             return false;
@@ -482,6 +513,10 @@ public final class SubServers {
                 if (e instanceof CompoundTag s) {
                     Sub sub = new Sub(s.getStringOr("name", "x"), s.getStringOr("type", "normal"), s.getLongOr("seed", 0L),
                         new BlockPos(s.getIntOr("sx", 0), s.getIntOr("sy", 64), s.getIntOr("sz", 0)));
+                    CompoundTag locks = s.getCompoundOrEmpty("locks");
+                    for (String k : locks.keySet()) {
+                        sub.locks.put(k, SubLock.load(locks.getCompoundOrEmpty(k)));
+                    }
                     CompoundTag locked = s.getCompoundOrEmpty("locked");
                     for (String k : locked.keySet()) {
                         sub.locked.put(UUID.fromString(k), locked.getStringOr(k, "?"));
@@ -516,6 +551,13 @@ public final class SubServers {
             CompoundTag locked = new CompoundTag();
             sub.locked.forEach((id, n) -> locked.putString(id.toString(), n));
             s.put("locked", locked);
+            CompoundTag locks = new CompoundTag();
+            sub.locks.forEach((k, l) -> {
+                if (l.on()) {
+                    locks.put(k, l.save());
+                }
+            });
+            s.put("locks", locks);
             list.add(s);
         }
         t.put("servers", list);
@@ -553,8 +595,13 @@ public final class SubServers {
 
     private static Component label(String name) {
         int n = playing(name);
-        return Component.literal(name).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+        SubLock join = SUBS.get(name).lock("join");
+        var out = Component.literal(name).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
             .append(Component.literal("  " + n + " playing - punch to join").withStyle(ChatFormatting.GRAY).withStyle(s -> s.withBold(false)));
+        if (join.on()) {
+            out.append(Component.literal("  (" + join.describe() + " only)").withStyle(ChatFormatting.RED).withStyle(s -> s.withBold(false)));
+        }
+        return out;
     }
 
     private static void setSkin(Mannequin npc, String skin) {
@@ -755,6 +802,14 @@ public final class SubServers {
             if (npc != null) {
                 return npc;
             }
+            if (entity instanceof Player victim) {
+                return pvpAllowed(player, victim) ? InteractionResult.PASS : InteractionResult.FAIL;
+            }
+            if (buildLocked(player, level)) {
+                // in a build-locked sub server you can still fight mobs, just not break decorations
+                return entity instanceof net.minecraft.world.entity.decoration.HangingEntity || entity instanceof net.minecraft.world.entity.decoration.ArmorStand
+                    ? InteractionResult.FAIL : InteractionResult.PASS;
+            }
             return lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS;
         });
         UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
@@ -763,6 +818,10 @@ public final class SubServers {
             }
             if (entity.entityTags().contains(NPC_TAG)) {
                 return hand == net.minecraft.world.InteractionHand.MAIN_HAND ? npcHit(player, entity) : InteractionResult.FAIL;
+            }
+            if (buildLocked(player, level)) {
+                return entity instanceof net.minecraft.world.entity.decoration.HangingEntity || entity instanceof net.minecraft.world.entity.decoration.ArmorStand
+                    ? InteractionResult.FAIL : InteractionResult.PASS;
             }
             return lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS;
         });
@@ -773,15 +832,21 @@ public final class SubServers {
             if (level.isClientSide() || !lobbyLocked(player, level)) {
                 return InteractionResult.PASS;
             }
+            var item = player.getItemInHand(hand);
+            if (buildLocked(player, level)) {
+                // build-locked sub server: no buckets or spawn eggs, everything else (bows, pearls, food) is fine
+                return item.getItem() instanceof net.minecraft.world.item.BucketItem || item.getItem() instanceof net.minecraft.world.item.SpawnEggItem
+                    ? InteractionResult.FAIL : InteractionResult.PASS;
+            }
             // eating and drinking still work
-            return player.getItemInHand(hand).has(DataComponents.CONSUMABLE) ? InteractionResult.PASS : InteractionResult.FAIL;
+            return item.has(DataComponents.CONSUMABLE) ? InteractionResult.PASS : InteractionResult.FAIL;
         });
-        // no PvP in the lobby (melee, arrows, anything a player caused)
+        // PvP: in the lobby only ops can hurt players; in a sub server its PvP lock decides (melee, arrows, anything)
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
-            if (!lobbyMode || !(entity instanceof ServerPlayer) || !groupOf(entity.level()).equals(LOBBY)) {
+            if (!(entity instanceof ServerPlayer victim) || !(source.getEntity() instanceof Player attacker) || attacker == victim) {
                 return true;
             }
-            return !(source.getEntity() instanceof Player);
+            return pvpAllowed(attacker, victim);
         });
 
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> commands(d));
@@ -928,6 +993,25 @@ public final class SubServers {
             .then(Commands.literal("unban").requires(SubServers::op)
                 .then(Commands.argument("player", StringArgumentType.word()).suggests(LOCKED).executes(c -> unban(c, null))
                     .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES).executes(c -> unban(c, StringArgumentType.getString(c, "name"))))))
+            .then(Commands.literal("lock").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(SubServers::showLocks)
+                    .then(Commands.argument("what", StringArgumentType.word())
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("join", "build", "pvp"), b))
+                        .then(Commands.literal("rank").then(Commands.argument("rank", StringArgumentType.word())
+                            .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("builder", "op", "owner", "none"), b))
+                            .executes(c -> editLock(c, "rank"))))
+                        .then(Commands.literal("add").then(Commands.argument("player", StringArgumentType.word())
+                            .suggests((c, b) -> SharedSuggestionProvider.suggest(c.getSource().getOnlinePlayerNames(), b))
+                            .executes(c -> editLock(c, "add"))))
+                        .then(Commands.literal("remove").then(Commands.argument("player", StringArgumentType.word())
+                            .suggests((c, b) -> {
+                                Sub sub = SUBS.get(StringArgumentType.getString(c, "name"));
+                                String what = StringArgumentType.getString(c, "what");
+                                return SharedSuggestionProvider.suggest(sub == null ? List.of() : sub.lock(what).names, b);
+                            })
+                            .executes(c -> editLock(c, "remove"))))
+                        .then(Commands.literal("clear").executes(c -> editLock(c, "clear"))))))
             .then(Commands.literal("lobby").requires(SubServers::op)
                 .then(Commands.literal("on").executes(c -> {
                     lobbyMode = true;
@@ -954,6 +1038,62 @@ public final class SubServers {
             setSkin(npc, skin);
         }
         msg(c, "Placed a join NPC for " + name + (skin != null ? " wearing " + skin + "'s skin" : "") + ". Sneak-punch it in creative to remove it.", ChatFormatting.GREEN);
+        return 1;
+    }
+
+    private static int showLocks(CommandContext<CommandSourceStack> c) {
+        String name = StringArgumentType.getString(c, "name");
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        for (String what : List.of("join", "build", "pvp")) {
+            SubLock l = sub.lock(what);
+            msg(c, what + ": " + l.describe() + (l.names.isEmpty() ? "" : " (" + String.join(", ", l.names) + ")"),
+                l.on() ? ChatFormatting.GOLD : ChatFormatting.GRAY);
+        }
+        return 1;
+    }
+
+    private static int editLock(CommandContext<CommandSourceStack> c, String action) {
+        String name = StringArgumentType.getString(c, "name");
+        String what = StringArgumentType.getString(c, "what").toLowerCase(java.util.Locale.ROOT);
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        if (!List.of("join", "build", "pvp").contains(what)) {
+            c.getSource().sendFailure(Component.literal("Lock join, build or pvp"));
+            return 0;
+        }
+        SubLock l = sub.lock(what);
+        switch (action) {
+            case "rank" -> {
+                String r = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
+                l.minRank = switch (r) {
+                    case "builder" -> Ranks.Rank.BUILDER;
+                    case "op" -> Ranks.Rank.OP;
+                    case "owner" -> Ranks.Rank.OWNER;
+                    case "none" -> Ranks.Rank.NONE;
+                    default -> null;
+                };
+                if (l.minRank == null) {
+                    l.minRank = Ranks.Rank.NONE;
+                    c.getSource().sendFailure(Component.literal("Rank must be builder, op, owner or none"));
+                    return 0;
+                }
+            }
+            case "add" -> l.names.add(StringArgumentType.getString(c, "player").toLowerCase(java.util.Locale.ROOT));
+            case "remove" -> l.names.remove(StringArgumentType.getString(c, "player").toLowerCase(java.util.Locale.ROOT));
+            default -> {
+                l.minRank = Ranks.Rank.NONE;
+                l.names.clear();
+            }
+        }
+        save();
+        msg(c, name + " " + what + ": " + l.describe() + (l.names.isEmpty() ? "" : " (" + String.join(", ", l.names) + ")"), ChatFormatting.GREEN);
         return 1;
     }
 

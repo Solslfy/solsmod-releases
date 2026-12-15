@@ -23,8 +23,8 @@ public final class KillStick {
             if (target instanceof Player p && (p.isCreative() || p.isSpectator())) {
                 return InteractionResult.PASS;
             }
-            if (target instanceof Player && SubServers.lobbyMode() && SubServers.groupOf(level).equals(SubServers.LOBBY)) {
-                return InteractionResult.FAIL; // no PvP in the lobby
+            if (target instanceof Player victim && !SubServers.pvpAllowed(player, victim)) {
+                return InteractionResult.FAIL; // lobby: ops only; sub servers: their PvP lock
             }
             DamageSource src = new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(DamageTypes.GENERIC_KILL), player);
             target.hurtServer((ServerLevel) level, src, Float.MAX_VALUE);
