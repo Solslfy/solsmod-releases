@@ -48,6 +48,7 @@ public class NpcGearMenu extends ChestMenu {
     private static final int SKIN = 15;
     private static final int NAME = 14;
     private static final int LOCK = 17;
+    private static final int MAP = 3;
     private static final int NAMES = 16;
     private static final int PRESET_LABEL = 22;
     private static final int[] PRESET_SLOTS = new int[]{23, 24, 25, 26};
@@ -95,6 +96,7 @@ public class NpcGearMenu extends ChestMenu {
         box.setItem(NAMES, namesButton(be.isRandomNames()));
         box.setItem(NAME, nameButton(be.getNpcName()));
         box.setItem(LOCK, lockButton(be.isLockSkin()));
+        box.setItem(MAP, mapButton(be.getSpots().size()));
         List<ItemStack> gear = be.getGear();
 
         for (int g = 0; g < GEAR_SLOT.length; g++) {
@@ -239,6 +241,19 @@ public class NpcGearMenu extends ChestMenu {
         );
     }
 
+    private static ItemStack mapButton(int spots) {
+        return named(
+            Items.FILLED_MAP,
+            "Spawn map: " + (spots > 0 ? spots + " spot" + (spots == 1 ? "" : "s") : "OFF"),
+            spots > 0 ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
+            line("Pick blocks on a map of the world:"),
+            line("every pearl (players and NPCs) lands"),
+            line("on them instead of where you aim."),
+            line(""),
+            line("Click to open the map")
+        );
+    }
+
     /** Reopens this Pearl Drop's NPC Gear menu (after a text box). */
     static void reopen(ServerPlayer sp, PearlDropBlockEntity be) {
         if (!be.isRemoved()) {
@@ -380,6 +395,9 @@ public class NpcGearMenu extends ChestMenu {
                                 reopen(sp, block);
                             }, () -> reopen(sp, block));
                     }
+                } else if (slotId == MAP && this.be != null && player instanceof ServerPlayer sp) {
+                    this.click(player);
+                    SpawnMap.open(sp, this.be);
                 } else if (slotId == LOCK && this.be != null) {
                     boolean on = !this.be.isLockSkin();
                     this.be.setLockSkin(on);

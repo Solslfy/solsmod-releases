@@ -39,6 +39,19 @@ public class PearlDropBlockEntity extends BlockEntity {
     private String skinName;
     /** NPCs get random player-like usernames and no "NPC" line under the name. */
     private boolean randomNames;
+    /** Spawn map: blocks (packed x/z) every pearl lands on. Empty = where the rod is aimed. */
+    private final java.util.List<Long> spots = new java.util.ArrayList<>();
+
+    public java.util.List<Long> getSpots() {
+        return java.util.List.copyOf(this.spots);
+    }
+
+    public void setSpots(java.util.List<Long> spots) {
+        this.spots.clear();
+        this.spots.addAll(spots);
+        this.setChanged();
+    }
+
     /** A name every NPC gets (null = their own names). */
     private String npcName;
     /** Keep the copied skin exactly as it was when it was picked, even if that player changes their skin later. */
@@ -190,6 +203,8 @@ public class PearlDropBlockEntity extends BlockEntity {
             this.npcName = null;
         }
         this.lockSkin = input.getBooleanOr("lock_skin", false);
+        this.spots.clear();
+        input.read("spawn_spots", com.mojang.serialization.Codec.LONG.listOf()).ifPresent(this.spots::addAll);
         this.skinTextures = input.getStringOr("skin_textures", "");
         this.skinSignature = input.getStringOr("skin_signature", "");
         if (this.skinTextures.isEmpty()) {
@@ -232,6 +247,9 @@ public class PearlDropBlockEntity extends BlockEntity {
         output.putBoolean("portal_drop", this.portalDrop);
         output.putBoolean("random_names", this.randomNames);
         output.putBoolean("lock_skin", this.lockSkin);
+        if (!this.spots.isEmpty()) {
+            output.store("spawn_spots", com.mojang.serialization.Codec.LONG.listOf(), java.util.List.copyOf(this.spots));
+        }
         if (this.npcName != null) {
             output.putString("npc_name", this.npcName);
         }

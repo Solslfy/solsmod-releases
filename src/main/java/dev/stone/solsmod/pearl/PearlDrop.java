@@ -307,10 +307,13 @@ public final class PearlDrop {
                         }
                     }
 
+                    List<Long> spots = be.getSpots();
+                    ServerLevel dropLevel = spots.isEmpty() ? puller.level() : blockLevel;
+                    BlockPos aim = spots.isEmpty() ? blockHit.getBlockPos() : centre(blockLevel, spots);
                     if (be.isPortalDrop()) {
-                        PortalDrop.start(puller.level(), blockHit.getBlockPos(), targets, be.getNpcs(), blockTag, puller.getUUID(), fresh);
+                        PortalDrop.start(dropLevel, aim, targets, be.getNpcs(), blockTag, puller.getUUID(), fresh);
                     } else {
-                        drop(puller.level(), blockHit.getBlockPos(), targets, be.getNpcs(), blockTag + "\u0000" + puller.getUUID(), fresh);
+                        drop(dropLevel, aim, targets, be.getNpcs(), blockTag + "\u0000" + puller.getUUID(), fresh, spots);
                     }
                     String extra = (offline > 0 ? ", " + offline + " offline" : "")
                         + (banned > 0 ? ", " + banned + " NPC" + (banned == 1 ? "" : "s") + " death-banned" : "");
@@ -323,8 +326,22 @@ public final class PearlDrop {
         }
     }
 
+    /** The middle of the picked spawn spots, on the ground. */
+    private static BlockPos centre(ServerLevel level, List<Long> spots) {
+        long sx = 0;
+        long sz = 0;
+        for (long s : spots) {
+            sx += SpawnMap.x(s);
+            sz += SpawnMap.z(s);
+        }
+        int x = (int) Math.floorDiv(sx, spots.size());
+        int z = (int) Math.floorDiv(sz, spots.size());
+        return new BlockPos(x, SpawnMap.height(level, x, z) - 1, z);
+    }
+
     private static void drop(
-        ServerLevel level, BlockPos target, List<PearlDrop.Target> targets, List<PearlDropBlockEntity.NpcSlot> allSlots, String blockAndOwner, boolean fresh
+        ServerLevel level, BlockPos target, List<PearlDrop.Target> targets, List<PearlDropBlockEntity.NpcSlot> allSlots, String blockAndOwner, boolean fresh,
+        List<Long> spots
     ) {
         String blockTag = blockAndOwner.substring(0, blockAndOwner.indexOf(0));
         String ownerId = blockAndOwner.substring(blockAndOwner.indexOf(0) + 1);
@@ -333,13 +350,38 @@ public final class PearlDrop {
         double cz = target.getZ() + 0.5;
         Vec3 start = new Vec3(cx, Math.min(target.getY() + 1 + 100.0, level.getMaxY() - 1.0), cz);
         double radius = 1.7 * Math.sqrt(n);
+        if (!spots.isEmpty()) {
+            // spread evenly over the picked blocks; when there are more pearls than blocks, they share
+            radius = 0;
+            for (long s : spots) {
+                radius = Math.max(radius, Math.hypot(SpawnMap.x(s) + 0.5 - cx, SpawnMap.z(s) + 0.5 - cz));
+            }
+            int topY = target.getY();
+            for (long s : spots) {
+                topY = Math.max(topY, SpawnMap.height(level, SpawnMap.x(s), SpawnMap.z(s)));
+            }
+            start = new Vec3(cx, Math.min(topY + 100.0, level.getMaxY() - 1.0), cz);
+        }
         WitherCannon.keepLoaded(level, target.getX(), target.getZ(), radius + 8.0, 200);
+        List<Long> order = new ArrayList<>(spots);
+        java.util.Collections.shuffle(order, new java.util.Random(n * 31L + spots.size()));
 
         for (int i = 0; i < n; i++) {
-            double r = 1.7 * Math.sqrt(i + (n == 1 ? 0.0 : 0.5));
-            double a = i * 2.399963;
-            double tx = cx + r * Math.cos(a);
-            double tz = cz + r * Math.sin(a);
+            double tx;
+            double tz;
+            if (!order.isEmpty()) {
+                long s = order.get(i % order.size());
+                int share = i / order.size();
+                double a = share * 2.399963;
+                double r = share == 0 ? 0.0 : 0.3;
+                tx = SpawnMap.x(s) + 0.5 + r * Math.cos(a);
+                tz = SpawnMap.z(s) + 0.5 + r * Math.sin(a);
+            } else {
+                double r = 1.7 * Math.sqrt(i + (n == 1 ? 0.0 : 0.5));
+                double a = i * 2.399963;
+                tx = cx + r * Math.cos(a);
+                tz = cz + r * Math.sin(a);
+            }
             int ground = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(tx), (int)Math.floor(tz));
             double fall = Math.max(1.0, start.y - ground);
             double vy = -1.2;

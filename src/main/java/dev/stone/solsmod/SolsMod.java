@@ -510,6 +510,7 @@ public class SolsMod implements ModInitializer {
         ItemSettingsSync.register();
         PayloadTypeRegistry.clientboundPlay().register(SensorPayloads.Open.TYPE, SensorPayloads.Open.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SensorPayloads.SetDir.TYPE, SensorPayloads.SetDir.CODEC);
+        dev.stone.solsmod.pearl.SpawnMap.register();
         ServerPlayNetworking.registerGlobalReceiver(
             SensorPayloads.SetDir.TYPE, (payload, ctx) -> BlockSensorBlock.setFacing(ctx.player(), payload.pos(), payload.dir())
         );

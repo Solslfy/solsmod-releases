@@ -39,6 +39,13 @@ public class SolsModClient implements ClientModInitializer {
             }
         });
         MenuScreens.register(SolsMod.SORTER_MENU, SorterHopperScreen::new);
+        ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.pearl.SpawnMap.Open.TYPE,
+            (payload, ctx) -> ctx.client().gui.setScreen(new SpawnMapScreen(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.pearl.SpawnMap.Tile.TYPE, (payload, ctx) -> {
+            if (ctx.client().gui.screen() instanceof SpawnMapScreen map) {
+                map.addTile(payload);
+            }
+        });
         MenuScreens.register(SolsMod.NPC_GEAR_MENU, ContainerScreen::new);
         ModelLoadingPlugin.register(
             ctx -> ctx.modifyBlockModelAfterBake()
