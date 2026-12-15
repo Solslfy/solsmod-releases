@@ -39,6 +39,48 @@ public class PearlDropBlockEntity extends BlockEntity {
     private String skinName;
     /** NPCs get random player-like usernames and no "NPC" line under the name. */
     private boolean randomNames;
+    /** A name every NPC gets (null = their own names). */
+    private String npcName;
+    /** Keep the copied skin exactly as it was when it was picked, even if that player changes their skin later. */
+    private boolean lockSkin;
+    private String skinTextures;
+    private String skinSignature;
+
+    public String getNpcName() {
+        return this.npcName;
+    }
+
+    public void setNpcName(String name) {
+        this.npcName = name == null || name.isBlank() ? null : name;
+        if (this.npcName != null) {
+            this.randomNames = false; // a typed name wins over random usernames
+        }
+        this.setChanged();
+    }
+
+    public boolean isLockSkin() {
+        return this.lockSkin;
+    }
+
+    public void setLockSkin(boolean on) {
+        this.lockSkin = on;
+        this.setChanged();
+    }
+
+    public String getSkinTextures() {
+        return this.skinTextures;
+    }
+
+    public String getSkinSignature() {
+        return this.skinSignature;
+    }
+
+    /** The picked player's skin as it is right now (used when the skin is locked). */
+    public void setSkinSnapshot(String textures, String signature) {
+        this.skinTextures = textures;
+        this.skinSignature = signature;
+        this.setChanged();
+    }
 
     public java.util.UUID getSkinId() {
         return this.skinId;
@@ -60,6 +102,9 @@ public class PearlDropBlockEntity extends BlockEntity {
 
     public void setRandomNames(boolean on) {
         this.randomNames = on;
+        if (on) {
+            this.npcName = null; // random usernames replace a typed name
+        }
         this.setChanged();
     }
 
@@ -140,6 +185,19 @@ public class PearlDropBlockEntity extends BlockEntity {
 
         this.portalDrop = input.getBooleanOr("portal_drop", false);
         this.randomNames = input.getBooleanOr("random_names", false);
+        this.npcName = input.getStringOr("npc_name", "");
+        if (this.npcName.isEmpty()) {
+            this.npcName = null;
+        }
+        this.lockSkin = input.getBooleanOr("lock_skin", false);
+        this.skinTextures = input.getStringOr("skin_textures", "");
+        this.skinSignature = input.getStringOr("skin_signature", "");
+        if (this.skinTextures.isEmpty()) {
+            this.skinTextures = null;
+        }
+        if (this.skinSignature.isEmpty()) {
+            this.skinSignature = null;
+        }
         this.skinName = input.getStringOr("skin_name", "");
         if (this.skinName.isEmpty()) {
             this.skinName = null;
@@ -173,6 +231,16 @@ public class PearlDropBlockEntity extends BlockEntity {
         output.store("inventory", ItemStack.OPTIONAL_CODEC.listOf(), new ArrayList<>(this.inventory));
         output.putBoolean("portal_drop", this.portalDrop);
         output.putBoolean("random_names", this.randomNames);
+        output.putBoolean("lock_skin", this.lockSkin);
+        if (this.npcName != null) {
+            output.putString("npc_name", this.npcName);
+        }
+        if (this.skinTextures != null) {
+            output.putString("skin_textures", this.skinTextures);
+            if (this.skinSignature != null) {
+                output.putString("skin_signature", this.skinSignature);
+            }
+        }
         if (this.skinName != null) {
             output.putString("skin_name", this.skinName);
             if (this.skinId != null) {

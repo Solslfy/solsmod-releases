@@ -46,6 +46,8 @@ public class NpcGearMenu extends ChestMenu {
     }
     private static final int PORTAL = 6;
     private static final int SKIN = 15;
+    private static final int NAME = 14;
+    private static final int LOCK = 17;
     private static final int NAMES = 16;
     private static final int PRESET_LABEL = 22;
     private static final int[] PRESET_SLOTS = new int[]{23, 24, 25, 26};
@@ -91,6 +93,8 @@ public class NpcGearMenu extends ChestMenu {
         box.setItem(PORTAL, portalButton(be.isPortalDrop()));
         box.setItem(SKIN, skinButton(be.getSkinName()));
         box.setItem(NAMES, namesButton(be.isRandomNames()));
+        box.setItem(NAME, nameButton(be.getNpcName()));
+        box.setItem(LOCK, lockButton(be.isLockSkin()));
         List<ItemStack> gear = be.getGear();
 
         for (int g = 0; g < GEAR_SLOT.length; g++) {
@@ -196,14 +200,50 @@ public class NpcGearMenu extends ChestMenu {
         boolean on = who != null;
         return named(
             on ? Items.PLAYER_HEAD : Items.SKELETON_SKULL,
-            "Copy my skin: " + (on ? "ON (" + who + ")" : "OFF"),
+            "Copy skin: " + (on ? "ON (" + who + ")" : "OFF"),
             on ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
-            line("ON: every NPC from this Pearl Drop"),
-            line("wears the skin of whoever turned"),
-            line("this on."),
+            line("Every NPC from this Pearl Drop wears"),
+            line("this player's skin."),
             line(""),
-            line(on ? "Click to turn off" : "Click to use your skin")
+            line("Click: type any player's name"),
+            line("(empty = turn off)"),
+            line("Right-click: turn off")
         );
+    }
+
+    private static ItemStack nameButton(String name) {
+        boolean on = name != null;
+        return named(
+            on ? Items.NAME_TAG : Items.PAPER,
+            "NPC name: " + (on ? name : "their own names"),
+            on ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
+            line("Every NPC from this Pearl Drop gets"),
+            line("this name (turns random usernames off)."),
+            line(""),
+            line("Click: type a name (empty = off)"),
+            line("Right-click: turn off")
+        );
+    }
+
+    private static ItemStack lockButton(boolean on) {
+        return named(
+            on ? Items.IRON_BARS : Items.GLASS_PANE,
+            "Keep original skin: " + (on ? "ON" : "OFF"),
+            on ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
+            line("ON: NPCs keep the copied skin exactly as"),
+            line("it was when you picked it, even if that"),
+            line("player changes their skin later."),
+            line("OFF: they always wear the current skin."),
+            line(""),
+            line("Click to turn " + (on ? "off" : "on"))
+        );
+    }
+
+    /** Reopens this Pearl Drop's NPC Gear menu (after a text box). */
+    static void reopen(ServerPlayer sp, PearlDropBlockEntity be) {
+        if (!be.isRemoved()) {
+            sp.openMenu(new SimpleMenuProvider((id, inv, p) -> create(id, inv, be), Component.literal("NPC Gear")));
+        }
     }
 
     private static ItemStack namesButton(boolean on) {
@@ -316,18 +356,40 @@ public class NpcGearMenu extends ChestMenu {
                             Component.literal("NPC Inventory (bottom row = hotbar)")
                         )
                     );
-                } else if (slotId == SKIN && this.be != null) {
-                    if (this.be.getSkinName() != null) {
-                        this.be.setSkin(null, null);
+                } else if (slotId == SKIN && this.be != null && player instanceof ServerPlayer sp) {
+                    PearlDropBlockEntity block = this.be;
+                    this.click(player);
+                    if (button == 1) {
+                        block.setSkin(null, null);
+                        block.setSkinSnapshot(null, null);
+                        this.box.setItem(SKIN, skinButton(null));
                     } else {
-                        this.be.setSkin(player.getUUID(), player.getGameProfile().name());
+                        TextInputMenu.open(sp, "Copy whose skin?", block.getSkinName() != null ? block.getSkinName() : sp.getGameProfile().name(),
+                            text -> SkinLookup.pick(sp, block, text, () -> reopen(sp, block)), () -> reopen(sp, block));
                     }
-                    this.box.setItem(SKIN, skinButton(this.be.getSkinName()));
+                } else if (slotId == NAME && this.be != null && player instanceof ServerPlayer sp) {
+                    PearlDropBlockEntity block = this.be;
+                    this.click(player);
+                    if (button == 1) {
+                        block.setNpcName(null);
+                        this.box.setItem(NAME, nameButton(null));
+                    } else {
+                        TextInputMenu.open(sp, "Name for the NPCs", block.getNpcName() != null ? block.getNpcName() : "",
+                            text -> {
+                                block.setNpcName(text.length() > 32 ? text.substring(0, 32) : text);
+                                reopen(sp, block);
+                            }, () -> reopen(sp, block));
+                    }
+                } else if (slotId == LOCK && this.be != null) {
+                    boolean on = !this.be.isLockSkin();
+                    this.be.setLockSkin(on);
+                    this.box.setItem(LOCK, lockButton(on));
                     this.click(player);
                 } else if (slotId == NAMES && this.be != null) {
                     boolean on = !this.be.isRandomNames();
                     this.be.setRandomNames(on);
                     this.box.setItem(NAMES, namesButton(on));
+                    this.box.setItem(NAME, nameButton(this.be.getNpcName()));
                     this.click(player);
                 } else if (slotId == PORTAL && this.be != null) {
                     boolean on = !this.be.isPortalDrop();

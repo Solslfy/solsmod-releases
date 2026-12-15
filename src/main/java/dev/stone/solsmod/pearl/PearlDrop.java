@@ -496,13 +496,25 @@ public final class PearlDrop {
             if (be.isRandomNames()) {
                 npc.setCustomName(Component.literal(randomName(slotId)));
                 ((dev.stone.solsmod.mixin.MannequinInvoker) npc).solsmod$setHideDescription(true);
+            } else if (be.getNpcName() != null) {
+                npc.setCustomName(Component.literal(be.getNpcName()));
             }
             if (be.getSkinName() != null) {
-                ServerPlayer source = be.getSkinId() == null ? null : level.getServer().getPlayerList().getPlayer(be.getSkinId());
-                npc.setComponent(
-                    DataComponents.PROFILE,
-                    source != null ? ResolvableProfile.createResolved(source.getGameProfile()) : ResolvableProfile.createUnresolved(be.getSkinName())
-                );
+                ResolvableProfile look;
+                if (be.isLockSkin() && be.getSkinTextures() != null) {
+                    // the skin exactly as it was when it was picked
+                    com.mojang.authlib.properties.PropertyMap props = new com.mojang.authlib.properties.PropertyMap(
+                        com.google.common.collect.ImmutableMultimap.of("textures",
+                            new com.mojang.authlib.properties.Property("textures", be.getSkinTextures(), be.getSkinSignature())));
+                    java.util.UUID id = be.getSkinId() != null ? be.getSkinId() : java.util.UUID.nameUUIDFromBytes(be.getSkinName().getBytes());
+                    look = ResolvableProfile.createResolved(new com.mojang.authlib.GameProfile(id, be.getSkinName(), props));
+                } else {
+                    // their current skin
+                    ServerPlayer source = be.getSkinId() == null ? null : level.getServer().getPlayerList().getPlayer(be.getSkinId());
+                    look = source != null ? ResolvableProfile.createResolved(source.getGameProfile())
+                        : be.getSkinId() != null ? ResolvableProfile.createUnresolved(be.getSkinId()) : ResolvableProfile.createUnresolved(be.getSkinName());
+                }
+                npc.setComponent(DataComponents.PROFILE, look);
             }
             for (int i = 0; i < NpcGearMenu.SLOTS.length; i++) {
                 ItemStack g = be.getGear().get(i);
