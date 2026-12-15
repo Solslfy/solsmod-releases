@@ -86,7 +86,7 @@ public final class SolsPolymer {
 
         for (BlockEntityType<?> type : BuiltInRegistries.BLOCK_ENTITY_TYPE) {
             if (ours(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(type))) {
-                PolymerBlockUtils.registerBlockEntity(type);
+                PolymerBlockUtils.registerBlockEntity(type, new RawForSolsmod<>());
             }
         }
         BuiltInRegistries.DATA_COMPONENT_TYPE.forEach(t -> {
@@ -116,6 +116,52 @@ public final class SolsPolymer {
             }
         }
         SolsMod.LOGGER.info("[polymer] Players without Solsmod can join this server (resource pack is auto-hosted)");
+    }
+
+    /** Set by Solsmod clients in the Polymer handshake: they have every Solsmod block and item themselves. */
+    public static final Identifier CLIENT_MARK = Identifier.fromNamespaceAndPath("solsmod", "client");
+
+    /** Does this player run Solsmod? Then they get the real blocks and items, not the vanilla stand-ins. */
+    static boolean hasSolsmod(PacketContext context) {
+        if (context == null) {
+            return false;
+        }
+        net.minecraft.network.Connection c = context.get(PacketContext.CONNECTION);
+        return c != null && eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.IntTag.TYPE) != null;
+    }
+
+    static boolean hasSolsmod(net.minecraft.server.network.ServerCommonPacketListenerImpl handler) {
+        return eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, CLIENT_MARK, net.minecraft.nbt.IntTag.TYPE) != null;
+    }
+
+    /** Synced as-is to Solsmod players, hidden (vanilla look-alike) for everyone else. */
+    private record RawForSolsmod<T>() implements eu.pb4.polymer.core.api.utils.PolymerSyncedObject<T> {
+        @Override
+        public T getPolymerReplacement(T obj, PacketContext context) {
+            return hasSolsmod(context) ? obj : null;
+        }
+
+        @Override
+        public boolean canSyncRawToClient(PacketContext context) {
+            return hasSolsmod(context);
+        }
+
+        @Override
+        public boolean canSynchronizeToPolymerClient(PacketContext context) {
+            return !hasSolsmod(context);
+        }
+    }
+
+    public static boolean isOurs(Identifier id) {
+        return ours(id);
+    }
+
+    public static boolean hasSolsmodContext(PacketContext context) {
+        return hasSolsmod(context);
+    }
+
+    public static boolean hasSolsmodClient(net.minecraft.server.network.ServerCommonPacketListenerImpl handler) {
+        return hasSolsmod(handler);
     }
 
     private static boolean ours(Identifier id) {
@@ -250,7 +296,20 @@ public final class SolsPolymer {
     private record Shown(Map<BlockState, BlockState> textured, Function<BlockState, BlockState> fallback) implements eu.pb4.polymer.blocks.api.PolymerTexturedBlock {
         // (Textured: Polymer must not remap the spare note block / tripwire states we hand out back to plain ones)
         @Override
+        public boolean canSyncRawToClient(PacketContext context) {
+            return hasSolsmod(context);
+        }
+
+        @Override
+        public boolean canSynchronizeToPolymerClient(PacketContext context) {
+            return !hasSolsmod(context);
+        }
+
+        @Override
         public BlockState getPolymerBlockState(BlockState state, PacketContext context) {
+            if (hasSolsmod(context)) {
+                return state;
+            }
             if (!this.textured.isEmpty() && context != null && PolymerResourcePackUtils.hasMainPack(context)) {
                 BlockState t = this.textured.get(state);
                 if (t != null) {
@@ -280,6 +339,12 @@ public final class SolsPolymer {
         private final ServerLevel level;
         private final BlockPos pos;
         private Object last;
+
+        // Solsmod players draw real copycats themselves
+        @Override
+        public boolean startWatching(net.minecraft.server.network.ServerGamePacketListenerImpl player) {
+            return !hasSolsmod(player) && super.startWatching(player);
+        }
 
         CopycatHolder(ServerLevel level, BlockPos pos) {
             // the holder is made while its chunk is still loading: never touch the world here (that deadlocks);
@@ -401,8 +466,24 @@ public final class SolsPolymer {
     /** A Solsmod item as a vanilla item: our icon + name with the pack, the look-alike + English name without. */
     private record StandInItem(Item vanilla, Identifier id) implements PolymerItem {
         @Override
+        public boolean canSyncRawToClient(PacketContext context) {
+            return hasSolsmod(context);
+        }
+
+        @Override
+        public boolean canSynchronizeToPolymerClient(PacketContext context) {
+            return !hasSolsmod(context);
+        }
+
+        @Override
         public Item getPolymerItem(ItemStack stack, PacketContext context) {
-            return this.vanilla;
+            return hasSolsmod(context) ? stack.getItem() : this.vanilla;
+        }
+
+        // Solsmod players get the real stack, untouched (no stand-in data, so nothing shows up twice)
+        @Override
+        public ItemStack getPolymerItemStack(ItemStack stack, net.minecraft.world.item.TooltipFlag flag, PacketContext context, HolderLookup.Provider lookup) {
+            return hasSolsmod(context) ? stack.copy() : PolymerItem.super.getPolymerItemStack(stack, flag, context, lookup);
         }
 
         @Override

@@ -30,6 +30,7 @@
     "SubNetherPortalMixin",
     "SubEndPortalMixin",
     "SubRespawnMixin",
+    "PolymerTabSyncMixin",
     "DisplayInvoker",
     "BlockDisplayInvoker",
     "MannequinInvoker",
