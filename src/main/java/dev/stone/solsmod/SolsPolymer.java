@@ -393,7 +393,7 @@ public final class SolsPolymer {
         }
         return switch (path) {
             case "copycat_panel" -> Items.GLASS_PANE;
-            case "kill_stick" -> Items.STICK;
+            case "kill_stick" -> Items.PAPER; // never a stick, even to client mods; drawn as one below
             default -> Items.PAPER;
         };
     }
@@ -407,6 +407,9 @@ public final class SolsPolymer {
 
         @Override
         public Identifier getPolymerItemModel(ItemStack stack, PacketContext context, HolderLookup.Provider lookup) {
+            if (stack.getItem() == SolsMod.KILL_STICK) {
+                return Identifier.withDefaultNamespace("stick"); // the vanilla stick picture, with or without the pack
+            }
             return PolymerResourcePackUtils.hasMainPack(context) ? stack.get(DataComponents.ITEM_MODEL) : null;
         }
 

@@ -288,7 +288,7 @@ public class SolsMod implements ModInitializer {
     public static final Item KILL_STICK = Registry.register(
         BuiltInRegistries.ITEM,
         KILL_STICK_KEY,
-        new Item(new Item.Properties().setId(KILL_STICK_KEY).stacksTo(1).rarity(net.minecraft.world.item.Rarity.EPIC))
+        new dev.stone.solsmod.sub.KillStickItem(new Item.Properties().setId(KILL_STICK_KEY).stacksTo(1))
     );
     public static final Item PULSE_SHORTENER_ITEM = Registry.register(
         BuiltInRegistries.ITEM,
@@ -541,7 +541,7 @@ public class SolsMod implements ModInitializer {
         dev.stone.solsmod.sub.SubServers.register();
         dev.stone.solsmod.sub.KillStick.register(KILL_STICK);
         CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("op_blocks")))
-            .register(out -> out.accept(KILL_STICK));
+            .register(out -> out.accept(dev.stone.solsmod.sub.KillStickItem.make(KILL_STICK, out.getContext().holders())));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> HotbarShuffle.clearAll());
         ServerPlayConnectionEvents.JOIN
             .register(

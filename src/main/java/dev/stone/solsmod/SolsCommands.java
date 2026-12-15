@@ -451,6 +451,10 @@ public final class SolsCommands {
     private static int giveItem(CommandSourceStack source, Item item, int amount) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
         ItemStack stack = new ItemStack(item, amount);
+        if (item == SolsMod.KILL_STICK) {
+            stack = dev.stone.solsmod.sub.KillStickItem.make(item, source.registryAccess());
+            stack.setCount(amount);
+        }
         Component name = stack.getHoverName();
         if (!player.getInventory().add(stack)) {
             player.drop(stack, false);
