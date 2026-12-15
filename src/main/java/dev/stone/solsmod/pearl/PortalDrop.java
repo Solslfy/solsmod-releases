@@ -45,7 +45,7 @@ public final class PortalDrop {
     private static final int PER_PORTAL = 8;
     private static final int MAX_PORTALS = 30;
     private static final int SPIT_EVERY = 4; // ticks between people from the same portal
-    private static final int VANISH_AFTER = 60; // ticks after the last one comes out
+    private static final int VANISH_AFTER = 10; // ticks after the last one comes out (half a second)
     private static final int OPEN_DELAY = 40; // ticks a portal swirls after opening before the first one comes out
     private static final List<Run> RUNS = new ArrayList<>();
     /** Players launched out of a portal -> game time until which they take no fall damage. */
@@ -220,7 +220,6 @@ public final class PortalDrop {
             if (p != null) {
                 p.queue.addAll(plan.queue);
                 this.portals.add(p);
-                this.level.playSound(null, p.center.x, p.center.y, p.center.z, SoundEvents.PORTAL_TRIGGER, SoundSource.BLOCKS, 1.0F, 1.2F);
                 this.level.sendParticles(ParticleTypes.REVERSE_PORTAL, p.center.x, p.center.y, p.center.z, 60, 0.8, 1.4, 0.8, 0.1);
                 return;
             }
@@ -369,9 +368,6 @@ public final class PortalDrop {
             long safeUntil = this.level.getGameTime() + 100;
             for (UUID id : this.launched) {
                 SAFE.merge(id, safeUntil, Math::max);
-            }
-            for (Portal p : this.portals) {
-                this.level.playSound(null, p.center.x, p.center.y, p.center.z, SoundEvents.PORTAL_TRAVEL, SoundSource.BLOCKS, 0.2F, 2.0F);
             }
         }
     }

@@ -1235,6 +1235,22 @@ public class OrbitalStrikeCommands {
                 source.sendSuccess(() -> Component.literal(msg).withStyle(ChatFormatting.GREEN), true);
                 return 1;
             }
+        } else if (setting.equalsIgnoreCase("fox-keep-swords")) {
+            String v = value.trim().toLowerCase();
+            if (!v.equals("true") && !v.equals("false")) {
+                source.sendFailure(Component.literal("Use true or false"));
+                return 0;
+            } else {
+                boolean on = v.equals("true");
+                config.setFoxKeepSwords(on);
+                config.save();
+                source.sendSuccess(
+                    () -> Component.literal(on ? "Cannon foxes never drop their swords" : "Cannon foxes drop their swords when they die")
+                        .withStyle(ChatFormatting.GREEN),
+                    true
+                );
+                return 1;
+            }
         } else if (setting.equalsIgnoreCase("npc-tab-list")) {
             String v = value.trim().toLowerCase();
             if (!v.equals("true") && !v.equals("false")) {

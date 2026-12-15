@@ -20,6 +20,27 @@ public class FoxKeepSwordMixin {
         }
     }
 
+    private boolean solsmod$keeps() {
+        return ((Fox) (Object) this).entityTags().contains(dev.stone.solsmod.FoxCannon.TAG)
+            && com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod.getConfig().isFoxKeepSwords();
+    }
+
+    /** Setting fox-keep-swords: a cannon fox's sword vanishes with it instead of dropping when it dies. */
+    @Inject(method = "dropAllDeathLoot", at = @At("HEAD"))
+    private void solsmod$noSwordOnDeath(ServerLevel level, net.minecraft.world.damagesource.DamageSource source, CallbackInfo ci) {
+        if (this.solsmod$keeps()) {
+            ((Fox) (Object) this).setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        }
+    }
+
+    /** ...and it never spits or drops it while alive either. */
+    @Inject(method = {"spitOutItem", "dropItemStack"}, at = @At("HEAD"), cancellable = true)
+    private void solsmod$noSwordDrop(ItemStack stack, CallbackInfo ci) {
+        if (this.solsmod$keeps()) {
+            ci.cancel();
+        }
+    }
+
     @Inject(method = "pickUpItem", at = @At("HEAD"), cancellable = true)
     private void solsmod$noPickUp(ServerLevel level, ItemEntity item, CallbackInfo ci) {
         if (((Fox) (Object) this).entityTags().contains(dev.stone.solsmod.FoxCannon.TAG)) {
