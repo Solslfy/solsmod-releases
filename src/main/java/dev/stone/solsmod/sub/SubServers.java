@@ -717,6 +717,7 @@ public final class SubServers {
     private static final Map<Mannequin, Integer> AWAY = new java.util.WeakHashMap<>();
     /** Ops carrying a join NPC around (to place it somewhere else). */
     private static final Map<UUID, Mannequin> CARRYING = new HashMap<>();
+    private static final Map<UUID, Long> PICKED_AT = new HashMap<>();
     private static final String NPC_YAW = "solsmod_yaw=";
 
     static Vec3 home(Mannequin npc) {
@@ -803,6 +804,7 @@ public final class SubServers {
             return true;
         }
         CARRYING.put(p.getUUID(), npc);
+        PICKED_AT.put(p.getUUID(), p.level().getGameTime());
         p.sendSystemMessage(Component.literal("Carrying the " + npcSub(npc) + " NPC. Right-click anything to put it down (it faces you).")
             .withStyle(ChatFormatting.GRAY));
         return true;
@@ -810,10 +812,16 @@ public final class SubServers {
 
     /** Puts down the NPC this op is carrying (its new spot and facing). True if they were carrying one. */
     private static boolean drop(Player player) {
-        Mannequin npc = CARRYING.remove(player.getUUID());
+        Mannequin npc = CARRYING.get(player.getUUID());
         if (npc == null) {
             return false;
         }
+        // the same click also arrives as "use item" right after "use entity": ignore anything in the first few ticks
+        Long at = PICKED_AT.get(player.getUUID());
+        if (at != null && player.level().getGameTime() - at < 5) {
+            return true;
+        }
+        CARRYING.remove(player.getUUID());
         setHome(npc, npc.position(), npc.getYRot());
         AWAY.remove(npc);
         player.sendSystemMessage(Component.literal("Placed the " + npcSub(npc) + " NPC here").withStyle(ChatFormatting.GREEN));
