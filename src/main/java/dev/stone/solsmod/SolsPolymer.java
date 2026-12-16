@@ -119,7 +119,17 @@ public final class SolsPolymer {
     }
 
     /** Set by Solsmod clients in the Polymer handshake: they have every Solsmod block and item themselves. */
-    public static final Identifier CLIENT_MARK = Identifier.fromNamespaceAndPath("solsmod", "client");
+    public static final Identifier CLIENT_MARK = Identifier.fromNamespaceAndPath("solsmod", "client_version");
+
+    /** This copy of Solsmod's version (client and server must match exactly to share real blocks and items). */
+    public static String version() {
+        return net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("solsmod")
+            .map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("?");
+    }
+
+    private static boolean sameVersion(net.minecraft.nbt.StringTag tag) {
+        return tag != null && tag.value().equals(version());
+    }
 
     /** Does this player run Solsmod? Then they get the real blocks and items, not the vanilla stand-ins. */
     static boolean hasSolsmod(PacketContext context) {
@@ -127,11 +137,12 @@ public final class SolsPolymer {
             return false;
         }
         net.minecraft.network.Connection c = context.get(PacketContext.CONNECTION);
-        return c != null && eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.IntTag.TYPE) != null;
+        // a different Solsmod version has different blocks and items: treat it like a vanilla player (look-alikes) so it can still join
+        return c != null && sameVersion(eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE));
     }
 
     static boolean hasSolsmod(net.minecraft.server.network.ServerCommonPacketListenerImpl handler) {
-        return eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, CLIENT_MARK, net.minecraft.nbt.IntTag.TYPE) != null;
+        return sameVersion(eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE));
     }
 
     /** Synced as-is to Solsmod players, hidden (vanilla look-alike) for everyone else. */
