@@ -117,6 +117,8 @@ public final class SubServers {
         }
         /** Spawn protection: blocks out from spawn (square, all heights) in the overworld; 0 = off. */
         int protect;
+        /** Show the locator bar (other players' dots on the XP bar) here. */
+        boolean locatorBar = true;
         /** Who may join, build and PvP here ("join", "build", "pvp"). */
         final Map<String, SubLock> locks = new LinkedHashMap<>();
 
@@ -579,6 +581,7 @@ public final class SubServers {
                     Sub sub = new Sub(s.getStringOr("name", "x"), s.getStringOr("type", "normal"), s.getLongOr("seed", 0L),
                         new BlockPos(s.getIntOr("sx", 0), s.getIntOr("sy", 64), s.getIntOr("sz", 0)));
                     sub.protect = s.getIntOr("protect", 0);
+                    sub.locatorBar = s.getBooleanOr("locator_bar", true);
                     CompoundTag locks = s.getCompoundOrEmpty("locks");
                     for (String k : locks.keySet()) {
                         sub.locks.put(k, SubLock.load(locks.getCompoundOrEmpty(k)));
@@ -625,6 +628,7 @@ public final class SubServers {
             s.put("locked_until", until);
             s.put("locked", locked);
             s.putInt("protect", sub.protect);
+            s.putBoolean("locator_bar", sub.locatorBar);
             CompoundTag locks = new CompoundTag();
             sub.locks.forEach((k, l) -> {
                 if (l.on()) {
@@ -980,6 +984,11 @@ public final class SubServers {
                     }
                 }
             }
+            if (s.getTickCount() % 10 == 5) {
+                for (ServerPlayer p : s.getPlayerList().getPlayers()) {
+                    locatorBar(p);
+                }
+            }
             if (s.getTickCount() % 20 == 0) {
                 for (ServerPlayer p : s.getPlayerList().getPlayers()) {
                     if (!p.isDeadOrDying()) {
@@ -1295,6 +1304,11 @@ public final class SubServers {
                     }
                     return WorldTransfer.ask(c.getSource().getPlayerOrException(), name) ? 1 : 0;
                 })))
+            .then(Commands.literal("locatorbar").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(c -> locatorCmd(c, null))
+                    .then(Commands.literal("on").executes(c -> locatorCmd(c, true)))
+                    .then(Commands.literal("off").executes(c -> locatorCmd(c, false)))))
             .then(Commands.literal("spawnprotect").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
                     .executes(c -> spawnProtect(c, -1))
@@ -1347,6 +1361,49 @@ public final class SubServers {
             setSkin(npc, skin);
         }
         msg(c, "Placed a join NPC for " + name + (skin != null ? " wearing " + skin + "'s skin" : "") + ". Sneak-punch it in creative to remove it.", ChatFormatting.GREEN);
+        return 1;
+    }
+
+    private static final Identifier NO_LOCATOR = Identifier.fromNamespaceAndPath("solsmod", "no_locator_bar");
+
+    /** No locator bar in the lobby; in a sub server its locator bar setting decides. Hides you and hides others from you. */
+    private static void locatorBar(ServerPlayer p) {
+        String g = groupOf(p.level());
+        Sub sub = g.equals(LOBBY) ? null : SUBS.get(g);
+        boolean show = g.equals(LOBBY) ? !lobbyMode : sub == null || sub.locatorBar;
+        boolean changed = false;
+        for (var attr : List.of(net.minecraft.world.entity.ai.attributes.Attributes.WAYPOINT_TRANSMIT_RANGE,
+                net.minecraft.world.entity.ai.attributes.Attributes.WAYPOINT_RECEIVE_RANGE)) {
+            var inst = p.getAttribute(attr);
+            if (inst == null || inst.hasModifier(NO_LOCATOR) != show) {
+                continue;
+            }
+            if (show) {
+                inst.removeModifier(NO_LOCATOR);
+            } else {
+                inst.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(NO_LOCATOR, -1.0,
+                    net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+            }
+            changed = true;
+        }
+        if (changed) {
+            p.level().getWaypointManager().remakeConnections(p);
+            p.level().getWaypointManager().updatePlayer(p);
+        }
+    }
+
+    private static int locatorCmd(CommandContext<CommandSourceStack> c, Boolean on) {
+        String name = StringArgumentType.getString(c, "name");
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        if (on != null) {
+            sub.locatorBar = on;
+            save();
+        }
+        msg(c, name + " locator bar: " + (sub.locatorBar ? "on" : "off"), sub.locatorBar ? ChatFormatting.GREEN : ChatFormatting.GRAY);
         return 1;
     }
 
