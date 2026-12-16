@@ -97,6 +97,8 @@ public final class SubServers {
         RuntimeLevelHandle end;
         /** Death-banned players (uuid -> name). */
         final Map<UUID, String> locked = new LinkedHashMap<>();
+        /** Spawn protection: blocks out from spawn (square, all heights) in the overworld; 0 = off. */
+        int protect;
         /** Who may join, build and PvP here ("join", "build", "pvp"). */
         final Map<String, SubLock> locks = new LinkedHashMap<>();
 
@@ -178,8 +180,32 @@ public final class SubServers {
         return player instanceof ServerPlayer sp && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
 
-    /** May `attacker` hurt the player `victim` here? Lobby: ops only. Sub servers: their PvP lock. */
+    /** Is this spot inside a sub server's spawn protection? */
+    public static boolean spawnProtected(Level level, BlockPos pos) {
+        if (SUBS.isEmpty()) {
+            return false;
+        }
+        Sub sub = SUBS.get(groupOf(level));
+        if (sub == null || sub.protect <= 0 || sub.over == null || !level.dimension().equals(sub.over.getRegistryKey())) {
+            return false;
+        }
+        return Math.abs(pos.getX() - sub.spawn.getX()) <= sub.protect && Math.abs(pos.getZ() - sub.spawn.getZ()) <= sub.protect;
+    }
+
+    /** Ops and Builders (and higher) can still build in spawn protection. */
+    static boolean protectionExempt(Player player) {
+        return player instanceof ServerPlayer sp && (sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) || Ranks.of(sp).order >= Ranks.Rank.BUILDER.order);
+    }
+
+    static boolean blockedBySpawn(Player player, Level level, BlockPos pos) {
+        return spawnProtected(level, pos) && !protectionExempt(player);
+    }
+
+    /** May `attacker` hurt the player `victim` here? Lobby: ops only. Sub servers: spawn protection, then their PvP lock. */
     public static boolean pvpAllowed(Player attacker, Player victim) {
+        if (spawnProtected(victim.level(), victim.blockPosition())) {
+            return false;
+        }
         String g = groupOf(victim.level());
         if (g.equals(LOBBY)) {
             return !lobbyMode || isOp(attacker);
@@ -513,6 +539,7 @@ public final class SubServers {
                 if (e instanceof CompoundTag s) {
                     Sub sub = new Sub(s.getStringOr("name", "x"), s.getStringOr("type", "normal"), s.getLongOr("seed", 0L),
                         new BlockPos(s.getIntOr("sx", 0), s.getIntOr("sy", 64), s.getIntOr("sz", 0)));
+                    sub.protect = s.getIntOr("protect", 0);
                     CompoundTag locks = s.getCompoundOrEmpty("locks");
                     for (String k : locks.keySet()) {
                         sub.locks.put(k, SubLock.load(locks.getCompoundOrEmpty(k)));
@@ -551,6 +578,7 @@ public final class SubServers {
             CompoundTag locked = new CompoundTag();
             sub.locked.forEach((id, n) -> locked.putString(id.toString(), n));
             s.put("locked", locked);
+            s.putInt("protect", sub.protect);
             CompoundTag locks = new CompoundTag();
             sub.locks.forEach((k, l) -> {
                 if (l.on()) {
@@ -966,6 +994,25 @@ public final class SubServers {
             return lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS;
         });
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> !lobbyLocked(player, level));
+        // spawn protection in sub servers
+        PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> !blockedBySpawn(player, level, pos));
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> !level.isClientSide()
+            && (blockedBySpawn(player, level, hit.getBlockPos()) || blockedBySpawn(player, level, hit.getBlockPos().relative(hit.getDirection())))
+            ? InteractionResult.FAIL : InteractionResult.PASS);
+        UseItemCallback.EVENT.register((player, level, hand) -> {
+            if (level.isClientSide() || !blockedBySpawn(player, level, player.blockPosition())) {
+                return InteractionResult.PASS;
+            }
+            var item = player.getItemInHand(hand).getItem();
+            return item instanceof net.minecraft.world.item.BucketItem || item instanceof net.minecraft.world.item.SpawnEggItem
+                ? InteractionResult.FAIL : InteractionResult.PASS;
+        });
+        UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> !level.isClientSide() && blockedBySpawn(player, level, entity.blockPosition())
+            && (entity instanceof net.minecraft.world.entity.decoration.HangingEntity || entity instanceof net.minecraft.world.entity.decoration.ArmorStand)
+            ? InteractionResult.FAIL : InteractionResult.PASS);
+        AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> !level.isClientSide() && blockedBySpawn(player, level, entity.blockPosition())
+            && (entity instanceof net.minecraft.world.entity.decoration.HangingEntity || entity instanceof net.minecraft.world.entity.decoration.ArmorStand)
+            ? InteractionResult.FAIL : InteractionResult.PASS);
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> !level.isClientSide() && CARRYING.containsKey(player.getUUID())
             ? (hand == net.minecraft.world.InteractionHand.MAIN_HAND && drop(player) ? InteractionResult.SUCCESS : InteractionResult.FAIL) : InteractionResult.PASS);
         UseBlockCallback.EVENT.register((player, level, hand, hit) ->
@@ -1172,6 +1219,13 @@ public final class SubServers {
                     }
                     return WorldTransfer.ask(c.getSource().getPlayerOrException(), name) ? 1 : 0;
                 })))
+            .then(Commands.literal("spawnprotect").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(c -> spawnProtect(c, -1))
+                    .then(Commands.literal("on").executes(c -> spawnProtect(c, 16)))
+                    .then(Commands.literal("off").executes(c -> spawnProtect(c, 0)))
+                    .then(Commands.argument("radius", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 512))
+                        .executes(c -> spawnProtect(c, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "radius"))))))
             .then(Commands.literal("lock").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
                     .executes(SubServers::showLocks)
@@ -1217,6 +1271,23 @@ public final class SubServers {
             setSkin(npc, skin);
         }
         msg(c, "Placed a join NPC for " + name + (skin != null ? " wearing " + skin + "'s skin" : "") + ". Sneak-punch it in creative to remove it.", ChatFormatting.GREEN);
+        return 1;
+    }
+
+    private static int spawnProtect(CommandContext<CommandSourceStack> c, int radius) {
+        String name = StringArgumentType.getString(c, "name");
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        if (radius >= 0) {
+            sub.protect = radius;
+            save();
+        }
+        msg(c, sub.protect <= 0 ? name + " has no spawn protection"
+            : name + " spawn protection: " + sub.protect + " blocks around " + sub.spawn.getX() + ", " + sub.spawn.getZ()
+                + " (ops and Builders can still build)", sub.protect > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY);
         return 1;
     }
 

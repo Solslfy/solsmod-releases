@@ -36,6 +36,8 @@
     "PlayerProfileAccessor",
     "ChunkMapAccessor",
     "TrackedEntityInvoker",
+    "SpawnProtectExplosionMixin",
+    "SpawnProtectFireMixin",
     "DisplayInvoker",
     "BlockDisplayInvoker",
     "MannequinInvoker",

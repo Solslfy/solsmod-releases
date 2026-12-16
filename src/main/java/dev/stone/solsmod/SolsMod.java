@@ -342,7 +342,7 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("os", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-world-export", "Save this world as a file you can import as a sub server (/solsmod-sub import <name>)"),
         java.util.Map.entry("strike", "Short for /orbitalstrike"),
-        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create, import, delete, npc, npcskin, setspawn, lock, unban, lobby on|off"),
+        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create, import, delete, npc, npcskin, setspawn, spawnprotect, lock, unban, lobby on|off"),
         java.util.Map.entry("solsmod-rank", "Give a player a rank: owner, builder or none (ops show OP)"),
         java.util.Map.entry("solsmod-give", "Give yourself a Solsmod block or item"),
         java.util.Map.entry("solsmod-soundrange", "Show how far nearby sound blocks can be heard"),
