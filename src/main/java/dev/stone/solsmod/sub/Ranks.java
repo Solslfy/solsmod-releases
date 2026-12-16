@@ -122,11 +122,43 @@ public final class Ranks {
         }
     }
 
+    /** A scoreboard team per rank, so the tag also shows above the player's head: "[OWNER] Stone". */
+    private static void nameTag(ServerPlayer p, Rank r) {
+        var board = server.getScoreboard();
+        String name = p.getScoreboardName();
+        var current = board.getPlayersTeam(name);
+        if (r == Rank.NONE) {
+            if (current != null && current.getName().startsWith("solsmod_rank_")) {
+                board.removePlayerFromTeam(name, current);
+            }
+            return;
+        }
+        String teamName = "solsmod_rank_" + r.name().toLowerCase(java.util.Locale.ROOT);
+        var team = board.getPlayerTeam(teamName);
+        if (team == null) {
+            team = board.addPlayerTeam(teamName);
+        }
+        ChatFormatting color = r == Rank.OWNER ? ChatFormatting.GOLD : r == Rank.OP ? ChatFormatting.RED : ChatFormatting.DARK_GREEN;
+        Component prefix = Component.literal("[" + r.name() + "] ").withStyle(color);
+        if (!prefix.equals(team.getPlayerPrefix())) {
+            team.setPlayerPrefix(prefix);
+        }
+        var teamColor = java.util.Optional.of(r == Rank.OWNER ? net.minecraft.world.scores.TeamColor.GOLD
+            : r == Rank.OP ? net.minecraft.world.scores.TeamColor.RED : net.minecraft.world.scores.TeamColor.DARK_GREEN);
+        if (!teamColor.equals(team.getColor())) {
+            team.setColor(teamColor);
+        }
+        if (current != team) {
+            board.addPlayerToTeam(name, team);
+        }
+    }
+
     /** Sends new tab names/order (and command lists, for /gamemode) to everyone whose rank changed. */
     private static void refresh() {
         List<ServerPlayer> changed = new java.util.ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             Rank r = of(p);
+            nameTag(p, r);
             if (SHOWN.put(p.getUUID(), r) != r) {
                 changed.add(p);
                 server.getCommands().sendCommands(p);

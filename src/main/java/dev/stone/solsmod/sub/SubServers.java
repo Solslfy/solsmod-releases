@@ -97,6 +97,23 @@ public final class SubServers {
         RuntimeLevelHandle end;
         /** Death-banned players (uuid -> name). */
         final Map<UUID, String> locked = new LinkedHashMap<>();
+        /** When each death ban ends (epoch ms); missing or 0 = until an op unbans them. */
+        final Map<UUID, Long> lockedUntil = new HashMap<>();
+
+        /** Death banned from here right now? (A timed ban that has run out is cleared.) */
+        boolean isLocked(UUID id) {
+            if (!this.locked.containsKey(id)) {
+                return false;
+            }
+            long until = this.lockedUntil.getOrDefault(id, 0L);
+            if (until > 0 && System.currentTimeMillis() >= until) {
+                this.locked.remove(id);
+                this.lockedUntil.remove(id);
+                save();
+                return false;
+            }
+            return true;
+        }
         /** Spawn protection: blocks out from spawn (square, all heights) in the overworld; 0 = off. */
         int protect;
         /** Who may join, build and PvP here ("join", "build", "pvp"). */
@@ -122,6 +139,8 @@ public final class SubServers {
     /** The group each player died in, until they respawn. */
     private static final Map<UUID, String> DIED_IN = new HashMap<>();
     private static final Set<UUID> MOVING = new HashSet<>();
+    /** Death "kicked" from their sub server: back to the lobby on respawn, but free to join again. */
+    private static final Set<UUID> KICKED = new HashSet<>();
     /** Players to send to the lobby once their game has loaded the world (just joined). */
     private static final Set<UUID> TO_LOBBY = new HashSet<>();
     private static boolean lobbyMode;
@@ -252,7 +271,7 @@ public final class SubServers {
         if (sub == null || sub.over == null) {
             return null;
         }
-        if (lobbyMode && sub.locked.containsKey(p.getUUID())) {
+        if (lobbyMode && (sub.isLocked(p.getUUID()) || KICKED.remove(p.getUUID()))) {
             Spot s = spawnOf(LOBBY);
             return new TeleportTransition(server.overworld(), s.pos(), Vec3.ZERO, s.yRot(), 0.0F, post);
         }
@@ -481,8 +500,10 @@ public final class SubServers {
             p.sendSystemMessage(Component.literal(name + " is " + lock.describe() + " only").withStyle(ChatFormatting.RED));
             return false;
         }
-        if (sub.locked.containsKey(p.getUUID())) {
-            p.sendSystemMessage(Component.literal("You were death banned from " + name + ". An op can let you back in.").withStyle(ChatFormatting.RED));
+        if (sub.isLocked(p.getUUID())) {
+            long until = sub.lockedUntil.getOrDefault(p.getUUID(), 0L);
+            String when = until > 0 ? " You can come back in " + Math.max(1, (until - System.currentTimeMillis() + 59999) / 60000) + " min." : " An op can let you back in.";
+            p.sendSystemMessage(Component.literal("You were death banned from " + name + "." + when).withStyle(ChatFormatting.RED));
             return false;
         }
         if (groupOf(p.level()).equals(name)) {
@@ -512,13 +533,27 @@ public final class SubServers {
         if (!lobbyMode || sub == null) {
             return false;
         }
-        sub.locked.put(p.getUUID(), p.getGameProfile().name());
+        // follows the death ban's length setting: "kick" (-2) just sends you to the lobby, otherwise a timed or permanent lockout
+        var cfg = com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod.getConfig();
+        long ms = cfg.parseBanDurationToMillis(cfg.getBanDuration());
         try {
             Files.deleteIfExists(stateFile(p.getUUID(), g));
         } catch (IOException ignored) {
         }
+        if (ms == -2L) {
+            KICKED.add(p.getUUID());
+            p.sendSystemMessage(Component.literal("You died too many times in " + g + ". You'll go back to the lobby; join again to start over.").withStyle(ChatFormatting.RED));
+            return true;
+        }
+        sub.locked.put(p.getUUID(), p.getGameProfile().name());
+        if (ms > 0) {
+            sub.lockedUntil.put(p.getUUID(), System.currentTimeMillis() + ms);
+        } else {
+            sub.lockedUntil.remove(p.getUUID());
+        }
         save();
-        p.sendSystemMessage(Component.literal("You were death banned from " + g + ". You'll go back to the lobby.").withStyle(ChatFormatting.RED));
+        p.sendSystemMessage(Component.literal("You were death banned from " + g + (ms > 0 ? " for " + cfg.formatBanDuration(cfg.getBanDuration()) : "")
+            + ". You'll go back to the lobby.").withStyle(ChatFormatting.RED));
         return true;
     }
 
@@ -547,6 +582,10 @@ public final class SubServers {
                     CompoundTag locked = s.getCompoundOrEmpty("locked");
                     for (String k : locked.keySet()) {
                         sub.locked.put(UUID.fromString(k), locked.getStringOr(k, "?"));
+                    }
+                    CompoundTag until = s.getCompoundOrEmpty("locked_until");
+                    for (String k : until.keySet()) {
+                        sub.lockedUntil.put(UUID.fromString(k), until.getLongOr(k, 0L));
                     }
                     SUBS.put(sub.name, sub);
                 }
@@ -577,6 +616,9 @@ public final class SubServers {
             s.putInt("sz", sub.spawn.getZ());
             CompoundTag locked = new CompoundTag();
             sub.locked.forEach((id, n) -> locked.putString(id.toString(), n));
+            CompoundTag until = new CompoundTag();
+            sub.lockedUntil.forEach((id, when) -> until.putLong(id.toString(), when));
+            s.put("locked_until", until);
             s.put("locked", locked);
             s.putInt("protect", sub.protect);
             CompoundTag locks = new CompoundTag();

@@ -15,7 +15,8 @@ public abstract class RankChatNameMixin {
     @Inject(method = "getDisplayName", at = @At("RETURN"), cancellable = true)
     private void solsmod$rankName(CallbackInfoReturnable<Component> cir) {
         if ((Object) this instanceof ServerPlayer p) {
-            Component ranked = Ranks.decorate(p, cir.getReturnValue());
+            // the plain name: the rank team's own "[RANK] " prefix (for the tag above the head) mustn't show twice
+            Component ranked = Ranks.decorate(p, Component.literal(p.getGameProfile().name()));
             if (ranked != null) {
                 cir.setReturnValue(ranked);
             }
