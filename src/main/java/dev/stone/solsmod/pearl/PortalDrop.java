@@ -42,6 +42,7 @@ import net.minecraft.world.phys.Vec3;
 public final class PortalDrop {
     /** Tag on NPCs that are still flying out of a portal: their brain leaves them alone until they land. */
     public static final String FLYING = "solsmod_portal_flying";
+    private static final String DEST = "solsmod_pd_dest:";
     private static final int PER_PORTAL = 8;
     private static final int MAX_PORTALS = 30;
     private static final int SPIT_EVERY = 4; // ticks between people from the same portal
@@ -68,7 +69,7 @@ public final class PortalDrop {
     }
 
     static void start(ServerLevel level, BlockPos target, List<PearlDrop.Target> targets, List<PearlDropBlockEntity.NpcSlot> allSlots,
-                      String blockTag, UUID owner, boolean fresh) {
+                      String blockTag, UUID owner, boolean fresh, List<Long> picked) {
         int n = Math.max(1, Math.min(MAX_PORTALS, (targets.size() + PER_PORTAL - 1) / PER_PORTAL));
         RandomSource rnd = level.getRandom();
         double radius = n == 1 ? 0 : 4.0 + 3.2 * Math.sqrt(n);
@@ -107,6 +108,14 @@ public final class PortalDrop {
             run.plans.get(i % run.plans.size()).queue.add(targets.get(i));
         }
         run.fallback = target.above(3);
+        if (!picked.isEmpty()) {
+            // spawn map: everyone flies out of the portal to their own picked block
+            List<Long> order = new ArrayList<>(picked);
+            java.util.Collections.shuffle(order, new java.util.Random(targets.size() * 31L + picked.size()));
+            for (int i = 0; i < targets.size(); i++) {
+                run.dest.put(targets.get(i), order.get(i % order.size()));
+            }
+        }
         dev.stone.solsmod.SolsMod.LOGGER.info("Portal drop: {} portals for {} NPCs/players", run.plans.size(), targets.size());
         RUNS.add(run);
     }
@@ -194,6 +203,8 @@ public final class PortalDrop {
         final List<PearlDropBlockEntity.NpcSlot> allSlots;
         final List<Portal> portals = new ArrayList<>();
         final List<Plan> plans = new ArrayList<>();
+        /** Where each one should land (spawn map), or nothing. */
+        final Map<PearlDrop.Target, Long> dest = new java.util.IdentityHashMap<>();
         BlockPos fallback;
         int age;
         /** Every block we changed, with what was there before (put back when the portals vanish). */
@@ -318,6 +329,11 @@ public final class PortalDrop {
             double up = 0.55 + rnd.nextDouble() * 0.3;
             Vec3 pos = p.axis == Axis.X ? new Vec3(p.center.x + across, y, p.center.z + out) : new Vec3(p.center.x + out, y, p.center.z + across);
             Vec3 vel = p.axis == Axis.X ? new Vec3(speedAcross, up, speedOut) : new Vec3(speedOut, up, speedAcross);
+            Long goal = this.dest.get(who);
+            if (goal != null) {
+                vel = arcTo(this.level, pos, goal);
+            }
+            final Long dest = goal;
             float yaw = (float) (Math.toDegrees(Math.atan2(-vel.x, vel.z)));
             Entity launched = null;
             if (who.npc() != null) {
@@ -326,6 +342,9 @@ public final class PortalDrop {
                 Mannequin npc = PearlDrop.spawnNpc(this.level, pos, slot.id().toString(), name + (slot.name().isEmpty() ? "|default" : "|skin"), this.blockTag, this.fresh);
                 npc.addTag("solsmod_pd_owner:" + this.owner);
                 npc.addTag(FLYING);
+                if (dest != null) {
+                    npc.addTag(DEST + dest);
+                }
                 npc.setYRot(yaw);
                 npc.setYHeadRot(yaw);
                 AIRBORNE.add(npc);
@@ -344,6 +363,29 @@ public final class PortalDrop {
                 launched.setDeltaMovement(vel);
                 launched.hurtMarked = true; // sends the launch to the player's client
             }
+        }
+
+        /** The launch speed that lands a falling living entity (gravity 0.08, air drag) on that block. */
+        static Vec3 arcTo(ServerLevel level, Vec3 from, long spot) {
+            int x = SpawnMap.x(spot);
+            int z = SpawnMap.z(spot);
+            double tx = x + 0.5;
+            double tz = z + 0.5;
+            double ty = SpawnMap.height(level, x, z);
+            double dist = Math.hypot(tx - from.x, tz - from.z);
+            int ticks = (int) Math.max(18, Math.min(70, 14 + dist * 1.1));
+            double a = 0;
+            double b = 0;
+            double h = 0;
+            double gSum = 0;
+            for (int k = 0; k < ticks; k++) {
+                a += Math.pow(0.98, k);
+                b += gSum;
+                gSum = (gSum + 0.08) * 0.98;
+                h += Math.pow(0.91, k);
+            }
+            double vy = (ty - from.y + b) / a;
+            return new Vec3((tx - from.x) / h, vy, (tz - from.z) / h);
         }
 
         void vanish() {
@@ -379,6 +421,22 @@ public final class PortalDrop {
         }
         if (npc.tickCount > 5 && (npc.onGround() || npc.isInWater()) || npc.tickCount > 200) {
             npc.removeTag(FLYING);
+            // spawn map: settle exactly on its picked block
+            for (String t : List.copyOf(npc.entityTags())) {
+                if (t.startsWith(DEST)) {
+                    npc.removeTag(t);
+                    try {
+                        long spot = Long.parseLong(t.substring(DEST.length()));
+                        if (npc.level() instanceof ServerLevel sl) {
+                            int x = SpawnMap.x(spot);
+                            int z = SpawnMap.z(spot);
+                            npc.teleportTo(x + 0.5, SpawnMap.height(sl, x, z), z + 0.5);
+                            npc.setDeltaMovement(Vec3.ZERO);
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
             npc.resetFallDistance();
             return false;
         }

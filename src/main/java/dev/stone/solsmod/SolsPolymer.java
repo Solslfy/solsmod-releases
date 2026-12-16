@@ -171,6 +171,21 @@ public final class SolsPolymer {
         return hasSolsmod(context);
     }
 
+    private static final Identifier OLD_CLIENT_MARK = Identifier.fromNamespaceAndPath("solsmod", "client");
+
+    /** Any version of Solsmod at all (it has its own Solsmod items in its creative tabs, even if the version differs). */
+    public static boolean anySolsmod(net.minecraft.network.Connection c) {
+        if (c == null) {
+            return false;
+        }
+        return eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE) != null
+            || eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, OLD_CLIENT_MARK, net.minecraft.nbt.IntTag.TYPE) != null;
+    }
+
+    public static boolean anySolsmod(PacketContext context) {
+        return context != null && anySolsmod(context.get(PacketContext.CONNECTION));
+    }
+
     public static boolean hasSolsmodClient(net.minecraft.server.network.ServerCommonPacketListenerImpl handler) {
         return hasSolsmod(handler);
     }

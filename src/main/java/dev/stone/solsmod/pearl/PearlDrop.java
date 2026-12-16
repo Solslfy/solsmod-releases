@@ -205,7 +205,17 @@ public final class PearlDrop {
             if (server.getTickCount() % 20 == 0) {
                 updateRodNames(server);
             }
+            if (!LATER.isEmpty()) {
+                LATER.removeIf(l -> {
+                    if (l.level().getGameTime() < l.at()) {
+                        return false;
+                    }
+                    l.level().addFreshEntity(l.pearl());
+                    return true;
+                });
+            }
         });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> LATER.clear());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> COUNTS.clear());
         ServerLivingEntityEvents.ALLOW_DAMAGE
             .register(
@@ -279,6 +289,24 @@ public final class PearlDrop {
                     }
                 }
 
+                // fill every picked spot: extra NPCs (copies of the Pearl Drop's NPCs) for the spots left over
+                if (be.isFillSpots() && be.getSpots().size() > targets.size()) {
+                    List<PearlDropBlockEntity.NpcSlot> base = new ArrayList<>();
+                    for (Object t : targets) {
+                        if (((PearlDrop.Target) t).npc() != null) {
+                            base.add(((PearlDrop.Target) t).npc());
+                        }
+                    }
+                    if (base.isEmpty()) {
+                        base.add(new PearlDropBlockEntity.NpcSlot(UUID.nameUUIDFromBytes((blockPos.toShortString() + "#extra").getBytes()), ""));
+                    }
+                    int want = Math.min(be.getSpots().size(), 1000);
+                    for (int k = 0; targets.size() < want; k++) {
+                        PearlDropBlockEntity.NpcSlot from = base.get(k % base.size());
+                        targets.add(new PearlDrop.Target(null, new PearlDropBlockEntity.NpcSlot(UUID.nameUUIDFromBytes((from.id() + "#" + k).getBytes()), from.name())));
+                    }
+                }
+
                 if (targets.isEmpty()) {
                     puller.sendOverlayMessage(
                         Component.literal("Nobody to drop: linked players are offline and NPCs are death-banned (or none are linked)")
@@ -311,7 +339,7 @@ public final class PearlDrop {
                     ServerLevel dropLevel = spots.isEmpty() ? puller.level() : blockLevel;
                     BlockPos aim = spots.isEmpty() ? blockHit.getBlockPos() : centre(blockLevel, spots);
                     if (be.isPortalDrop()) {
-                        PortalDrop.start(dropLevel, aim, targets, be.getNpcs(), blockTag, puller.getUUID(), fresh);
+                        PortalDrop.start(dropLevel, aim, targets, be.getNpcs(), blockTag, puller.getUUID(), fresh, spots);
                     } else {
                         drop(dropLevel, aim, targets, be.getNpcs(), blockTag + "\u0000" + puller.getUUID(), fresh, spots);
                     }
@@ -416,7 +444,12 @@ public final class PearlDrop {
                 }
             }
 
-            level.addFreshEntity(pearl);
+            // not all at once: the pearls leave over about 2 seconds, so they land one after another
+            if (i == 0 || n == 1) {
+                level.addFreshEntity(pearl);
+            } else {
+                LATER.add(new Later(level, level.getGameTime() + level.getRandom().nextInt(40), pearl));
+            }
         }
 
         level.playSound(null, start.x, start.y, start.z, SoundEvents.ENDER_PEARL_THROW, SoundSource.PLAYERS, 1.5F, 0.6F);
@@ -693,6 +726,12 @@ public final class PearlDrop {
     }
 
     private PearlDrop() {
+    }
+
+    /** Pearls waiting to be let go (staggered drops). */
+    private static final List<Later> LATER = new ArrayList<>();
+
+    private record Later(ServerLevel level, long at, ThrownEnderpearl pearl) {
     }
 
     record Target(Entity player, PearlDropBlockEntity.NpcSlot npc) {

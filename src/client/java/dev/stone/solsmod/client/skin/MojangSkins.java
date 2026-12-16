@@ -82,7 +82,8 @@ public final class MojangSkins {
             }
             String variant = skin.slim() ? "slim" : "classic";
             HttpRequest req;
-            if (skin.url() != null) {
+            // Mojang's firewall now blocks the "use this URL" form, so always upload the picture itself
+            if (false) {
                 JsonObject body = new JsonObject();
                 body.addProperty("variant", variant);
                 body.addProperty("url", skin.url());
@@ -101,6 +102,7 @@ public final class MojangSkins {
                 out.writeBytes(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
                 req = HttpRequest.newBuilder(URI.create(SKINS)).timeout(Duration.ofSeconds(30))
                     .header("Authorization", "Bearer " + token).header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .header("User-Agent", "Minecraft Solsmod")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build();
             }
             try {
@@ -112,7 +114,7 @@ public final class MojangSkins {
                     throw new IllegalStateException("Too many skin changes. Wait a minute and try again");
                 }
                 if (r.statusCode() / 100 != 2) {
-                    String msg = r.body();
+                    String msg = r.body().stripLeading().startsWith("<") ? "the request was blocked" : r.body();
                     try {
                         JsonObject j = JsonParser.parseString(r.body()).getAsJsonObject();
                         msg = j.has("errorMessage") ? j.get("errorMessage").getAsString() : j.has("error") ? j.get("error").getAsString() : msg;

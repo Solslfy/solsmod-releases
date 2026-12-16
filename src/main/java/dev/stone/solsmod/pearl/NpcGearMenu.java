@@ -49,6 +49,7 @@ public class NpcGearMenu extends ChestMenu {
     private static final int NAME = 14;
     private static final int LOCK = 17;
     private static final int MAP = 3;
+    private static final int FILL = 12;
     private static final int NAMES = 16;
     private static final int PRESET_LABEL = 22;
     private static final int[] PRESET_SLOTS = new int[]{23, 24, 25, 26};
@@ -97,6 +98,7 @@ public class NpcGearMenu extends ChestMenu {
         box.setItem(NAME, nameButton(be.getNpcName()));
         box.setItem(LOCK, lockButton(be.isLockSkin()));
         box.setItem(MAP, mapButton(be.getSpots().size()));
+        box.setItem(FILL, fillButton(be.isFillSpots()));
         List<ItemStack> gear = be.getGear();
 
         for (int g = 0; g < GEAR_SLOT.length; g++) {
@@ -236,6 +238,19 @@ public class NpcGearMenu extends ChestMenu {
             line("it was when you picked it, even if that"),
             line("player changes their skin later."),
             line("OFF: they always wear the current skin."),
+            line(""),
+            line("Click to turn " + (on ? "off" : "on"))
+        );
+    }
+
+    private static ItemStack fillButton(boolean on) {
+        return named(
+            on ? Items.ARMOR_STAND : Items.STICK,
+            "Fill every spot: " + (on ? "ON" : "OFF"),
+            on ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
+            line("ON: if the spawn map has more spots"),
+            line("than NPCs, extra NPCs are made so"),
+            line("every spot gets one (up to 1000)."),
             line(""),
             line("Click to turn " + (on ? "off" : "on"))
         );
@@ -395,6 +410,11 @@ public class NpcGearMenu extends ChestMenu {
                                 reopen(sp, block);
                             }, () -> reopen(sp, block));
                     }
+                } else if (slotId == FILL && this.be != null) {
+                    boolean on = !this.be.isFillSpots();
+                    this.be.setFillSpots(on);
+                    this.box.setItem(FILL, fillButton(on));
+                    this.click(player);
                 } else if (slotId == MAP && this.be != null && player instanceof ServerPlayer sp) {
                     this.click(player);
                     SpawnMap.open(sp, this.be);

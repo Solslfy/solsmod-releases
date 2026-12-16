@@ -22,7 +22,7 @@ public abstract class PolymerTabSyncMixin {
     @Redirect(method = "of", remap = false, at = @At(value = "INVOKE",
         target = "Leu/pb4/polymer/core/api/item/PolymerItemUtils;isPolymerServerItem(Lnet/minecraft/world/item/ItemInstance;Lnet/fabricmc/fabric/api/networking/v1/context/PacketContext;)Z"))
     private static boolean solsmod$skipOwnItems(ItemInstance stack, PacketContext context, int id, CreativeModeTab tab, ServerGamePacketListenerImpl handler) {
-        if (SolsPolymer.isOurs(BuiltInRegistries.ITEM.getKey(stack.typeHolder().value())) && SolsPolymer.hasSolsmodClient(handler)) {
+        if (solsmod$ours(stack) && SolsPolymer.anySolsmod(context)) {
             return false;
         }
         return PolymerItemUtils.isPolymerServerItem(stack, context);
@@ -31,9 +31,21 @@ public abstract class PolymerTabSyncMixin {
     @Redirect(method = "groupEntries", remap = false, require = 0, at = @At(value = "INVOKE",
         target = "Leu/pb4/polymer/core/api/item/PolymerItemUtils;isPolymerServerItem(Lnet/minecraft/world/item/ItemInstance;Lnet/fabricmc/fabric/api/networking/v1/context/PacketContext;)Z"))
     private static boolean solsmod$skipOwnItemsGrouped(ItemInstance stack, PacketContext context) {
-        if (SolsPolymer.isOurs(BuiltInRegistries.ITEM.getKey(stack.typeHolder().value())) && SolsPolymer.hasSolsmodContext(context)) {
+        if (solsmod$ours(stack) && SolsPolymer.anySolsmod(context)) {
             return false;
         }
         return PolymerItemUtils.isPolymerServerItem(stack, context);
+    }
+
+    /** One of our items, or one of our items already turned into its vanilla stand-in (it keeps our item model). */
+    private static boolean solsmod$ours(ItemInstance stack) {
+        if (SolsPolymer.isOurs(BuiltInRegistries.ITEM.getKey(stack.typeHolder().value()))) {
+            return true;
+        }
+        if (stack instanceof net.minecraft.world.item.ItemStack s) {
+            net.minecraft.resources.Identifier model = s.get(net.minecraft.core.component.DataComponents.ITEM_MODEL);
+            return model != null && SolsPolymer.isOurs(model);
+        }
+        return false;
     }
 }

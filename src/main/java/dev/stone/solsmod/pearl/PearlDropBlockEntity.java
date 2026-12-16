@@ -42,6 +42,18 @@ public class PearlDropBlockEntity extends BlockEntity {
     /** Spawn map: blocks (packed x/z) every pearl lands on. Empty = where the rod is aimed. */
     private final java.util.List<Long> spots = new java.util.ArrayList<>();
 
+    /** More picked spots than NPCs: make extra NPCs so every spot gets one. */
+    private boolean fillSpots;
+
+    public boolean isFillSpots() {
+        return this.fillSpots;
+    }
+
+    public void setFillSpots(boolean on) {
+        this.fillSpots = on;
+        this.setChanged();
+    }
+
     public java.util.List<Long> getSpots() {
         return java.util.List.copyOf(this.spots);
     }
@@ -203,6 +215,7 @@ public class PearlDropBlockEntity extends BlockEntity {
             this.npcName = null;
         }
         this.lockSkin = input.getBooleanOr("lock_skin", false);
+        this.fillSpots = input.getBooleanOr("fill_spots", false);
         this.spots.clear();
         input.read("spawn_spots", com.mojang.serialization.Codec.LONG.listOf()).ifPresent(this.spots::addAll);
         this.skinTextures = input.getStringOr("skin_textures", "");
@@ -247,6 +260,7 @@ public class PearlDropBlockEntity extends BlockEntity {
         output.putBoolean("portal_drop", this.portalDrop);
         output.putBoolean("random_names", this.randomNames);
         output.putBoolean("lock_skin", this.lockSkin);
+        output.putBoolean("fill_spots", this.fillSpots);
         if (!this.spots.isEmpty()) {
             output.store("spawn_spots", com.mojang.serialization.Codec.LONG.listOf(), java.util.List.copyOf(this.spots));
         }
