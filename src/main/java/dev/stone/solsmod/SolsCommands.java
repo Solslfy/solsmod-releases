@@ -209,6 +209,7 @@ public final class SolsCommands {
         give.then(block("elder-guardian-block", SolsMod.ELDER_GUARDIAN_ITEM));
         give.then(block("pulse-converter", SolsMod.PULSE_CONVERTER_ITEM));
         give.then(block("pulse-shortener", SolsMod.PULSE_SHORTENER_ITEM));
+        give.then(block("fake-tnt", SolsMod.FAKE_TNT_ITEM));
         give.then(block("pearl-drop", SolsMod.PEARL_DROP_ITEM));
         give.then(block("kill-stick", SolsMod.KILL_STICK));
         ImmovableGlass.ITEMS.forEach((id, item) -> give.then(block(id.replace('_', '-'), item)));

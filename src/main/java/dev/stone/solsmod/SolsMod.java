@@ -284,6 +284,16 @@ public class SolsMod implements ModInitializer {
             Properties.of().setId(PULSE_SHORTENER_KEY).instabreak().sound(SoundType.STONE).pushReaction(PushReaction.DESTROY)
         )
     );
+    public static final ResourceKey<Block> FAKE_TNT_KEY = ResourceKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath("solsmod", "fake_tnt"));
+    public static final ResourceKey<Item> FAKE_TNT_ITEM_KEY = ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("solsmod", "fake_tnt"));
+    /** Looks exactly like TNT but never lights or explodes (fire, redstone, flint and steel, explosions all do nothing). */
+    public static final Block FAKE_TNT = Registry.register(
+        BuiltInRegistries.BLOCK, FAKE_TNT_KEY, new Block(Properties.ofFullCopy(Blocks.TNT).setId(FAKE_TNT_KEY))
+    );
+    public static final Item FAKE_TNT_ITEM = Registry.register(
+        BuiltInRegistries.ITEM, FAKE_TNT_ITEM_KEY,
+        new BlockItem(FAKE_TNT, new net.minecraft.world.item.Item.Properties().setId(FAKE_TNT_ITEM_KEY).useBlockDescriptionPrefix())
+    );
     public static final ResourceKey<Item> KILL_STICK_KEY = ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("solsmod", "kill_stick"));
     public static final Item KILL_STICK = Registry.register(
         BuiltInRegistries.ITEM,
@@ -330,8 +340,9 @@ public class SolsMod implements ModInitializer {
     private static final java.util.Map<String, String> MORE_HELP = java.util.Map.ofEntries(
         java.util.Map.entry("lobby", "Go back to the lobby from a sub server"),
         java.util.Map.entry("os", "Short for /orbitalstrike"),
+        java.util.Map.entry("solsmod-world-export", "Save this world as a file you can import as a sub server (/solsmod-sub import <name>)"),
         java.util.Map.entry("strike", "Short for /orbitalstrike"),
-        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create, delete, npc, npcskin, setspawn, lock, unban, lobby on|off"),
+        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create, import, delete, npc, npcskin, setspawn, lock, unban, lobby on|off"),
         java.util.Map.entry("solsmod-rank", "Give a player a rank: owner, builder or none (ops show OP)"),
         java.util.Map.entry("solsmod-give", "Give yourself a Solsmod block or item"),
         java.util.Map.entry("solsmod-soundrange", "Show how far nearby sound blocks can be heard"),
@@ -533,6 +544,7 @@ public class SolsMod implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(SensorPayloads.SetDir.TYPE, SensorPayloads.SetDir.CODEC);
         dev.stone.solsmod.pearl.SpawnMap.register();
         SkinRefresh.register();
+        dev.stone.solsmod.sub.WorldTransfer.register();
         ServerPlayNetworking.registerGlobalReceiver(
             SensorPayloads.SetDir.TYPE, (payload, ctx) -> BlockSensorBlock.setFacing(ctx.player(), payload.pos(), payload.dir())
         );
@@ -552,6 +564,7 @@ public class SolsMod implements ModInitializer {
                 out.accept(BLOCK_SENSOR_ITEM);
                 out.accept(PULSE_CONVERTER_ITEM);
                 out.accept(PULSE_SHORTENER_ITEM);
+                out.accept(FAKE_TNT_ITEM);
                 out.accept(SORTER_HOPPER_ITEM);
                 out.accept(AUTO_DROPPER_ITEM);
                 out.accept(ELDER_GUARDIAN_ITEM);

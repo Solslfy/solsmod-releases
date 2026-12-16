@@ -630,6 +630,8 @@ public final class SubServers {
         npc.setYBodyRot(op.getYRot());
         npc.setInvulnerable(true);
         npc.setNoGravity(true);
+        npc.addTag(NPC_YAW + op.getYRot());
+        LOADED_NPCS.add(npc);
         npc.setCustomName(label(name));
         npc.setCustomNameVisible(true);
         ((dev.stone.solsmod.mixin.MannequinInvoker) npc).solsmod$setHideDescription(true);
@@ -652,21 +654,142 @@ public final class SubServers {
                 }
                 npc.setCustomName(SUBS.containsKey(name) ? label(name)
                     : Component.literal(name + " (deleted)").withStyle(ChatFormatting.DARK_GRAY));
-                for (String t : npc.entityTags()) {
-                    if (t.startsWith(NPC_HOME)) {
-                        String[] xyz = t.substring(NPC_HOME.length()).split(",");
-                        try {
-                            Vec3 home = new Vec3(Double.parseDouble(xyz[0]), Double.parseDouble(xyz[1]), Double.parseDouble(xyz[2]));
-                            if (npc.position().distanceToSqr(home) > 0.01) {
-                                npc.snapTo(home.x, home.y, home.z, npc.getYRot(), 0.0F);
-                                npc.setDeltaMovement(Vec3.ZERO);
-                            }
-                        } catch (RuntimeException ignored) {
-                        }
-                    }
+                LOADED_NPCS.add(npc);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ pushing and carrying join NPCs
+
+    /** Join NPCs we know are loaded (refreshed every 2 seconds). */
+    private static final Set<Mannequin> LOADED_NPCS = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    /** How long each NPC has been away from its spot. */
+    private static final Map<Mannequin, Integer> AWAY = new java.util.WeakHashMap<>();
+    /** Ops carrying a join NPC around (to place it somewhere else). */
+    private static final Map<UUID, Mannequin> CARRYING = new HashMap<>();
+    private static final String NPC_YAW = "solsmod_yaw=";
+
+    static Vec3 home(Mannequin npc) {
+        for (String t : npc.entityTags()) {
+            if (t.startsWith(NPC_HOME)) {
+                String[] xyz = t.substring(NPC_HOME.length()).split(",");
+                try {
+                    return new Vec3(Double.parseDouble(xyz[0]), Double.parseDouble(xyz[1]), Double.parseDouble(xyz[2]));
+                } catch (RuntimeException ignored) {
+                    return null;
                 }
             }
         }
+        return null;
+    }
+
+    static float homeYaw(Mannequin npc) {
+        for (String t : npc.entityTags()) {
+            if (t.startsWith(NPC_YAW)) {
+                try {
+                    return Float.parseFloat(t.substring(NPC_YAW.length()));
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+        return npc.getYRot();
+    }
+
+    static void setHome(Mannequin npc, Vec3 pos, float yaw) {
+        npc.entityTags().removeIf(t -> t.startsWith(NPC_HOME) || t.startsWith(NPC_YAW));
+        npc.addTag(NPC_HOME + pos.x + "," + pos.y + "," + pos.z);
+        npc.addTag(NPC_YAW + yaw);
+    }
+
+    private static void face(Mannequin npc, float yaw) {
+        npc.setYRot(yaw);
+        npc.setYHeadRot(yaw);
+        npc.setYBodyRot(yaw);
+    }
+
+    /** Every tick: carried NPCs follow their op; pushed NPCs slide back to their spot after 2 seconds. */
+    private static void moveNpcs() {
+        CARRYING.entrySet().removeIf(e -> {
+            ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
+            Mannequin npc = e.getValue();
+            if (p == null || npc.isRemoved() || p.level() != npc.level()) {
+                return true;
+            }
+            Vec3 look = Vec3.directionFromRotation(0.0F, p.getYRot());
+            Vec3 at = p.position().add(look.scale(2.5));
+            npc.snapTo(at.x, p.getY(), at.z, p.getYRot() + 180.0F, 0.0F);
+            face(npc, p.getYRot() + 180.0F); // faces you, so walk around it to turn it
+            npc.setDeltaMovement(Vec3.ZERO);
+            return false;
+        });
+        for (Mannequin npc : List.copyOf(LOADED_NPCS)) {
+            if (npc.isRemoved() || CARRYING.containsValue(npc)) {
+                continue;
+            }
+            Vec3 home = home(npc);
+            if (home == null) {
+                continue;
+            }
+            // players walking into it shove it, like bumping into a player
+            boolean shoved = false;
+            for (ServerPlayer p : npc.level().getEntitiesOfClass(ServerPlayer.class, npc.getBoundingBox().inflate(0.05), pl -> !pl.isSpectator())) {
+                Vec3 away = new Vec3(npc.getX() - p.getX(), 0.0, npc.getZ() - p.getZ());
+                if (away.lengthSqr() < 1.0E-4) {
+                    away = Vec3.directionFromRotation(0.0F, p.getYRot());
+                }
+                Vec3 next = npc.position().add(away.normalize().scale(0.12));
+                npc.snapTo(next.x, next.y, next.z, npc.getYRot(), 0.0F);
+                shoved = true;
+            }
+            Vec3 off = home.subtract(npc.position());
+            if (shoved) {
+                AWAY.put(npc, 1);
+                continue;
+            }
+            if (off.lengthSqr() < 0.0004) {
+                AWAY.remove(npc);
+                float yaw = homeYaw(npc);
+                if (Math.abs(npc.getYRot() - yaw) > 0.5F) {
+                    face(npc, yaw);
+                }
+                continue;
+            }
+            int away = AWAY.merge(npc, 1, Integer::sum);
+            if (away > 40) {
+                // slide back home
+                double step = Math.min(0.12, off.length());
+                Vec3 next = npc.position().add(off.normalize().scale(step));
+                npc.snapTo(next.x, next.y, next.z, npc.getYRot(), 0.0F);
+                npc.setDeltaMovement(Vec3.ZERO);
+                if (off.length() <= step + 1.0E-4) {
+                    face(npc, homeYaw(npc));
+                }
+            }
+        }
+    }
+
+    /** Op in creative sneak-right-clicks a join NPC: pick it up (it follows you), or put it down. */
+    private static boolean toggleCarry(ServerPlayer p, Mannequin npc) {
+        if (CARRYING.get(p.getUUID()) == npc) {
+            drop(p);
+            return true;
+        }
+        CARRYING.put(p.getUUID(), npc);
+        p.sendSystemMessage(Component.literal("Carrying the " + npcSub(npc) + " NPC. Right-click anything to put it down (it faces you).")
+            .withStyle(ChatFormatting.GRAY));
+        return true;
+    }
+
+    /** Puts down the NPC this op is carrying (its new spot and facing). True if they were carrying one. */
+    private static boolean drop(Player player) {
+        Mannequin npc = CARRYING.remove(player.getUUID());
+        if (npc == null) {
+            return false;
+        }
+        setHome(npc, npc.position(), npc.getYRot());
+        AWAY.remove(npc);
+        player.sendSystemMessage(Component.literal("Placed the " + npcSub(npc) + " NPC here").withStyle(ChatFormatting.GREEN));
+        return true;
     }
 
     /** Punching (or right-clicking) a join NPC. Op in creative + sneaking removes it. */
@@ -788,6 +911,9 @@ public final class SubServers {
                     return true;
                 });
             }
+            if (!LOADED_NPCS.isEmpty() || !CARRYING.isEmpty()) {
+                moveNpcs();
+            }
             if (s.getTickCount() % 40 == 0 && (!SUBS.isEmpty() || lobbyMode)) {
                 tickNpcs();
             }
@@ -816,6 +942,15 @@ public final class SubServers {
             if (level.isClientSide()) {
                 return InteractionResult.PASS;
             }
+            if (entity instanceof Mannequin npc && entity.entityTags().contains(NPC_TAG) && player instanceof ServerPlayer sp
+                && hand == net.minecraft.world.InteractionHand.MAIN_HAND && sp.isShiftKeyDown() && sp.isCreative()
+                && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {
+                toggleCarry(sp, npc);
+                return InteractionResult.SUCCESS;
+            }
+            if (drop(player)) {
+                return InteractionResult.SUCCESS;
+            }
             if (entity.entityTags().contains(NPC_TAG)) {
                 return hand == net.minecraft.world.InteractionHand.MAIN_HAND ? npcHit(player, entity) : InteractionResult.FAIL;
             }
@@ -826,8 +961,10 @@ public final class SubServers {
             return lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS;
         });
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> !lobbyLocked(player, level));
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> !level.isClientSide() && drop(player) ? InteractionResult.SUCCESS : InteractionResult.PASS);
         UseBlockCallback.EVENT.register((player, level, hand, hit) ->
             !level.isClientSide() && lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS);
+        UseItemCallback.EVENT.register((player, level, hand) -> !level.isClientSide() && drop(player) ? InteractionResult.SUCCESS : InteractionResult.PASS);
         UseItemCallback.EVENT.register((player, level, hand) -> {
             if (level.isClientSide() || !lobbyLocked(player, level)) {
                 return InteractionResult.PASS;
@@ -867,6 +1004,31 @@ public final class SubServers {
 
     private static void msg(CommandContext<CommandSourceStack> c, String text, ChatFormatting color) {
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(color), false);
+    }
+
+    /** Why a sub server name can't be used, or null if it's fine. */
+    public static String badName(String name) {
+        if (!name.matches("[a-z0-9_]{1,24}") || name.endsWith("_nether") || name.endsWith("_end")) {
+            return "Names can use a-z, 0-9 and _ (up to 24), and can't end in _nether or _end";
+        }
+        if (SUBS.containsKey(name)) {
+            return "There's already a sub server called " + name;
+        }
+        return null;
+    }
+
+    /** Folder a sub server's dimension lives in ("" overworld, "_nether", "_end"). */
+    public static Path dimensionDir(MinecraftServer s, String name, String suffix) {
+        return s.getWorldPath(LevelResource.ROOT).resolve("dimensions").resolve("solsmod").resolve("sub_" + name + suffix);
+    }
+
+    /** A sub server made from an imported world whose files are already in place. */
+    public static void addImported(String name, long seed, BlockPos spawn) {
+        Sub sub = new Sub(name, "normal", seed, spawn);
+        SUBS.put(name, sub);
+        openAll(sub);
+        lobbyMode = true;
+        save();
     }
 
     private static int create(CommandContext<CommandSourceStack> c, long seed) {
@@ -993,6 +1155,16 @@ public final class SubServers {
             .then(Commands.literal("unban").requires(SubServers::op)
                 .then(Commands.argument("player", StringArgumentType.word()).suggests(LOCKED).executes(c -> unban(c, null))
                     .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES).executes(c -> unban(c, StringArgumentType.getString(c, "name"))))))
+            .then(Commands.literal("import").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).executes(c -> {
+                    String name = StringArgumentType.getString(c, "name").toLowerCase(java.util.Locale.ROOT);
+                    String bad = badName(name);
+                    if (bad != null) {
+                        c.getSource().sendFailure(Component.literal(bad));
+                        return 0;
+                    }
+                    return WorldTransfer.ask(c.getSource().getPlayerOrException(), name) ? 1 : 0;
+                })))
             .then(Commands.literal("lock").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
                     .executes(SubServers::showLocks)

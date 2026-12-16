@@ -47,6 +47,13 @@ public class SolsModClient implements ClientModInitializer {
                     .bounds(4, 4, 90, 20).build());
             }
         });
+        ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.sub.WorldTransfer.Ask.TYPE,
+            (payload, ctx) -> ctx.client().gui.setScreen(new ImportScreen(payload.name())));
+        ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.sub.WorldTransfer.Status.TYPE, (payload, ctx) -> {
+            if (ctx.client().gui.screen() instanceof ImportScreen screen) {
+                screen.status(payload);
+            }
+        });
         ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.pearl.SpawnMap.Open.TYPE,
             (payload, ctx) -> ctx.client().gui.setScreen(new SpawnMapScreen(payload)));
         ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.pearl.SpawnMap.Tile.TYPE, (payload, ctx) -> {

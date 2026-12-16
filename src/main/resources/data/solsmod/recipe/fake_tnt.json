@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "redstone",
+  "ingredients": ["minecraft:tnt", "minecraft:water_bucket"],
+  "result": {"id": "solsmod:fake_tnt", "count": 1}
+}

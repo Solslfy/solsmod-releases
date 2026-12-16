@@ -194,6 +194,7 @@ public final class SolsPolymer {
         }
         return switch (path) {
             case "event_detector" -> st -> Blocks.TARGET.defaultBlockState();
+            case "fake_tnt" -> st -> Blocks.TNT.defaultBlockState();
             case "wireless_redstone_block" -> st -> Blocks.REDSTONE_LAMP.defaultBlockState();
             case "block_sensor" -> st -> Blocks.OBSERVER.defaultBlockState()
                 .setValue(BlockStateProperties.FACING, st.getValue(BlockStateProperties.FACING))
@@ -458,6 +459,7 @@ public final class SolsPolymer {
         }
         return switch (path) {
             case "copycat_panel" -> Items.GLASS_PANE;
+            case "fake_tnt" -> Items.TNT;
             case "kill_stick" -> Items.PAPER; // never a stick, even to client mods; drawn as one below
             default -> Items.PAPER;
         };
