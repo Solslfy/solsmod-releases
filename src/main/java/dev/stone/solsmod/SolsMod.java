@@ -341,6 +341,7 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("lobby", "Go back to the lobby from a sub server"),
         java.util.Map.entry("os", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-world-export", "Save this world as a file you can import as a sub server (/solsmod-sub import <name>)"),
+        java.util.Map.entry("solsmod-restart", "Restart the server after a countdown: /solsmod-restart [seconds], now, or cancel"),
         java.util.Map.entry("strike", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create, import, delete, npc, npcskin, setspawn, spawnprotect, lock, unban, lobby on|off"),
         java.util.Map.entry("solsmod-rank", "Give a player a rank: owner, builder or none (ops show OP)"),
@@ -545,6 +546,7 @@ public class SolsMod implements ModInitializer {
         dev.stone.solsmod.pearl.SpawnMap.register();
         SkinRefresh.register();
         dev.stone.solsmod.sub.WorldTransfer.register();
+        ServerRestart.register();
         ServerPlayNetworking.registerGlobalReceiver(
             SensorPayloads.SetDir.TYPE, (payload, ctx) -> BlockSensorBlock.setFacing(ctx.player(), payload.pos(), payload.dir())
         );

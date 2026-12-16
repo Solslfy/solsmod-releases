@@ -58,6 +58,7 @@ import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
@@ -296,6 +297,7 @@ public final class SubServers {
     }
 
     private static void openAll(Sub sub) {
+        net.minecraft.world.level.levelgen.WorldDimensions vanilla = net.minecraft.world.level.levelgen.presets.WorldPresets.createNormalWorldDimensions(server.registryAccess());
         ChunkGenerator over = switch (sub.type) {
             case "flat" -> {
                 var reg = server.registryAccess();
@@ -303,11 +305,12 @@ public final class SubServers {
                     reg.lookupOrThrow(Registries.BIOME), reg.lookupOrThrow(Registries.STRUCTURE_SET), reg.lookupOrThrow(Registries.PLACED_FEATURE)));
             }
             case "void" -> new VoidChunkGenerator(server);
-            default -> server.overworld().getChunkSource().getGenerator();
+            // a real vanilla world, even when the main world (the lobby) is void, flat or custom
+            default -> vanilla.overworld();
         };
         sub.over = open(sub.name, "", BuiltinDimensionTypes.OVERWORLD, over, sub.seed);
-        sub.nether = open(sub.name, "_nether", BuiltinDimensionTypes.NETHER, server.getLevel(Level.NETHER).getChunkSource().getGenerator(), sub.seed);
-        sub.end = open(sub.name, "_end", BuiltinDimensionTypes.END, server.getLevel(Level.END).getChunkSource().getGenerator(), sub.seed);
+        sub.nether = open(sub.name, "_nether", BuiltinDimensionTypes.NETHER, vanilla.get(LevelStem.NETHER).orElseThrow().generator(), sub.seed);
+        sub.end = open(sub.name, "_end", BuiltinDimensionTypes.END, vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
     }
 
     private static BlockPos findSpawn(Sub sub) {
@@ -476,7 +479,8 @@ public final class SubServers {
         }
         CompoundTag saved = readState(p.getUUID(), target);
         Spot spot = spawnOf(target);
-        if (useSaved && saved != null && saved.contains("dim")) {
+        // the lobby always starts you at world spawn
+        if (useSaved && !(lobbyMode && target.equals(LOBBY)) && saved != null && saved.contains("dim")) {
             ResourceKey<Level> k = ResourceKey.create(Registries.DIMENSION, Identifier.parse(saved.getStringOr("dim", "")));
             if (server.getLevel(k) != null && groupOf(k).equals(target)) {
                 spot = new Spot(k, new Vec3(saved.getDoubleOr("x", 0), saved.getDoubleOr("y", 0), saved.getDoubleOr("z", 0)),
@@ -904,8 +908,8 @@ public final class SubServers {
             applyState(p, readState(p.getUUID(), actual), actual);
             CURRENT.put(p.getUUID(), actual);
         }
-        if (lobbyMode && !actual.equals(LOBBY)) {
-            TO_LOBBY.add(p.getUUID()); // once their game has loaded in
+        if (lobbyMode) {
+            TO_LOBBY.add(p.getUUID()); // to the lobby's world spawn, once their game has loaded in
         }
     }
 
@@ -967,6 +971,15 @@ public final class SubServers {
         });
 
         ServerTickEvents.END_SERVER_TICK.register(s -> {
+            if (lobbyMode && s.getTickCount() % 10 == 0) {
+                // nobody gets hungry in the lobby
+                for (ServerPlayer p : s.getPlayerList().getPlayers()) {
+                    if (groupOf(p.level()).equals(LOBBY) && !p.isDeadOrDying()) {
+                        p.getFoodData().setFoodLevel(20);
+                        p.getFoodData().setSaturation(5.0F);
+                    }
+                }
+            }
             if (s.getTickCount() % 20 == 0) {
                 for (ServerPlayer p : s.getPlayerList().getPlayers()) {
                     if (!p.isDeadOrDying()) {
@@ -985,6 +998,8 @@ public final class SubServers {
                     }
                     if (!groupOf(p.level()).equals(LOBBY)) {
                         transfer(p, LOBBY, true);
+                    } else {
+                        teleport(p, spawnOf(LOBBY));
                     }
                     return true;
                 });
@@ -1084,6 +1099,17 @@ public final class SubServers {
         });
         // PvP: in the lobby only ops can hurt players; in a sub server its PvP lock decides (melee, arrows, anything)
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            // nobody takes damage in the lobby (an op's Kill Stick still works); falling out of the world goes back to spawn
+            if (lobbyMode && entity instanceof ServerPlayer p && groupOf(p.level()).equals(LOBBY)) {
+                if (source.is(net.minecraft.world.damagesource.DamageTypes.GENERIC_KILL)) { // /kill and an op's Kill Stick
+                    return true;
+                }
+                if (source.is(net.minecraft.world.damagesource.DamageTypes.FELL_OUT_OF_WORLD)) {
+                    teleport(p, spawnOf(LOBBY));
+                }
+                p.clearFire();
+                return false;
+            }
             if (!(entity instanceof ServerPlayer victim) || !(source.getEntity() instanceof Player attacker) || attacker == victim) {
                 return true;
             }
