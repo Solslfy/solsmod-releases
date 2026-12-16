@@ -28,9 +28,12 @@ public final class ServerRestart {
     private static final int[] WARN_AT = {300, 240, 180, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1};
     private static long restartAtTick = -1;
     private static String reason = "";
+    private static int startSeconds;
     private static boolean forUpdate;
     private static boolean exitAsCrash;
     private static String announcedUpdate;
+    /** Run right before the server stops for a restart (backups). */
+    public static final java.util.List<java.util.function.Consumer<MinecraftServer>> BEFORE_RESTART = new java.util.ArrayList<>();
 
     public static void register() {
         if (FabricLoader.getInstance().getEnvironmentType() != EnvType.SERVER) {
@@ -69,7 +72,7 @@ public final class ServerRestart {
             long left = (restartAtTick - tick + 19) / 20;
             if ((restartAtTick - tick) % 20 == 0) {
                 for (int w : WARN_AT) {
-                    if (left == w) {
+                    if (left == w && w != startSeconds) {
                         String when = w >= 60 ? (w / 60) + " minute" + (w >= 120 ? "s" : "") : w + " second" + (w == 1 ? "" : "s");
                         server.getPlayerList().broadcastSystemMessage(
                             Component.literal("Server restarting in " + when + reason).withStyle(ChatFormatting.YELLOW), false);
@@ -79,6 +82,16 @@ public final class ServerRestart {
             if (tick >= restartAtTick) {
                 restartAtTick = -1;
                 restart(server);
+            }
+        });
+        // a player with a newer Solsmod joined: this server is behind, so update (then the update restart countdown runs)
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            var tag = eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, SolsPolymer.CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE);
+            String theirs = tag == null ? null : tag.value();
+            String mine = AutoUpdater.currentVersion();
+            if (theirs != null && mine != null && AutoUpdater.pendingVersion == null && AutoUpdater.compare(theirs, mine) > 0) {
+                SolsMod.LOGGER.info("[restart] {} has Solsmod {} (this server has {}), checking for the update", handler.getPlayer().getName().getString(), theirs, mine);
+                AutoUpdater.checkSoon();
             }
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
@@ -98,19 +111,20 @@ public final class ServerRestart {
         return 1;
     }
 
+    /** Starts a restart countdown from other features (restoring a backup). */
+    public static void startCountdown(MinecraftServer server, int seconds, String why, boolean update) {
+        forUpdate = update;
+        start(server, seconds, why);
+    }
+
     private static void start(MinecraftServer server, int seconds, String why) {
         reason = why.isEmpty() ? "" : " (" + why + ")";
         restartAtTick = server.getTickCount() + Math.max(1, seconds * 20L);
-        if (seconds > 0 && seconds != 5) {
-            // say it once up front even if it isn't one of the warning times
-            boolean listed = false;
-            for (int w : WARN_AT) {
-                listed |= w == seconds;
-            }
-            if (!listed) {
-                server.getPlayerList().broadcastSystemMessage(
-                    Component.literal("Server restarting in " + seconds + " seconds" + reason).withStyle(ChatFormatting.YELLOW), false);
-            }
+        startSeconds = seconds;
+        if (seconds > 0) {
+            String when = seconds >= 60 && seconds % 60 == 0 ? (seconds / 60) + " minute" + (seconds >= 120 ? "s" : "") : seconds + " second" + (seconds == 1 ? "" : "s");
+            server.getPlayerList().broadcastSystemMessage(
+                Component.literal("Server restarting in " + when + reason).withStyle(ChatFormatting.YELLOW), false);
         }
     }
 
@@ -123,6 +137,13 @@ public final class ServerRestart {
 
     private static void restart(MinecraftServer server) {
         server.getPlayerList().broadcastSystemMessage(Component.literal("Server restarting now, join again in a minute").withStyle(ChatFormatting.RED), false);
+        for (var hook : BEFORE_RESTART) {
+            try {
+                hook.accept(server);
+            } catch (Exception e) {
+                SolsMod.LOGGER.warn("[restart] {}", e.toString());
+            }
+        }
         boolean relaunched = false;
         if (!inPanel()) {
             try {

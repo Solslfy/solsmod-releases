@@ -154,6 +154,11 @@ public final class SubServers {
 
     // ------------------------------------------------------------------ groups
 
+    /** Every sub server's name. */
+    public static List<String> names() {
+        return List.copyOf(SUBS.keySet());
+    }
+
     public static boolean lobbyMode() {
         return lobbyMode;
     }
