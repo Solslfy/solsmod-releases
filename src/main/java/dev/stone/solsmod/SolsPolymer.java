@@ -402,17 +402,18 @@ public final class SolsPolymer {
                         BlockState copied = be.getCopied(d);
                         AABB box = st.getBlock() instanceof CopycatPanelBlock
                             ? sideBox(d) : new AABB(0, 0, 0, 1, 1, 1);
-                        this.box(copied != null ? copied : glass, box, 0.0);
+                        this.box(copied != null ? copied : glass, box, 0.01);
                     }
                 }
             } else if (this.level.getBlockEntity(this.pos) instanceof CopycatTrapdoorBlockEntity be && be.getCopied() != null) {
                 BlockState copied = be.getCopied();
                 BlockState stairs = st.hasProperty(BlockStateProperties.STAIRS_SHAPE) ? stairsOf(copied, st) : null;
                 if (stairs != null) {
-                    this.box(stairs, new AABB(0, 0, 0, 1, 1, 1), 0.002); // the real stairs of that material
+                    // the real stairs of that material, a hair bigger so the stand-in stairs underneath never show through
+                    this.box(stairs, new AABB(0, 0, 0, 1, 1, 1), 0.015);
                 } else {
                     for (AABB b : st.getShape(this.level, this.pos).toAabbs()) {
-                        this.box(copied, b, 0.002);
+                        this.box(copied, b, 0.015);
                     }
                 }
             }

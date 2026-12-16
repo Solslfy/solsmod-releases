@@ -72,6 +72,21 @@ public final class SkinLibrary {
         return new MojangSkins.Skin(Files.readAllBytes(e.png()), e.slim(), e.url());
     }
 
+    /** Renames a saved skin. Returns the new file name it got. */
+    public static String rename(Entry e, String newName) throws IOException {
+        String n = clean(newName);
+        Path png = dir().resolve(n + ".png");
+        if (Files.exists(png) && !png.equals(e.png())) {
+            throw new IOException("there's already a saved skin called " + n);
+        }
+        Files.move(e.png(), png, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Path meta = e.png().resolveSibling(e.name() + ".json");
+        if (Files.exists(meta)) {
+            Files.move(meta, dir().resolve(n + ".json"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        return n;
+    }
+
     public static void delete(Entry e) throws IOException {
         Files.deleteIfExists(e.png());
         Files.deleteIfExists(e.png().resolveSibling(e.name() + ".json"));

@@ -9,4 +9,7 @@ public interface MannequinInvoker {
     /** Hides the grey "NPC" line under a mannequin's name. */
     @Invoker("setHideDescription")
     void solsmod$setHideDescription(boolean hide);
+
+    @Invoker("setImmovable")
+    void solsmod$setImmovable(boolean immovable);
 }

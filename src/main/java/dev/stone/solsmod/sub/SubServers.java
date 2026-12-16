@@ -632,6 +632,7 @@ public final class SubServers {
         npc.setNoGravity(true);
         npc.addTag(NPC_YAW + op.getYRot());
         LOADED_NPCS.add(npc);
+        unpushable(npc);
         npc.setCustomName(label(name));
         npc.setCustomNameVisible(true);
         ((dev.stone.solsmod.mixin.MannequinInvoker) npc).solsmod$setHideDescription(true);
@@ -640,6 +641,25 @@ public final class SubServers {
         npc.addTag(NPC_HOME + op.getX() + "," + op.getY() + "," + op.getZ());
         level.addFreshEntity(npc);
         return npc;
+    }
+
+    private static final String NO_PUSH_TEAM = "solsmod_join_npcs";
+
+    /** Join NPCs can't be pushed and players walk straight through them. */
+    private static void unpushable(Mannequin npc) {
+        ((dev.stone.solsmod.mixin.MannequinInvoker) npc).solsmod$setImmovable(true);
+        var board = server.getScoreboard();
+        var team = board.getPlayerTeam(NO_PUSH_TEAM);
+        if (team == null) {
+            team = board.addPlayerTeam(NO_PUSH_TEAM);
+        }
+        if (team.getCollisionRule() != net.minecraft.world.scores.Team.CollisionRule.NEVER) {
+            team.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.NEVER);
+        }
+        String id = npc.getScoreboardName();
+        if (board.getPlayersTeam(id) != team) {
+            board.addPlayerToTeam(id, team);
+        }
     }
 
     private static void tickNpcs() {
@@ -654,7 +674,9 @@ public final class SubServers {
                 }
                 npc.setCustomName(SUBS.containsKey(name) ? label(name)
                     : Component.literal(name + " (deleted)").withStyle(ChatFormatting.DARK_GRAY));
-                LOADED_NPCS.add(npc);
+                if (LOADED_NPCS.add(npc)) {
+                    unpushable(npc);
+                }
             }
         }
     }
@@ -730,22 +752,7 @@ public final class SubServers {
             if (home == null) {
                 continue;
             }
-            // players walking into it shove it, like bumping into a player
-            boolean shoved = false;
-            for (ServerPlayer p : npc.level().getEntitiesOfClass(ServerPlayer.class, npc.getBoundingBox().inflate(0.05), pl -> !pl.isSpectator())) {
-                Vec3 away = new Vec3(npc.getX() - p.getX(), 0.0, npc.getZ() - p.getZ());
-                if (away.lengthSqr() < 1.0E-4) {
-                    away = Vec3.directionFromRotation(0.0F, p.getYRot());
-                }
-                Vec3 next = npc.position().add(away.normalize().scale(0.12));
-                npc.snapTo(next.x, next.y, next.z, npc.getYRot(), 0.0F);
-                shoved = true;
-            }
             Vec3 off = home.subtract(npc.position());
-            if (shoved) {
-                AWAY.put(npc, 1);
-                continue;
-            }
             if (off.lengthSqr() < 0.0004) {
                 AWAY.remove(npc);
                 float yaw = homeYaw(npc);
@@ -754,17 +761,10 @@ public final class SubServers {
                 }
                 continue;
             }
-            int away = AWAY.merge(npc, 1, Integer::sum);
-            if (away > 40) {
-                // slide back home
-                double step = Math.min(0.12, off.length());
-                Vec3 next = npc.position().add(off.normalize().scale(step));
-                npc.snapTo(next.x, next.y, next.z, npc.getYRot(), 0.0F);
-                npc.setDeltaMovement(Vec3.ZERO);
-                if (off.length() <= step + 1.0E-4) {
-                    face(npc, homeYaw(npc));
-                }
-            }
+            // nothing can move it (pistons, explosions, anything): straight back to its spot
+            npc.snapTo(home.x, home.y, home.z, homeYaw(npc), 0.0F);
+            face(npc, homeYaw(npc));
+            npc.setDeltaMovement(Vec3.ZERO);
         }
     }
 
@@ -942,6 +942,11 @@ public final class SubServers {
             if (level.isClientSide()) {
                 return InteractionResult.PASS;
             }
+            // a right-click is checked once per hand: only the main hand counts, or picking up and putting down
+            // would both happen on one click
+            if (hand != net.minecraft.world.InteractionHand.MAIN_HAND && (entity.entityTags().contains(NPC_TAG) || CARRYING.containsKey(player.getUUID()))) {
+                return InteractionResult.SUCCESS;
+            }
             if (entity instanceof Mannequin npc && entity.entityTags().contains(NPC_TAG) && player instanceof ServerPlayer sp
                 && hand == net.minecraft.world.InteractionHand.MAIN_HAND && sp.isShiftKeyDown() && sp.isCreative()
                 && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {
@@ -961,10 +966,12 @@ public final class SubServers {
             return lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS;
         });
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> !lobbyLocked(player, level));
-        UseBlockCallback.EVENT.register((player, level, hand, hit) -> !level.isClientSide() && drop(player) ? InteractionResult.SUCCESS : InteractionResult.PASS);
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> !level.isClientSide() && CARRYING.containsKey(player.getUUID())
+            ? (hand == net.minecraft.world.InteractionHand.MAIN_HAND && drop(player) ? InteractionResult.SUCCESS : InteractionResult.FAIL) : InteractionResult.PASS);
         UseBlockCallback.EVENT.register((player, level, hand, hit) ->
             !level.isClientSide() && lobbyLocked(player, level) ? InteractionResult.FAIL : InteractionResult.PASS);
-        UseItemCallback.EVENT.register((player, level, hand) -> !level.isClientSide() && drop(player) ? InteractionResult.SUCCESS : InteractionResult.PASS);
+        UseItemCallback.EVENT.register((player, level, hand) -> !level.isClientSide() && CARRYING.containsKey(player.getUUID())
+            ? (hand == net.minecraft.world.InteractionHand.MAIN_HAND && drop(player) ? InteractionResult.SUCCESS : InteractionResult.FAIL) : InteractionResult.PASS);
         UseItemCallback.EVENT.register((player, level, hand) -> {
             if (level.isClientSide() || !lobbyLocked(player, level)) {
                 return InteractionResult.PASS;

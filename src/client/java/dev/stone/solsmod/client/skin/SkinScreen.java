@@ -45,6 +45,8 @@ public class SkinScreen extends Screen {
     private int page;
     private boolean busy;
     private boolean libraryEmpty;
+    private SkinLibrary.Entry selected;
+    private EditBox renameBox;
 
     public SkinScreen(Screen parent) {
         super(Component.literal("Change Skin"));
@@ -108,6 +110,9 @@ public class SkinScreen extends Screen {
             this.addRenderableWidget(Button.builder(Component.literal(e.name()), b -> this.pick(e)).bounds(x, y, w - 22, 20).build());
             this.addRenderableWidget(Button.builder(Component.literal("x"), b -> {
                 try {
+                    if (this.selected != null && this.selected.name().equals(e.name())) {
+                        this.selected = null;
+                    }
                     SkinLibrary.delete(e);
                     this.say("Deleted " + e.name() + " from your saved skins", 0xFFC0C0C0);
                 } catch (IOException ex) {
@@ -115,6 +120,17 @@ public class SkinScreen extends Screen {
                 }
                 this.rebuildWidgets();
             }).bounds(x + w - 20, y, 20, 20).build());
+        }
+        int below = 42 + ROWS * 22 + (pages > 1 ? 24 : 0);
+        if (this.selected != null) {
+            // rename the saved skin you picked
+            String typed = this.renameBox != null ? this.renameBox.getValue() : this.selected.name();
+            this.renameBox = this.addRenderableWidget(new EditBox(this.font, x, below, w - 52, 20, Component.literal("New name")));
+            this.renameBox.setMaxLength(40);
+            this.renameBox.setValue(typed);
+            this.addRenderableWidget(Button.builder(Component.literal("Rename"), b -> this.rename()).bounds(x + w - 50, below, 50, 20).build());
+        } else {
+            this.renameBox = null;
         }
         if (pages > 1) {
             int y = 42 + ROWS * 22;
@@ -228,6 +244,7 @@ public class SkinScreen extends Screen {
             if (err != null) {
                 this.say(message(err), 0xFFFF5555);
             } else {
+                this.unselect();
                 this.choose(skin, name);
                 this.say("Showing " + name + "'s skin. Apply Skin to wear it.", 0xFF55FF55);
             }
@@ -240,6 +257,7 @@ public class SkinScreen extends Screen {
             if (err != null) {
                 this.say(message(err), 0xFFFF5555);
             } else {
+                this.unselect();
                 this.choose(skin, this.minecraft.getUser().getName());
                 this.say("This is your skin right now. Save it to the library to keep it.", 0xFF55FF55);
             }
@@ -284,14 +302,42 @@ public class SkinScreen extends Screen {
             }
             String file = p.getFileName().toString();
             String name = file.toLowerCase().endsWith(".png") ? file.substring(0, file.length() - 4) : file;
-            this.choose(new MojangSkins.Skin(png, this.chosen != null && this.chosen.slim(), null), name);
+            this.unselect();
+                this.choose(new MojangSkins.Skin(png, this.chosen != null && this.chosen.slim(), null), name);
             this.say("Loaded " + file + ". Set the arms, then Apply Skin.", 0xFF55FF55);
         } catch (IOException e) {
             this.say("Couldn't read that file: " + e.getMessage(), 0xFFFF5555);
         }
     }
 
+    private void unselect() {
+        if (this.selected != null) {
+            this.selected = null;
+            this.renameBox = null;
+            this.rebuildWidgets();
+        }
+    }
+
+    private void rename() {
+        if (this.selected == null || this.renameBox == null || this.renameBox.getValue().isBlank()) {
+            return;
+        }
+        try {
+            String n = SkinLibrary.rename(this.selected, this.renameBox.getValue());
+            this.say("Renamed " + this.selected.name() + " to " + n, 0xFF55FF55);
+            this.chosenName = n;
+            this.selected = SkinLibrary.list().stream().filter(x -> x.name().equals(n)).findFirst().orElse(null);
+            this.renameBox = null;
+        } catch (IOException ex) {
+            this.say("Couldn't rename it: " + ex.getMessage(), 0xFFFF5555);
+        }
+        this.rebuildWidgets();
+    }
+
     private void pick(SkinLibrary.Entry e) {
+        this.selected = e;
+        this.renameBox = null;
+        this.rebuildWidgets();
         try {
             this.choose(SkinLibrary.load(e), e.name());
             this.say("Showing saved skin " + e.name() + ". Apply Skin to wear it.", 0xFF55FF55);
