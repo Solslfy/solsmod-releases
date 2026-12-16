@@ -342,6 +342,7 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("os", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-world-export", "Save this world as a file you can import as a sub server (/solsmod-sub import <name>)"),
         java.util.Map.entry("solsmod-restart", "Restart the server after a countdown: /solsmod-restart [seconds], now, or cancel"),
+        java.util.Map.entry("rtp", "Teleport to a random safe spot in the sub server you're in (every 30s)"),
         java.util.Map.entry("solsmod-backup", "Back up the lobby or a sub server: /solsmod-backup <all|lobby|name>, list, restore, auto <hours|off>, onrestart on|off"),
         java.util.Map.entry("strike", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create, import, delete, npc, npcskin, setspawn, spawnprotect, lock, unban, lobby on|off"),

@@ -119,6 +119,14 @@ public final class SubServers {
         int protect;
         /** Show the locator bar (other players' dots on the XP bar) here. */
         boolean locatorBar = true;
+        /** /rtp allowed here, how far from spawn it goes, and whether a player's first join RTPs them to their own spawn. */
+        boolean rtp = true;
+        int rtpRadius = 100000;
+        boolean rtpFirstJoin;
+        /** Joining again puts you back where you left (else at your spawn here). */
+        boolean returnSpot = true;
+        /** Each player's own spawn here, from their first-join RTP. */
+        final Map<UUID, BlockPos> homes = new HashMap<>();
         /** Who may join, build and PvP here ("join", "build", "pvp"). */
         final Map<String, SubLock> locks = new LinkedHashMap<>();
 
@@ -153,6 +161,10 @@ public final class SubServers {
     }
 
     // ------------------------------------------------------------------ groups
+
+    static Sub sub(String name) {
+        return SUBS.get(name);
+    }
 
     /** Every sub server's name. */
     public static List<String> names() {
@@ -286,7 +298,9 @@ public final class SubServers {
         if (vanilla != null && groupOf(vanilla.newLevel()).equals(g)) {
             return null;
         }
-        return new TeleportTransition(sub.over.asLevel(), Vec3.atBottomCenterOf(sub.spawn), Vec3.ZERO, 0.0F, 0.0F, post);
+        BlockPos home = sub.homes.get(p.getUUID());
+        BlockPos at = home != null ? home : sub.spawn;
+        return new TeleportTransition(sub.over.asLevel(), Vec3.atBottomCenterOf(at), Vec3.ZERO, 0.0F, 0.0F, post);
     }
 
     // ------------------------------------------------------------------ worlds
@@ -520,8 +534,15 @@ public final class SubServers {
         if (groupOf(p.level()).equals(name)) {
             return false;
         }
-        transfer(p, name, true);
+        boolean first = readState(p.getUUID(), name) == null;
+        transfer(p, name, sub.returnSpot);
         p.sendSystemMessage(Component.literal("Joined " + name + ". Type /lobby to go back.").withStyle(ChatFormatting.GREEN));
+        BlockPos home = sub.homes.get(p.getUUID());
+        if (first && sub.rtpFirstJoin && sub.over != null) {
+            SubRtp.start(p, sub, true);
+        } else if (!sub.returnSpot && home != null) {
+            teleport(p, new Spot(sub.over.getRegistryKey(), Vec3.atBottomCenterOf(home), p.getYRot(), 0.0F));
+        }
         return true;
     }
 
@@ -587,6 +608,17 @@ public final class SubServers {
                         new BlockPos(s.getIntOr("sx", 0), s.getIntOr("sy", 64), s.getIntOr("sz", 0)));
                     sub.protect = s.getIntOr("protect", 0);
                     sub.locatorBar = s.getBooleanOr("locator_bar", true);
+                    sub.rtp = s.getBooleanOr("rtp", true);
+                    sub.rtpRadius = s.getIntOr("rtp_radius", 100000);
+                    sub.rtpFirstJoin = s.getBooleanOr("rtp_first_join", false);
+                    sub.returnSpot = s.getBooleanOr("return_spot", true);
+                    CompoundTag homes = s.getCompoundOrEmpty("homes");
+                    for (String k : homes.keySet()) {
+                        int[] h = homes.getIntArray(k).orElse(new int[0]);
+                        if (h.length == 3) {
+                            sub.homes.put(UUID.fromString(k), new BlockPos(h[0], h[1], h[2]));
+                        }
+                    }
                     CompoundTag locks = s.getCompoundOrEmpty("locks");
                     for (String k : locks.keySet()) {
                         sub.locks.put(k, SubLock.load(locks.getCompoundOrEmpty(k)));
@@ -634,6 +666,13 @@ public final class SubServers {
             s.put("locked", locked);
             s.putInt("protect", sub.protect);
             s.putBoolean("locator_bar", sub.locatorBar);
+            s.putBoolean("rtp", sub.rtp);
+            s.putInt("rtp_radius", sub.rtpRadius);
+            s.putBoolean("rtp_first_join", sub.rtpFirstJoin);
+            s.putBoolean("return_spot", sub.returnSpot);
+            CompoundTag homes = new CompoundTag();
+            sub.homes.forEach((id, h) -> homes.putIntArray(id.toString(), new int[] {h.getX(), h.getY(), h.getZ()}));
+            s.put("homes", homes);
             CompoundTag locks = new CompoundTag();
             sub.locks.forEach((k, l) -> {
                 if (l.on()) {
@@ -1239,6 +1278,7 @@ public final class SubServers {
     }
 
     private static void commands(CommandDispatcher<CommandSourceStack> d) {
+        d.register(Commands.literal("rtp").executes(c -> SubRtp.command(c.getSource().getPlayerOrException())));
         d.register(Commands.literal("lobby").executes(c -> {
             toLobby(c.getSource().getPlayerOrException());
             return 1;
@@ -1309,6 +1349,21 @@ public final class SubServers {
                     }
                     return WorldTransfer.ask(c.getSource().getPlayerOrException(), name) ? 1 : 0;
                 })))
+            .then(Commands.literal("rtp").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(c -> rtpCmd(c, null, null, null))
+                    .then(Commands.literal("on").executes(c -> rtpCmd(c, true, null, null)))
+                    .then(Commands.literal("off").executes(c -> rtpCmd(c, false, null, null)))
+                    .then(Commands.literal("radius").then(Commands.argument("blocks", com.mojang.brigadier.arguments.IntegerArgumentType.integer(16, 100000))
+                        .executes(c -> rtpCmd(c, null, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "blocks"), null))))
+                    .then(Commands.literal("firstjoin")
+                        .then(Commands.literal("on").executes(c -> rtpCmd(c, null, null, true)))
+                        .then(Commands.literal("off").executes(c -> rtpCmd(c, null, null, false))))))
+            .then(Commands.literal("returnspot").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(c -> returnCmd(c, null))
+                    .then(Commands.literal("on").executes(c -> returnCmd(c, true)))
+                    .then(Commands.literal("off").executes(c -> returnCmd(c, false)))))
             .then(Commands.literal("locatorbar").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
                     .executes(c -> locatorCmd(c, null))
@@ -1395,6 +1450,44 @@ public final class SubServers {
             p.level().getWaypointManager().remakeConnections(p);
             p.level().getWaypointManager().updatePlayer(p);
         }
+    }
+
+    private static int rtpCmd(CommandContext<CommandSourceStack> c, Boolean on, Integer radius, Boolean firstJoin) {
+        String name = StringArgumentType.getString(c, "name");
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        if (on != null) {
+            sub.rtp = on;
+        }
+        if (radius != null) {
+            sub.rtpRadius = radius;
+        }
+        if (firstJoin != null) {
+            sub.rtpFirstJoin = firstJoin;
+        }
+        save();
+        msg(c, name + " RTP: /rtp " + (sub.rtp ? "on" : "off") + ", up to " + sub.rtpRadius + " blocks from spawn, first join RTP "
+            + (sub.rtpFirstJoin ? "on (it becomes their spawn)" : "off") + (sub.type.equals("void") ? ". Void worlds have no ground to RTP to." : ""), ChatFormatting.GREEN);
+        return 1;
+    }
+
+    private static int returnCmd(CommandContext<CommandSourceStack> c, Boolean on) {
+        String name = StringArgumentType.getString(c, "name");
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        if (on != null) {
+            sub.returnSpot = on;
+            save();
+        }
+        msg(c, sub.returnSpot ? name + ": joining again puts you back where you left" : name + ": joining again puts you at your spawn there",
+            ChatFormatting.GREEN);
+        return 1;
     }
 
     private static int locatorCmd(CommandContext<CommandSourceStack> c, Boolean on) {
