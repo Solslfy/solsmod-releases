@@ -51,7 +51,69 @@ public final class Ranks {
     }
 
     private static final Map<UUID, Rank> SET = new HashMap<>();
-    private static final Map<UUID, Rank> SHOWN = new HashMap<>();
+    private static final Map<UUID, String> SHOWN = new HashMap<>();
+
+    /** What a rank can let you do. Ops and the Owner can do all of it; Builders the first three. */
+    public enum Perm {
+        LOBBY_BUILD("lobby_build", "build in the lobby"),
+        GAMEMODE("gamemode", "use /gamemode on themselves"),
+        SPAWN_BYPASS("spawn_bypass", "build in spawn protection and use /spawnzone"),
+        NO_RTP_COOLDOWN("no_rtp_cooldown", "use /rtp with no cooldown"),
+        DISGUISE("disguise", "use /disguise");
+
+        final String id;
+        final String what;
+
+        Perm(String id, String what) {
+            this.id = id;
+            this.what = what;
+        }
+
+        static Perm byId(String id) {
+            for (Perm p : values()) {
+                if (p.id.equalsIgnoreCase(id)) {
+                    return p;
+                }
+            }
+            return null;
+        }
+    }
+
+    /** A rank the Owner made: its tag, colour, bold, and what it lets you do. */
+    static final class Custom {
+        final String id;
+        String tag;
+        ChatFormatting color = ChatFormatting.AQUA;
+        boolean bold;
+        final java.util.EnumSet<Perm> perms = java.util.EnumSet.noneOf(Perm.class);
+
+        Custom(String id) {
+            this.id = id;
+            this.tag = id.toUpperCase(java.util.Locale.ROOT);
+        }
+    }
+
+    private static final Map<String, Custom> CUSTOM = new java.util.LinkedHashMap<>();
+    private static final Map<UUID, String> CUSTOM_SET = new HashMap<>();
+
+    /** The custom rank this player has (only shows when they're not an op or the Owner), or null. */
+    static Custom customOf(ServerPlayer p) {
+        String id = CUSTOM_SET.get(p.getUUID());
+        return id == null ? null : CUSTOM.get(id);
+    }
+
+    /** Can this player do this? Ops and the Owner always can; Builders can build and use /gamemode. */
+    public static boolean has(ServerPlayer p, Perm perm) {
+        Rank r = of(p);
+        if (r == Rank.OP || r == Rank.OWNER || p.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {
+            return true;
+        }
+        if (r == Rank.BUILDER && (perm == Perm.LOBBY_BUILD || perm == Perm.GAMEMODE || perm == Perm.SPAWN_BYPASS)) {
+            return true;
+        }
+        Custom c = customOf(p);
+        return c != null && c.perms.contains(perm);
+    }
     private static MinecraftServer server;
 
     public static Rank of(ServerPlayer p) {
@@ -69,13 +131,34 @@ public final class Ranks {
         return SET.get(p.getUUID()) == Rank.BUILDER;
     }
 
+    /** The custom rank that shows for this player: only when they have no built-in rank and aren't disguised. */
+    private static Custom shownCustom(ServerPlayer p) {
+        return shown(p) == Rank.NONE && Disguise.nameOf(p) == null ? customOf(p) : null;
+    }
+
+    /** Changes when anything about how this player's rank looks changes (to know when to re-send it). */
+    private static String shownKey(ServerPlayer p) {
+        Custom c = shownCustom(p);
+        return shown(p).name() + (c == null ? "" : "/" + c.id + "/" + c.tag + "/" + c.color.name().toLowerCase(java.util.Locale.ROOT) + "/" + c.bold + "/" + c.perms);
+    }
+
     /** The rank tag the way most servers show it: "[OWNER] Name", tag and name in the rank's colour. Null for no rank. */
     public static MutableComponent decorate(ServerPlayer p, Component name) {
         return switch (shown(p)) {
             case OWNER -> tag("OWNER", ChatFormatting.GOLD, name);
             case OP -> tag("OP", ChatFormatting.RED, name);
             case BUILDER -> tag("BUILDER", ChatFormatting.DARK_GREEN, name);
-            case NONE -> null;
+            case NONE -> {
+                Custom c = shownCustom(p);
+                if (c == null) {
+                    yield null;
+                }
+                MutableComponent tag = Component.literal("[" + c.tag + "] ").withStyle(c.color);
+                if (c.bold) {
+                    tag = tag.withStyle(ChatFormatting.BOLD);
+                }
+                yield Component.empty().append(tag).append(name.copy().withStyle(c.color));
+            }
         };
     }
 
@@ -85,7 +168,9 @@ public final class Ranks {
     }
 
     public static int tabOrder(ServerPlayer p) {
-        return shown(p).order;
+        Rank r = shown(p);
+        // custom ranks sort just under Builder
+        return r == Rank.NONE ? (shownCustom(p) != null ? 1 : 0) : r.order + 1;
     }
 
     /** The rank others see: none while disguised (permissions still follow the real rank). */
@@ -96,7 +181,7 @@ public final class Ranks {
     /** Re-sends this player's tab name and order now (after a disguise change). */
     static void forceRefresh(ServerPlayer p) {
         nameTag(p, shown(p));
-        SHOWN.put(p.getUUID(), shown(p));
+        SHOWN.put(p.getUUID(), shownKey(p));
         server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(
             EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LIST_ORDER), List.of(p)));
     }
@@ -108,14 +193,45 @@ public final class Ranks {
     private static void load() {
         SET.clear();
         SHOWN.clear();
+        CUSTOM.clear();
+        CUSTOM_SET.clear();
         if (!Files.exists(file())) {
             return;
         }
         try {
             CompoundTag t = NbtIo.readCompressed(file(), NbtAccounter.unlimitedHeap());
             for (String k : t.keySet()) {
+                if (k.startsWith("custom_")) {
+                    continue;
+                }
                 try {
                     SET.put(UUID.fromString(k), Rank.valueOf(t.getStringOr(k, "NONE")));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+            CompoundTag defs = t.getCompoundOrEmpty("custom_ranks");
+            for (String id : defs.keySet()) {
+                CompoundTag d = defs.getCompoundOrEmpty(id);
+                Custom c = new Custom(id);
+                c.tag = d.getStringOr("tag", c.tag);
+                ChatFormatting col = colorByName(d.getStringOr("color", "aqua"));
+                c.color = col != null ? col : ChatFormatting.AQUA;
+                c.bold = d.getBooleanOr("bold", false);
+                for (String perm : d.getStringOr("perms", "").split(",")) {
+                    Perm pm = Perm.byId(perm);
+                    if (pm != null) {
+                        c.perms.add(pm);
+                    }
+                }
+                CUSTOM.put(id, c);
+            }
+            CompoundTag who = t.getCompoundOrEmpty("custom_players");
+            for (String k : who.keySet()) {
+                try {
+                    String id = who.getStringOr(k, "");
+                    if (CUSTOM.containsKey(id)) {
+                        CUSTOM_SET.put(UUID.fromString(k), id);
+                    }
                 } catch (IllegalArgumentException ignored) {
                 }
             }
@@ -127,6 +243,19 @@ public final class Ranks {
     private static void save() {
         CompoundTag t = new CompoundTag();
         SET.forEach((id, r) -> t.putString(id.toString(), r.name()));
+        CompoundTag defs = new CompoundTag();
+        CUSTOM.forEach((id, c) -> {
+            CompoundTag d = new CompoundTag();
+            d.putString("tag", c.tag);
+            d.putString("color", c.color.name().toLowerCase(java.util.Locale.ROOT));
+            d.putBoolean("bold", c.bold);
+            d.putString("perms", String.join(",", c.perms.stream().map(pm -> pm.id).toList()));
+            defs.put(id, d);
+        });
+        t.put("custom_ranks", defs);
+        CompoundTag who = new CompoundTag();
+        CUSTOM_SET.forEach((id, r) -> who.putString(id.toString(), r));
+        t.put("custom_players", who);
         try {
             Files.createDirectories(file().getParent());
             NbtIo.writeCompressed(t, file());
@@ -140,23 +269,27 @@ public final class Ranks {
         var board = server.getScoreboard();
         String name = p.getScoreboardName();
         var current = board.getPlayersTeam(name);
-        if (r == Rank.NONE) {
+        Custom custom = r == Rank.NONE ? shownCustom(p) : null;
+        if (r == Rank.NONE && custom == null) {
             if (current != null && current.getName().startsWith("solsmod_rank_")) {
                 board.removePlayerFromTeam(name, current);
             }
             return;
         }
-        String teamName = "solsmod_rank_" + r.name().toLowerCase(java.util.Locale.ROOT);
+        String teamName = custom != null ? "solsmod_rank_c_" + custom.id : "solsmod_rank_" + r.name().toLowerCase(java.util.Locale.ROOT);
         var team = board.getPlayerTeam(teamName);
         if (team == null) {
             team = board.addPlayerTeam(teamName);
         }
-        ChatFormatting color = r == Rank.OWNER ? ChatFormatting.GOLD : r == Rank.OP ? ChatFormatting.RED : ChatFormatting.DARK_GREEN;
-        Component prefix = Component.literal("[" + r.name() + "] ").withStyle(color);
+        ChatFormatting color = custom != null ? custom.color : r == Rank.OWNER ? ChatFormatting.GOLD : r == Rank.OP ? ChatFormatting.RED : ChatFormatting.DARK_GREEN;
+        MutableComponent prefix = Component.literal("[" + (custom != null ? custom.tag : r.name()) + "] ").withStyle(color);
+        if (custom != null && custom.bold) {
+            prefix = prefix.withStyle(ChatFormatting.BOLD);
+        }
         if (!prefix.equals(team.getPlayerPrefix())) {
             team.setPlayerPrefix(prefix);
         }
-        var teamColor = java.util.Optional.of(r == Rank.OWNER ? net.minecraft.world.scores.TeamColor.GOLD
+        var teamColor = custom != null ? teamColorOf(custom.color) : java.util.Optional.of(r == Rank.OWNER ? net.minecraft.world.scores.TeamColor.GOLD
             : r == Rank.OP ? net.minecraft.world.scores.TeamColor.RED : net.minecraft.world.scores.TeamColor.DARK_GREEN);
         if (!teamColor.equals(team.getColor())) {
             team.setColor(teamColor);
@@ -166,13 +299,33 @@ public final class Ranks {
         }
     }
 
+    static final List<String> COLORS = List.of("black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray",
+        "dark_gray", "blue", "green", "aqua", "red", "light_purple", "yellow", "white");
+
+    static ChatFormatting colorByName(String n) {
+        if (!COLORS.contains(n.toLowerCase(java.util.Locale.ROOT))) {
+            return null;
+        }
+        return ChatFormatting.valueOf(n.toUpperCase(java.util.Locale.ROOT));
+    }
+
+    private static java.util.Optional<net.minecraft.world.scores.TeamColor> teamColorOf(ChatFormatting f) {
+        for (var tc : net.minecraft.world.scores.TeamColor.values()) {
+            if (tc.name().equalsIgnoreCase(f.name())) {
+                return java.util.Optional.of(tc);
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
     /** Sends new tab names/order (and command lists, for /gamemode) to everyone whose rank changed. */
     private static void refresh() {
         List<ServerPlayer> changed = new java.util.ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             Rank r = shown(p);
             nameTag(p, r);
-            if (SHOWN.put(p.getUUID(), r) != r) {
+            String key = shownKey(p);
+            if (!key.equals(SHOWN.put(p.getUUID(), key))) {
                 changed.add(p);
                 server.getCommands().sendCommands(p);
             }
@@ -207,13 +360,128 @@ public final class Ranks {
         });
     }
 
+    private static boolean owner(CommandSourceStack s) {
+        return s.getPlayer() == null ? s.permissions().hasPermission(Permissions.COMMANDS_OWNER) : of(s.getPlayer()) == Rank.OWNER;
+    }
+
+    private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> CUSTOM_IDS =
+        (c, b) -> SharedSuggestionProvider.suggest(CUSTOM.keySet(), b);
+
+    private static int ok(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, String text) {
+        save();
+        refresh();
+        c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GREEN), true);
+        return 1;
+    }
+
+    private static Custom customArg(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c) {
+        Custom r = CUSTOM.get(StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT));
+        if (r == null) {
+            c.getSource().sendFailure(Component.literal("No rank called " + StringArgumentType.getString(c, "rank") + ". /solsmod-rank list shows them."));
+        }
+        return r;
+    }
+
+    private static String describe(Custom r) {
+        return "[" + r.tag + "] " + r.id + ": " + r.color.name().toLowerCase(java.util.Locale.ROOT) + (r.bold ? ", bold" : "")
+            + (r.perms.isEmpty() ? ", no extra permissions" : ", can " + String.join(", ", r.perms.stream().map(pm -> pm.what).toList()));
+    }
+
     private static void commands(CommandDispatcher<CommandSourceStack> d) {
         d.register(Commands.literal("solsmod-rank")
-            .requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+            .requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) || owner(s))
+            // making and changing ranks: the Owner only
+            .then(Commands.literal("create").requires(Ranks::owner)
+                .then(Commands.argument("rank", StringArgumentType.word())
+                    .then(Commands.argument("color", StringArgumentType.word()).suggests((c, b) -> SharedSuggestionProvider.suggest(COLORS, b))
+                        .executes(c -> {
+                            String id = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
+                            ChatFormatting col = colorByName(StringArgumentType.getString(c, "color"));
+                            if (!id.matches("[a-z0-9_]{1,16}") || List.of("owner", "op", "builder", "none", "create", "delete", "list", "info").contains(id)) {
+                                c.getSource().sendFailure(Component.literal("A rank name is 1 to 16 letters, numbers or _ (and not a built-in rank)"));
+                                return 0;
+                            }
+                            if (col == null) {
+                                c.getSource().sendFailure(Component.literal("Colors: " + String.join(", ", COLORS)));
+                                return 0;
+                            }
+                            if (CUSTOM.containsKey(id)) {
+                                c.getSource().sendFailure(Component.literal("There's already a rank called " + id));
+                                return 0;
+                            }
+                            Custom r = new Custom(id);
+                            r.color = col;
+                            CUSTOM.put(id, r);
+                            return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id);
+                        }))))
+            .then(Commands.literal("delete").requires(Ranks::owner)
+                .then(Commands.argument("rank", StringArgumentType.word()).suggests(CUSTOM_IDS).executes(c -> {
+                    Custom r = customArg(c);
+                    if (r == null) {
+                        return 0;
+                    }
+                    CUSTOM.remove(r.id);
+                    CUSTOM_SET.values().removeIf(r.id::equals);
+                    var team = server.getScoreboard().getPlayerTeam("solsmod_rank_c_" + r.id);
+                    if (team != null) {
+                        server.getScoreboard().removePlayerTeam(team);
+                    }
+                    return ok(c, "Deleted the rank " + r.id + " (everyone who had it has no rank now)");
+                })))
+            .then(Commands.literal("list").executes(c -> {
+                StringBuilder sb = new StringBuilder("Ranks: [OWNER], [OP] (everyone opped), [BUILDER] (lobby building, /gamemode, spawn protection)");
+                for (Custom r : CUSTOM.values()) {
+                    long n = CUSTOM_SET.values().stream().filter(r.id::equals).count();
+                    sb.append("\n ").append(describe(r)).append(" (").append(n).append(n == 1 ? " player)" : " players)");
+                }
+                sb.append("\nPermissions: ").append(String.join(", ", java.util.Arrays.stream(Perm.values()).map(pm -> pm.id).toList()));
+                c.getSource().sendSuccess(() -> Component.literal(sb.toString()).withStyle(ChatFormatting.GRAY), false);
+                return 1;
+            }))
+            .then(Commands.literal("edit").requires(Ranks::owner)
+                .then(Commands.argument("rank", StringArgumentType.word()).suggests(CUSTOM_IDS)
+                    .then(Commands.literal("tag").then(Commands.argument("text", StringArgumentType.greedyString()).executes(c -> {
+                        Custom r = customArg(c);
+                        if (r == null) {
+                            return 0;
+                        }
+                        String t = StringArgumentType.getString(c, "text").trim();
+                        if (t.isEmpty() || t.length() > 16) {
+                            c.getSource().sendFailure(Component.literal("A tag is 1 to 16 characters"));
+                            return 0;
+                        }
+                        r.tag = t;
+                        return ok(c, describe(r));
+                    })))
+                    .then(Commands.literal("color").then(Commands.argument("color", StringArgumentType.word())
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(COLORS, b)).executes(c -> {
+                            Custom r = customArg(c);
+                            ChatFormatting col = colorByName(StringArgumentType.getString(c, "color"));
+                            if (r == null || col == null) {
+                                if (col == null) {
+                                    c.getSource().sendFailure(Component.literal("Colors: " + String.join(", ", COLORS)));
+                                }
+                                return 0;
+                            }
+                            r.color = col;
+                            return ok(c, describe(r));
+                        })))
+                    .then(Commands.literal("bold")
+                        .then(Commands.literal("on").executes(c -> bold(c, true)))
+                        .then(Commands.literal("off").executes(c -> bold(c, false))))
+                    .then(Commands.literal("perm").then(Commands.argument("perm", StringArgumentType.word())
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(java.util.Arrays.stream(Perm.values()).map(pm -> pm.id), b))
+                        .then(Commands.literal("on").executes(c -> perm(c, true)))
+                        .then(Commands.literal("off").executes(c -> perm(c, false)))))))
+            // giving ranks
             .then(Commands.argument("player", StringArgumentType.word())
                 .suggests((c, b) -> SharedSuggestionProvider.suggest(c.getSource().getOnlinePlayerNames(), b))
                 .then(Commands.argument("rank", StringArgumentType.word())
-                    .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("owner", "builder", "none"), b))
+                    .suggests((c, b) -> {
+                        List<String> all = new java.util.ArrayList<>(List.of("owner", "builder", "none"));
+                        all.addAll(CUSTOM.keySet());
+                        return SharedSuggestionProvider.suggest(all, b);
+                    })
                     .executes(c -> {
                         String name = StringArgumentType.getString(c, "player");
                         String rank = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
@@ -223,8 +491,13 @@ public final class Ranks {
                             case "none" -> Rank.NONE;
                             default -> null;
                         };
-                        if (r == null) {
-                            c.getSource().sendFailure(Component.literal("Rank must be owner, builder or none (OP is automatic for ops)"));
+                        Custom custom = r == null ? CUSTOM.get(rank) : null;
+                        if (r == null && custom == null) {
+                            c.getSource().sendFailure(Component.literal("Rank must be owner, builder, none or one you made (/solsmod-rank list). OP is automatic for ops."));
+                            return 0;
+                        }
+                        if (r == Rank.OWNER && !owner(c.getSource())) {
+                            c.getSource().sendFailure(Component.literal("Only the Owner can make someone the Owner"));
                             return 0;
                         }
                         ServerPlayer p = c.getSource().getServer().getPlayerList().getPlayerByName(name);
@@ -234,17 +507,42 @@ public final class Ranks {
                             c.getSource().sendFailure(Component.literal("No player called " + name + " has joined this server"));
                             return 0;
                         }
-                        if (r == Rank.NONE) {
-                            SET.remove(id);
-                        } else {
+                        SET.remove(id);
+                        CUSTOM_SET.remove(id);
+                        if (custom != null) {
+                            CUSTOM_SET.put(id, custom.id);
+                        } else if (r != Rank.NONE) {
                             SET.put(id, r);
                         }
-                        save();
-                        refresh();
-                        c.getSource().sendSuccess(() -> Component.literal(name + " is now " + (r == Rank.NONE ? "unranked" : r.name().toLowerCase(java.util.Locale.ROOT)))
-                            .withStyle(ChatFormatting.GREEN), true);
-                        return 1;
+                        return ok(c, name + " is now " + (custom != null ? "[" + custom.tag + "]" : r == Rank.NONE ? "unranked" : r.name().toLowerCase(java.util.Locale.ROOT))
+                            + (p != null && custom != null && of(p) == Rank.OP ? " (it shows once they're not an op)" : ""));
                     }))));
+    }
+
+    private static int bold(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, boolean on) {
+        Custom r = customArg(c);
+        if (r == null) {
+            return 0;
+        }
+        r.bold = on;
+        return ok(c, describe(r));
+    }
+
+    private static int perm(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, boolean on) {
+        Custom r = customArg(c);
+        Perm pm = Perm.byId(StringArgumentType.getString(c, "perm"));
+        if (r == null || pm == null) {
+            if (pm == null) {
+                c.getSource().sendFailure(Component.literal("Permissions: " + String.join(", ", java.util.Arrays.stream(Perm.values()).map(x -> x.id).toList())));
+            }
+            return 0;
+        }
+        if (on) {
+            r.perms.add(pm);
+        } else {
+            r.perms.remove(pm);
+        }
+        return ok(c, describe(r));
     }
 
     /** Builders can use /gamemode on themselves (not on others). */
@@ -254,7 +552,7 @@ public final class Ranks {
         if (gm == null) {
             return;
         }
-        Predicate<CommandSourceStack> builder = s -> s.getPlayer() != null && isBuilder(s.getPlayer());
+        Predicate<CommandSourceStack> builder = s -> s.getPlayer() != null && has(s.getPlayer(), Perm.GAMEMODE);
         Predicate<CommandSourceStack> op = s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
         try {
             Field f = CommandNode.class.getDeclaredField("requirement");

@@ -38,7 +38,7 @@ final class SubRtp {
             p.sendSystemMessage(Component.literal("RTP is turned off in " + sub.name).withStyle(ChatFormatting.RED));
             return 0;
         }
-        long left = LAST_USE.getOrDefault(p.getUUID(), 0L) + COOLDOWN_SECONDS * 1000L - System.currentTimeMillis();
+        long left = Ranks.has(p, Ranks.Perm.NO_RTP_COOLDOWN) ? 0 : LAST_USE.getOrDefault(p.getUUID(), 0L) + COOLDOWN_SECONDS * 1000L - System.currentTimeMillis();
         if (left > 0) {
             p.sendSystemMessage(Component.literal("You can /rtp again in " + ((left + 999) / 1000) + "s").withStyle(ChatFormatting.RED));
             return 0;

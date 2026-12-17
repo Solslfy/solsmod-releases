@@ -228,8 +228,8 @@ public final class SubServers {
         if (!lobbyMode || !groupOf(level).equals(LOBBY)) {
             return buildLocked(player, level);
         }
-        if (player instanceof ServerPlayer sp && Ranks.isBuilder(sp)) {
-            return false; // builders can build in the lobby
+        if (player instanceof ServerPlayer sp && Ranks.has(sp, Ranks.Perm.LOBBY_BUILD)) {
+            return false; // builders (and ranks allowed to) can build in the lobby
         }
         return !(player.isCreative() && player instanceof ServerPlayer sp && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER));
     }
@@ -260,7 +260,7 @@ public final class SubServers {
 
     /** Ops and Builders (and higher) can still build in spawn protection. */
     static boolean protectionExempt(Player player) {
-        return player instanceof ServerPlayer sp && (sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) || Ranks.of(sp).order >= Ranks.Rank.BUILDER.order);
+        return player instanceof ServerPlayer sp && Ranks.has(sp, Ranks.Perm.SPAWN_BYPASS);
     }
 
     static boolean blockedBySpawn(Player player, Level level, BlockPos pos) {

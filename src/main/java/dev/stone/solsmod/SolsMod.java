@@ -342,6 +342,7 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("os", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-world-export", "Save this world as a file you can import as a sub server (/solsmod-sub import <name>)"),
         java.util.Map.entry("solsmod-restart", "Restart the server after a countdown: /solsmod-restart [seconds], now, cancel, or auto on|off (restart by itself for updates)"),
+        java.util.Map.entry("restart", "Restart with a countdown: /restart 5m, 30s, 1h (5 minutes if you leave it out), now, or cancel"),
         java.util.Map.entry("rtp", "Teleport to a random safe spot in the sub server you're in (every 30s)"),
         java.util.Map.entry("disguise", "Ops and the Owner: show as another name (above your head, tab list and chat, no rank). /undisguise stops it, /realname shows who's who"),
         java.util.Map.entry("home", "Your homes in this sub server (if it has them on): set, rename, delete, and click one to go there"),

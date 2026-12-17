@@ -1,5 +1,6 @@
 package dev.stone.solsmod;
 
+import com.mojang.brigadier.arguments.StringArgumentType;
 import java.lang.ProcessBuilder.Redirect;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -42,13 +43,35 @@ public final class ServerRestart {
             return;
         }
         try {
-            autoUpdateRestart = !java.nio.file.Files.readString(SETTINGS).replace(" ", "").contains("\"auto_update_restart\":false");
+            var o = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(SETTINGS)).getAsJsonObject();
+            autoUpdateRestart = !o.has("auto_update_restart") || o.get("auto_update_restart").getAsBoolean();
+            dailyAt = o.has("daily_at") && !o.get("daily_at").getAsString().isEmpty() ? java.time.LocalTime.parse(o.get("daily_at").getAsString()) : null;
+            lastDaily = o.has("last_daily") ? o.get("last_daily").getAsString() : "";
         } catch (Exception ignored) {
         }
+        // /restart [time]: the short way (5m, 30s, 1h; 5 minutes if you leave it out)
+        CommandRegistrationCallback.EVENT.register((d, ctx, env) -> d.register(Commands.literal("restart")
+            .requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+            .executes(c -> schedule(c.getSource(), 300))
+            .then(Commands.literal("now").executes(c -> schedule(c.getSource(), 0)))
+            .then(Commands.literal("cancel").executes(c -> c.getSource().getServer().getCommands().getDispatcher().execute("solsmod-restart cancel", c.getSource())))
+            .then(Commands.argument("time", StringArgumentType.word()).suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(java.util.List.of("30s", "1m", "5m", "10m", "1h"), b))
+                .executes(c -> {
+                    int secs = parseTime(StringArgumentType.getString(c, "time"));
+                    if (secs < 0) {
+                        c.getSource().sendFailure(Component.literal("Use a time like 30s, 5m, 1h or 1h30m"));
+                        return 0;
+                    }
+                    return schedule(c.getSource(), secs);
+                }))));
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> d.register(Commands.literal("solsmod-restart")
             .requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
             .executes(c -> schedule(c.getSource(), 10))
             .then(Commands.literal("now").executes(c -> schedule(c.getSource(), 0)))
+            .then(Commands.literal("daily")
+                .executes(c -> daily(c.getSource(), null))
+                .then(Commands.argument("time", StringArgumentType.greedyString()).suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(java.util.List.of("04:00", "off"), b))
+                    .executes(c -> daily(c.getSource(), StringArgumentType.getString(c, "time")))))
             .then(Commands.literal("auto")
                 .executes(c -> auto(c.getSource(), null))
                 .then(Commands.literal("on").executes(c -> auto(c.getSource(), true)))
@@ -130,13 +153,71 @@ public final class ServerRestart {
         }
     }
 
+    /** A restart every day at this time (the server's clock), with a 5 minute countdown before it. Null = off. */
+    private static java.time.LocalTime dailyAt;
+    private static String lastDaily = "";
+
+    private static void saveSettings() {
+        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+        o.addProperty("auto_update_restart", autoUpdateRestart);
+        o.addProperty("daily_at", dailyAt == null ? "" : dailyAt.toString());
+        o.addProperty("last_daily", lastDaily);
+        try {
+            java.nio.file.Files.writeString(SETTINGS, o.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static int daily(CommandSourceStack source, String time) {
+        if (time != null) {
+            if (time.equalsIgnoreCase("off")) {
+                dailyAt = null;
+            } else {
+                try {
+                    dailyAt = java.time.LocalTime.parse(time.length() == 4 ? "0" + time : time);
+                } catch (Exception e) {
+                    source.sendFailure(Component.literal("Use a 24-hour time like 04:00 or 23:30, or off"));
+                    return 0;
+                }
+                // don't fire for today if that time already went by
+                lastDaily = java.time.LocalTime.now().isAfter(dailyAt) ? java.time.LocalDate.now().toString() : "";
+            }
+            saveSettings();
+        }
+        String text = dailyAt == null ? "No daily restart" : "Daily restart at " + dailyAt + " (server time, now " + java.time.LocalTime.now().withNano(0).withSecond(0)
+            + "), with a 5 minute countdown before it";
+        source.sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GREEN), time != null);
+        return 1;
+    }
+
+    /** "5m", "30s", "1h", "1h30m" or a plain number of seconds. -1 if it doesn't make sense. */
+    static int parseTime(String t) {
+        t = t.trim().toLowerCase(java.util.Locale.ROOT);
+        if (t.matches("\\d+")) {
+            return Integer.parseInt(t);
+        }
+        var m = java.util.regex.Pattern.compile("(\\d+)([hms])").matcher(t);
+        int total = 0;
+        int end = 0;
+        while (m.find()) {
+            if (m.start() != end) {
+                return -1;
+            }
+            end = m.end();
+            int n = Integer.parseInt(m.group(1));
+            total += switch (m.group(2)) {
+                case "h" -> n * 3600;
+                case "m" -> n * 60;
+                default -> n;
+            };
+        }
+        return end == t.length() && end > 0 && total <= 86400 ? total : -1;
+    }
+
     private static int auto(CommandSourceStack source, Boolean on) {
         if (on != null) {
             autoUpdateRestart = on;
-            try {
-                java.nio.file.Files.writeString(SETTINGS, "{\"auto_update_restart\":" + on + "}");
-            } catch (Exception ignored) {
-            }
+            saveSettings();
         }
         boolean now = autoUpdateRestart;
         source.sendSuccess(() -> Component.literal(now
@@ -232,6 +313,26 @@ public final class ServerRestart {
                 boolean empty = server.getPlayerList().getPlayerCount() == 0;
                 forUpdate = true;
                 start(server, empty ? 5 : 300, "to install Solsmod " + ready);
+            }
+        }
+        if (dailyAt != null && restartAtMs < 0) {
+            java.time.LocalDate today = java.time.LocalDate.now();
+            java.time.LocalTime now = java.time.LocalTime.now();
+            java.time.LocalTime from = dailyAt.minusMinutes(5);
+            boolean inWindow = from.isBefore(dailyAt) ? !now.isBefore(from) && now.isBefore(dailyAt.plusMinutes(1))
+                : !now.isBefore(from) || now.isBefore(dailyAt.plusMinutes(1)); // around midnight
+            if (inWindow && !today.toString().equals(lastDaily)) {
+                lastDaily = today.toString();
+                saveSettings();
+                long secs = java.time.Duration.between(now, dailyAt).getSeconds();
+                if (secs < 0) {
+                    secs += 86400;
+                }
+                if (secs > 360) {
+                    secs = 0;
+                }
+                forUpdate = false;
+                start(server, (int) Math.max(1, secs), "daily restart");
             }
         }
         if (restartAtMs < 0) {

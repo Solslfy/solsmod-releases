@@ -50,8 +50,7 @@ public final class Disguise {
         if (s.getPlayer() == null) {
             return s.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
         }
-        Ranks.Rank r = Ranks.of(s.getPlayer());
-        return r == Ranks.Rank.OP || r == Ranks.Rank.OWNER;
+        return Ranks.has(s.getPlayer(), Ranks.Perm.DISGUISE);
     }
 
     public static void register() {
