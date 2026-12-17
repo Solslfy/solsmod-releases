@@ -130,6 +130,9 @@ public final class SubServers {
         boolean gamemodeAlways;
         /** /home allowed here, and everyone's homes here. */
         boolean homesOn;
+        /** Own difficulty (null = the same as the main world's), and the world settings it's applied through. */
+        net.minecraft.world.Difficulty difficulty;
+        final List<RuntimeLevelConfig> configs = new ArrayList<>();
         final Map<UUID, List<Homes.Home>> playerHomes = new HashMap<>();
         /** Each player's own spawn here, from their first-join RTP. */
         final Map<UUID, BlockPos> homes = new HashMap<>();
@@ -329,7 +332,7 @@ public final class SubServers {
 
     // ------------------------------------------------------------------ worlds
 
-    private static RuntimeLevelHandle open(String name, String suffix, ResourceKey<net.minecraft.world.level.dimension.DimensionType> type,
+    private static RuntimeLevelHandle open(Sub sub, String name, String suffix, ResourceKey<net.minecraft.world.level.dimension.DimensionType> type,
                                            ChunkGenerator gen, long seed) {
         RuntimeLevelConfig cfg = new RuntimeLevelConfig()
             .setDimensionType(type)
@@ -337,7 +340,11 @@ public final class SubServers {
             .setSeed(seed)
             .setShouldTickTime(true)
             .setMirrorOverworldGameRules(true)
-            .setMirrorOverworldDifficulty(true);
+            .setMirrorOverworldDifficulty(sub.difficulty == null);
+        if (sub.difficulty != null) {
+            cfg.setDifficulty(sub.difficulty);
+        }
+        sub.configs.add(cfg);
         return Fantasy.get(server).getOrOpenPersistentLevel(Identifier.fromNamespaceAndPath("solsmod", "sub_" + name + suffix), cfg);
     }
 
@@ -353,9 +360,10 @@ public final class SubServers {
             // a real vanilla world, even when the main world (the lobby) is void, flat or custom
             default -> vanilla.overworld();
         };
-        sub.over = open(sub.name, "", BuiltinDimensionTypes.OVERWORLD, over, sub.seed);
-        sub.nether = open(sub.name, "_nether", BuiltinDimensionTypes.NETHER, vanilla.get(LevelStem.NETHER).orElseThrow().generator(), sub.seed);
-        sub.end = open(sub.name, "_end", BuiltinDimensionTypes.END, vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
+        sub.over = open(sub, sub.name, "", BuiltinDimensionTypes.OVERWORLD, over, sub.seed);
+        sub.nether = open(sub, sub.name, "_nether", BuiltinDimensionTypes.NETHER, vanilla.get(LevelStem.NETHER).orElseThrow().generator(), sub.seed);
+        sub.end = open(sub, sub.name, "_end", BuiltinDimensionTypes.END, vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
+        spawnFlags(sub);
     }
 
     private static BlockPos findSpawn(Sub sub) {
@@ -535,6 +543,7 @@ public final class SubServers {
         teleport(p, spot);
         applyState(p, saved, target);
         applyGamemode(p, target, saved == null);
+        sendDifficulty(p);
         CURRENT.put(p.getUUID(), target);
         save();
     }
@@ -641,6 +650,7 @@ public final class SubServers {
                     sub.returnSpot = s.getBooleanOr("return_spot", true);
                     sub.gamemode = s.getString("gamemode").map(n -> GameType.byName(n, null)).orElse(null);
                     sub.gamemodeAlways = s.getBooleanOr("gamemode_always", false);
+                    sub.difficulty = s.getString("difficulty").map(n -> net.minecraft.world.Difficulty.byName(n)).orElse(null);
                     Homes.load(sub, s);
                     CompoundTag homes = s.getCompoundOrEmpty("homes");
                     for (String k : homes.keySet()) {
@@ -708,6 +718,9 @@ public final class SubServers {
                 s.putString("gamemode", sub.gamemode.getName());
             }
             s.putBoolean("gamemode_always", sub.gamemodeAlways);
+            if (sub.difficulty != null) {
+                s.putString("difficulty", sub.difficulty.getSerializedName());
+            }
             Homes.save(sub, s);
             CompoundTag homes = new CompoundTag();
             sub.homes.forEach((id, h) -> homes.putIntArray(id.toString(), new int[] {h.getX(), h.getY(), h.getZ()}));
@@ -1415,6 +1428,12 @@ public final class SubServers {
                         .executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), null))
                         .then(Commands.literal("always").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), true)))
                         .then(Commands.literal("firsttime").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), false))))))
+            .then(Commands.literal("difficulty").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(c -> difficultyCmd(c, null))
+                    .then(Commands.argument("level", StringArgumentType.word())
+                        .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(List.of("peaceful", "easy", "normal", "hard", "default"), b))
+                        .executes(c -> difficultyCmd(c, StringArgumentType.getString(c, "level"))))))
             .then(Commands.literal("home").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
                     .executes(c -> homeCmd(c, null))
@@ -1555,6 +1574,54 @@ public final class SubServers {
         boolean a = lobby ? lobbyGamemodeAlways : sub.gamemodeAlways;
         msg(c, w + " game mode: " + (m == null ? (lobby ? "not set (people keep theirs)" : "the server's default (" + server.getDefaultGameType().getName() + ")")
             : m.getName() + (a ? ", set every time someone comes in (not ops and Builders)" : ", set the first time someone comes in")), ChatFormatting.GREEN);
+        return 1;
+    }
+
+    /** Monsters spawn or not by the sub server's own difficulty (none on peaceful). */
+    static void spawnFlags(Sub sub) {
+        for (var h : new RuntimeLevelHandle[] {sub.over, sub.nether, sub.end}) {
+            if (h != null) {
+                h.asLevel().setSpawnSettings(h.asLevel().isSpawningMonsters());
+            }
+        }
+    }
+
+    /** Tells the player's game the difficulty of the world they're in (it shows in the pause menu and F3). */
+    static void sendDifficulty(ServerPlayer p) {
+        var data = p.level().getLevelData();
+        p.connection.send(new net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket(data.getDifficulty(), data.isDifficultyLocked()));
+    }
+
+    private static int difficultyCmd(CommandContext<CommandSourceStack> c, String level) {
+        String name = StringArgumentType.getString(c, "name");
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        if (level != null) {
+            net.minecraft.world.Difficulty d = level.equals("default") ? null : net.minecraft.world.Difficulty.byName(level);
+            if (d == null && !level.equals("default")) {
+                c.getSource().sendFailure(Component.literal("Difficulties: peaceful, easy, normal, hard, default"));
+                return 0;
+            }
+            sub.difficulty = d;
+            for (RuntimeLevelConfig cfg : sub.configs) {
+                cfg.setMirrorOverworldDifficulty(d == null);
+                if (d != null) {
+                    cfg.setDifficulty(d);
+                }
+            }
+            save();
+            spawnFlags(sub);
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                if (groupOf(p.level()).equals(name)) {
+                    sendDifficulty(p);
+                }
+            }
+        }
+        net.minecraft.world.Difficulty now = sub.over != null ? sub.over.asLevel().getDifficulty() : server.getWorldData().getDifficulty();
+        msg(c, name + " difficulty: " + now.getSerializedName() + (sub.difficulty == null ? " (same as the main world)" : ""), ChatFormatting.GREEN);
         return 1;
     }
 
