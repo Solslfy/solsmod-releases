@@ -71,7 +71,7 @@ public final class Ranks {
 
     /** The rank tag the way most servers show it: "[OWNER] Name", tag and name in the rank's colour. Null for no rank. */
     public static MutableComponent decorate(ServerPlayer p, Component name) {
-        return switch (of(p)) {
+        return switch (shown(p)) {
             case OWNER -> tag("OWNER", ChatFormatting.GOLD, name);
             case OP -> tag("OP", ChatFormatting.RED, name);
             case BUILDER -> tag("BUILDER", ChatFormatting.DARK_GREEN, name);
@@ -85,7 +85,20 @@ public final class Ranks {
     }
 
     public static int tabOrder(ServerPlayer p) {
-        return of(p).order;
+        return shown(p).order;
+    }
+
+    /** The rank others see: none while disguised (permissions still follow the real rank). */
+    static Rank shown(ServerPlayer p) {
+        return Disguise.nameOf(p) != null ? Rank.NONE : of(p);
+    }
+
+    /** Re-sends this player's tab name and order now (after a disguise change). */
+    static void forceRefresh(ServerPlayer p) {
+        nameTag(p, shown(p));
+        SHOWN.put(p.getUUID(), shown(p));
+        server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(
+            EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LIST_ORDER), List.of(p)));
     }
 
     private static Path file() {
@@ -157,7 +170,7 @@ public final class Ranks {
     private static void refresh() {
         List<ServerPlayer> changed = new java.util.ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            Rank r = of(p);
+            Rank r = shown(p);
             nameTag(p, r);
             if (SHOWN.put(p.getUUID(), r) != r) {
                 changed.add(p);

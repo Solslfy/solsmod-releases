@@ -14,6 +14,11 @@ public abstract class RankNameMixin {
     @Inject(method = "getTabListDisplayName", at = @At("RETURN"), cancellable = true)
     private void solsmod$rankTab(CallbackInfoReturnable<Component> cir) {
         ServerPlayer p = (ServerPlayer) (Object) this;
+        String disguise = dev.stone.solsmod.sub.Disguise.nameOf(p);
+        if (disguise != null) {
+            cir.setReturnValue(Component.literal(disguise));
+            return;
+        }
         Component base = cir.getReturnValue() != null ? cir.getReturnValue() : Component.literal(p.getGameProfile().name());
         Component ranked = Ranks.decorate(p, base);
         if (ranked != null) {

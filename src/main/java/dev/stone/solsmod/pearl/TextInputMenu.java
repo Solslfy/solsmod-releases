@@ -28,7 +28,9 @@ public class TextInputMenu extends AnvilMenu {
         this.done = done;
         this.back = back;
         this.text = initial == null ? "" : initial;
-        ItemStack paper = new ItemStack(Items.PAPER);
+        // a name tag in and a name tag out, named what you type: your game predicts the anvil's result itself while you
+        // type, and when it matches what the server sends, the slot doesn't flick back and forth
+        ItemStack paper = new ItemStack(Items.NAME_TAG);
         paper.set(DataComponents.CUSTOM_NAME, Component.literal(this.text));
         this.inputSlots.setItem(0, paper);
         this.createResult();
@@ -47,7 +49,11 @@ public class TextInputMenu extends AnvilMenu {
             return; // called by the anvil's constructor before ours runs
         }
         ItemStack confirm = new ItemStack(Items.NAME_TAG);
-        confirm.set(DataComponents.CUSTOM_NAME, Component.literal(this.text.isBlank() ? "Turn it off" : "Use: " + this.text.trim()));
+        if (this.text.isBlank()) {
+            confirm.set(DataComponents.CUSTOM_NAME, Component.literal("Turn it off"));
+        } else {
+            confirm.set(DataComponents.CUSTOM_NAME, Component.literal(this.text));
+        }
         this.resultSlots.setItem(0, confirm);
         this.broadcastChanges();
     }
