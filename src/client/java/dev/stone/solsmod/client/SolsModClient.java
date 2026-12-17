@@ -17,6 +17,7 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 public class SolsModClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
+        OwnNameTag.register();
         // tells a Solsmod server (Polymer) that this player has Solsmod: real blocks and items, no stand-ins
         eu.pb4.polymer.networking.api.client.PolymerClientNetworking.setClientMetadata(dev.stone.solsmod.SolsPolymer.CLIENT_MARK, net.minecraft.nbt.StringTag.valueOf(dev.stone.solsmod.SolsPolymer.version()));
         HotkeyProfiles.register();

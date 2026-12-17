@@ -98,6 +98,7 @@ public final class SolsCommands {
             case "rod-vanishing", "vanishing" -> String.valueOf(c.isRodVanishing());
             case "pearls-keep-on-death" -> String.valueOf(c.isPearlsKeepOnDeath());
             case "detector-blink" -> String.valueOf(c.isDetectorBlink());
+            case "detector-recipe" -> String.valueOf(c.isDetectorRecipe());
             case "fast-hoppers" -> String.valueOf(c.isFastHoppers());
             case "hopper-blink" -> String.valueOf(c.isHopperBlink());
             case "guardian-radius" -> String.valueOf((int)c.getGuardianRadius());
@@ -511,6 +512,7 @@ public final class SolsCommands {
         OS_SETTINGS.put("rod-vanishing", bool);
         OS_SETTINGS.put("pearls-keep-on-death", bool);
         OS_SETTINGS.put("detector-blink", bool);
+        OS_SETTINGS.put("detector-recipe", bool);
         OS_SETTINGS.put("fast-hoppers", bool);
         OS_SETTINGS.put("hopper-blink", bool);
         OS_SETTINGS.put("guardian-radius", List.of("16", "32", "50", "64"));

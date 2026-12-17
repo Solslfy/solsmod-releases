@@ -384,7 +384,7 @@ public class SolsMod implements ModInitializer {
         new SolsMod.HelpEntry("/solsmod-setting <setting> [value]", "Show or change a setting. Leave out the value to see what it's set to now", SolsMod::isOp),
         new SolsMod.HelpEntry(
             "  Rod settings",
-            "rod-delay, rod-break-delay, rod-unbreakable, rod-reel-delay <seconds>, vanishing <true|false>, pearls-keep-on-death, detector-blink, fast-hoppers, hopper-blink, guardian-radius <1-128>, show-radius-guardian <true|false>, guardian-clear-on-leave <true|false>, wither-stab-mode <bedrock|crater>, recipe",
+            "rod-delay, rod-break-delay, rod-unbreakable, rod-reel-delay <seconds>, vanishing <true|false>, pearls-keep-on-death, detector-blink, detector-recipe, fast-hoppers, hopper-blink, guardian-radius <1-128>, show-radius-guardian <true|false>, guardian-clear-on-leave <true|false>, wither-stab-mode <bedrock|crater>, recipe",
             SolsMod::isOp
         ),
         new SolsMod.HelpEntry("  Event Detector settings", "detector-signal-time <seconds>", SolsMod::isOp),

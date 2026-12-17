@@ -339,6 +339,7 @@ public class OrbitalStrikeCommands {
                             builder.suggest("arrow-delay");
                             builder.suggest("vanishing");
                             builder.suggest("detector-blink");
+                            builder.suggest("detector-recipe");
                             builder.suggest("fast-hoppers");
                             builder.suggest("hopper-blink");
                             builder.suggest("guardian-radius");
@@ -1631,6 +1632,18 @@ public class OrbitalStrikeCommands {
                 );
                 return 1;
             }
+        } else if (setting.equalsIgnoreCase("detector-recipe")) {
+            if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
+                source.sendFailure(Component.literal("Invalid value! Use true or false"));
+                return 0;
+            }
+            boolean on = value.equalsIgnoreCase("true");
+            config.setDetectorRecipe(on);
+            config.save();
+            source.sendSuccess(() -> Component.literal(on
+                ? "Event Detectors can now be crafted (obsidian, eye of ender, redstone blocks around a sculk sensor)"
+                : "Event Detectors can't be crafted any more").withStyle(ChatFormatting.GREEN), true);
+            return 1;
         } else if (setting.equalsIgnoreCase("detector-blink")) {
             if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
                 source.sendFailure(Component.literal("Invalid value! Use true or false"));

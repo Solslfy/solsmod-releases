@@ -47,6 +47,7 @@ public class OrbitalStrikeConfig {
     private boolean rodVanishing = false;
     private boolean pearlsKeepOnDeath = false;
     private boolean detectorBlink = true;
+    private boolean detectorRecipe = false;
     private int detectorPulseTicks = 20;
     private boolean detectorSettingsMoved = false;
     private boolean fastHoppers = true;
@@ -107,6 +108,7 @@ public class OrbitalStrikeConfig {
                     this.rodVanishing = data.rod_vanishing;
                     this.pearlsKeepOnDeath = data.pearls_keep_on_death;
                     this.detectorBlink = data.detector_blink;
+                    this.detectorRecipe = data.detector_recipe;
                     this.detectorPulseTicks = Math.max(1, data.detector_pulse_ticks);
                     this.detectorSettingsMoved = data.detector_settings_moved;
                     this.fastHoppers = data.fast_hoppers;
@@ -218,6 +220,7 @@ public class OrbitalStrikeConfig {
             data.rod_vanishing = this.rodVanishing;
             data.pearls_keep_on_death = this.pearlsKeepOnDeath;
             data.detector_blink = this.detectorBlink;
+            data.detector_recipe = this.detectorRecipe;
             data.detector_pulse_ticks = this.detectorPulseTicks;
             data.detector_settings_moved = this.detectorSettingsMoved;
             data.fast_hoppers = this.fastHoppers;
@@ -336,6 +339,7 @@ public class OrbitalStrikeConfig {
         this.rodVanishing = false;
         this.pearlsKeepOnDeath = false;
         this.detectorBlink = true;
+        this.detectorRecipe = false;
         this.detectorPulseTicks = 20;
         this.fastHoppers = true;
         this.hopperBlink = true;
@@ -820,6 +824,14 @@ public class OrbitalStrikeConfig {
         this.detectorSettingsMoved = moved;
     }
 
+    public boolean isDetectorRecipe() {
+        return this.detectorRecipe;
+    }
+
+    public void setDetectorRecipe(boolean enabled) {
+        this.detectorRecipe = enabled;
+    }
+
     public boolean isDetectorBlink() {
         return this.detectorBlink;
     }
@@ -878,6 +890,7 @@ public class OrbitalStrikeConfig {
         public boolean rod_vanishing = false;
         public boolean pearls_keep_on_death = false;
         public boolean detector_blink = true;
+        public boolean detector_recipe = false;
         public int detector_pulse_ticks = 20;
         public boolean detector_settings_moved = false;
         public boolean fast_hoppers = true;

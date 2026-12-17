@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": ["OEO", "RSR", "ORO"],
+  "key": {
+    "O": "minecraft:obsidian",
+    "E": "minecraft:ender_eye",
+    "R": "minecraft:redstone_block",
+    "S": "minecraft:sculk_sensor"
+  },
+  "result": {"id": "eventdetector:event_detector", "count": 1}
+}
