@@ -125,6 +125,9 @@ public final class SubServers {
         boolean rtpFirstJoin;
         /** Joining again puts you back where you left (else at your spawn here). */
         boolean returnSpot = true;
+        /** Game mode for people coming here (null = the server's default), and whether it's set every time or only the first. */
+        GameType gamemode;
+        boolean gamemodeAlways;
         /** Each player's own spawn here, from their first-join RTP. */
         final Map<UUID, BlockPos> homes = new HashMap<>();
         /** Who may join, build and PvP here ("join", "build", "pvp"). */
@@ -164,6 +167,22 @@ public final class SubServers {
 
     static Sub sub(String name) {
         return SUBS.get(name);
+    }
+
+    static GameType lobbyGamemode;
+    static boolean lobbyGamemodeAlways;
+
+    /** Puts the player in this world's game mode: on their first visit, or every time when set to always (not ops and Builders). */
+    static void applyGamemode(ServerPlayer p, String group, boolean first) {
+        Sub sub = group.equals(LOBBY) ? null : SUBS.get(group);
+        GameType mode = group.equals(LOBBY) ? lobbyGamemode : sub == null ? null : sub.gamemode;
+        boolean always = group.equals(LOBBY) ? lobbyGamemodeAlways : sub != null && sub.gamemodeAlways;
+        if (mode == null || !(first || always && !protectionExempt(p))) {
+            return;
+        }
+        if (p.gameMode() != mode) {
+            p.setGameMode(mode);
+        }
     }
 
     /** Every sub server's name. */
@@ -228,7 +247,9 @@ public final class SubServers {
         if (sub == null || sub.protect <= 0 || sub.over == null || !level.dimension().equals(sub.over.getRegistryKey())) {
             return false;
         }
-        return Math.abs(pos.getX() - sub.spawn.getX()) <= sub.protect && Math.abs(pos.getZ() - sub.spawn.getZ()) <= sub.protect;
+        long dx = pos.getX() - sub.spawn.getX();
+        long dz = pos.getZ() - sub.spawn.getZ();
+        return dx * dx + dz * dz <= (long) sub.protect * sub.protect; // a circle around spawn, all heights
     }
 
     /** Ops and Builders (and higher) can still build in spawn protection. */
@@ -510,6 +531,7 @@ public final class SubServers {
         }
         teleport(p, spot);
         applyState(p, saved, target);
+        applyGamemode(p, target, saved == null);
         CURRENT.put(p.getUUID(), target);
         save();
     }
@@ -602,6 +624,8 @@ public final class SubServers {
         try {
             CompoundTag t = NbtIo.readCompressed(f, NbtAccounter.unlimitedHeap());
             lobbyMode = t.getBooleanOr("lobby", false);
+            lobbyGamemode = t.getString("lobby_gamemode").map(n -> GameType.byName(n, null)).orElse(null);
+            lobbyGamemodeAlways = t.getBooleanOr("lobby_gamemode_always", false);
             for (var e : t.getListOrEmpty("servers")) {
                 if (e instanceof CompoundTag s) {
                     Sub sub = new Sub(s.getStringOr("name", "x"), s.getStringOr("type", "normal"), s.getLongOr("seed", 0L),
@@ -612,6 +636,8 @@ public final class SubServers {
                     sub.rtpRadius = s.getIntOr("rtp_radius", 100000);
                     sub.rtpFirstJoin = s.getBooleanOr("rtp_first_join", false);
                     sub.returnSpot = s.getBooleanOr("return_spot", true);
+                    sub.gamemode = s.getString("gamemode").map(n -> GameType.byName(n, null)).orElse(null);
+                    sub.gamemodeAlways = s.getBooleanOr("gamemode_always", false);
                     CompoundTag homes = s.getCompoundOrEmpty("homes");
                     for (String k : homes.keySet()) {
                         int[] h = homes.getIntArray(k).orElse(new int[0]);
@@ -649,6 +675,10 @@ public final class SubServers {
         }
         CompoundTag t = new CompoundTag();
         t.putBoolean("lobby", lobbyMode);
+        if (lobbyGamemode != null) {
+            t.putString("lobby_gamemode", lobbyGamemode.getName());
+        }
+        t.putBoolean("lobby_gamemode_always", lobbyGamemodeAlways);
         ListTag list = new ListTag();
         for (Sub sub : SUBS.values()) {
             CompoundTag s = new CompoundTag();
@@ -670,6 +700,10 @@ public final class SubServers {
             s.putInt("rtp_radius", sub.rtpRadius);
             s.putBoolean("rtp_first_join", sub.rtpFirstJoin);
             s.putBoolean("return_spot", sub.returnSpot);
+            if (sub.gamemode != null) {
+                s.putString("gamemode", sub.gamemode.getName());
+            }
+            s.putBoolean("gamemode_always", sub.gamemodeAlways);
             CompoundTag homes = new CompoundTag();
             sub.homes.forEach((id, h) -> homes.putIntArray(id.toString(), new int[] {h.getX(), h.getY(), h.getZ()}));
             s.put("homes", homes);
@@ -1019,6 +1053,7 @@ public final class SubServers {
         });
 
         ServerTickEvents.END_SERVER_TICK.register(s -> {
+            SpawnZone.tickAll(s);
             if (lobbyMode && s.getTickCount() % 10 == 0) {
                 // nobody gets hungry in the lobby
                 for (ServerPlayer p : s.getPlayerList().getPlayers()) {
@@ -1053,6 +1088,7 @@ public final class SubServers {
                         transfer(p, LOBBY, true);
                     } else {
                         teleport(p, spawnOf(LOBBY));
+                        applyGamemode(p, LOBBY, false);
                     }
                     return true;
                 });
@@ -1278,6 +1314,7 @@ public final class SubServers {
     }
 
     private static void commands(CommandDispatcher<CommandSourceStack> d) {
+        d.register(Commands.literal("spawnzone").executes(c -> SpawnZone.toggle(c.getSource().getPlayerOrException())));
         d.register(Commands.literal("rtp").executes(c -> SubRtp.command(c.getSource().getPlayerOrException())));
         d.register(Commands.literal("lobby").executes(c -> {
             toLobby(c.getSource().getPlayerOrException());
@@ -1359,6 +1396,14 @@ public final class SubServers {
                     .then(Commands.literal("firstjoin")
                         .then(Commands.literal("on").executes(c -> rtpCmd(c, null, null, true)))
                         .then(Commands.literal("off").executes(c -> rtpCmd(c, null, null, false))))))
+            .then(Commands.literal("gamemode").requires(SubServers::op)
+                .then(Commands.argument("world", StringArgumentType.word()).suggests(NAMES_AND_LOBBY)
+                    .executes(c -> gamemodeCmd(c, null, null))
+                    .then(Commands.argument("mode", StringArgumentType.word())
+                        .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(List.of("survival", "creative", "adventure", "spectator", "default"), b))
+                        .executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), null))
+                        .then(Commands.literal("always").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), true)))
+                        .then(Commands.literal("firsttime").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), false))))))
             .then(Commands.literal("returnspot").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
                     .executes(c -> returnCmd(c, null))
@@ -1374,7 +1419,7 @@ public final class SubServers {
                     .executes(c -> spawnProtect(c, -1))
                     .then(Commands.literal("on").executes(c -> spawnProtect(c, 16)))
                     .then(Commands.literal("off").executes(c -> spawnProtect(c, 0)))
-                    .then(Commands.argument("radius", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 512))
+                    .then(Commands.argument("radius", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 1000))
                         .executes(c -> spawnProtect(c, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "radius"))))))
             .then(Commands.literal("lock").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
@@ -1452,6 +1497,51 @@ public final class SubServers {
         }
     }
 
+    private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> NAMES_AND_LOBBY = (c, b) -> {
+        List<String> all = new ArrayList<>(List.of("lobby"));
+        all.addAll(SUBS.keySet());
+        return net.minecraft.commands.SharedSuggestionProvider.suggest(all, b);
+    };
+
+    private static int gamemodeCmd(CommandContext<CommandSourceStack> c, String mode, Boolean always) {
+        String w = StringArgumentType.getString(c, "world");
+        boolean lobby = w.equals("lobby");
+        Sub sub = lobby ? null : SUBS.get(w);
+        if (!lobby && sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + w));
+            return 0;
+        }
+        if (mode != null) {
+            GameType m = mode.equals("default") ? null : GameType.byName(mode, null);
+            if (m == null && !mode.equals("default")) {
+                c.getSource().sendFailure(Component.literal("Game modes: survival, creative, adventure, spectator, default"));
+                return 0;
+            }
+            if (lobby) {
+                lobbyGamemode = m;
+                if (always != null) {
+                    lobbyGamemodeAlways = always;
+                }
+            } else {
+                sub.gamemode = m;
+                if (always != null) {
+                    sub.gamemodeAlways = always;
+                }
+            }
+            save();
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                if (groupOf(p.level()).equals(lobby ? LOBBY : w)) {
+                    applyGamemode(p, lobby ? LOBBY : w, false);
+                }
+            }
+        }
+        GameType m = lobby ? lobbyGamemode : sub.gamemode;
+        boolean a = lobby ? lobbyGamemodeAlways : sub.gamemodeAlways;
+        msg(c, w + " game mode: " + (m == null ? (lobby ? "not set (people keep theirs)" : "the server's default (" + server.getDefaultGameType().getName() + ")")
+            : m.getName() + (a ? ", set every time someone comes in (not ops and Builders)" : ", set the first time someone comes in")), ChatFormatting.GREEN);
+        return 1;
+    }
+
     private static int rtpCmd(CommandContext<CommandSourceStack> c, Boolean on, Integer radius, Boolean firstJoin) {
         String name = StringArgumentType.getString(c, "name");
         Sub sub = SUBS.get(name);
@@ -1517,8 +1607,8 @@ public final class SubServers {
             save();
         }
         msg(c, sub.protect <= 0 ? name + " has no spawn protection"
-            : name + " spawn protection: " + sub.protect + " blocks around " + sub.spawn.getX() + ", " + sub.spawn.getZ()
-                + " (ops and Builders can still build)", sub.protect > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY);
+            : name + " spawn protection: a circle " + sub.protect + " blocks around " + sub.spawn.getX() + ", " + sub.spawn.getZ()
+                + " (ops and Builders can still build; /spawnzone shows it)", sub.protect > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY);
         return 1;
     }
 
