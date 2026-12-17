@@ -32,6 +32,9 @@ public final class ServerRestart {
     private static boolean forUpdate;
     private static boolean exitAsCrash;
     private static String announcedUpdate;
+    /** Restart by itself when a Solsmod update has downloaded (/solsmod-restart auto on|off, saved in config/solsmod-restart.json). */
+    private static boolean autoUpdateRestart = true;
+    private static final java.nio.file.Path SETTINGS = FabricLoader.getInstance().getConfigDir().resolve("solsmod-restart.json");
     /** Run right before the server stops for a restart (backups). */
     public static final java.util.List<java.util.function.Consumer<MinecraftServer>> BEFORE_RESTART = new java.util.ArrayList<>();
 
@@ -39,10 +42,18 @@ public final class ServerRestart {
         if (FabricLoader.getInstance().getEnvironmentType() != EnvType.SERVER) {
             return;
         }
+        try {
+            autoUpdateRestart = !java.nio.file.Files.readString(SETTINGS).replace(" ", "").contains("\"auto_update_restart\":false");
+        } catch (Exception ignored) {
+        }
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> d.register(Commands.literal("solsmod-restart")
             .requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
             .executes(c -> schedule(c.getSource(), 10))
             .then(Commands.literal("now").executes(c -> schedule(c.getSource(), 0)))
+            .then(Commands.literal("auto")
+                .executes(c -> auto(c.getSource(), null))
+                .then(Commands.literal("on").executes(c -> auto(c.getSource(), true)))
+                .then(Commands.literal("off").executes(c -> auto(c.getSource(), false))))
             .then(Commands.literal("cancel").executes(c -> {
                 if (restartAtTick < 0) {
                     c.getSource().sendFailure(Component.literal("No restart is coming up"));
@@ -62,6 +73,10 @@ public final class ServerRestart {
             String ready = AutoUpdater.pendingVersion;
             if (ready != null && !ready.equals(announcedUpdate) && tick % 20 == 0 && restartAtTick < 0) {
                 announcedUpdate = ready;
+                if (!autoUpdateRestart) {
+                    tellOps(server, "Solsmod " + ready + " has downloaded. It installs the next time the server restarts or stops (/solsmod-restart).");
+                    return;
+                }
                 boolean empty = server.getPlayerList().getPlayerCount() == 0;
                 forUpdate = true;
                 start(server, empty ? 5 : 300, "to install Solsmod " + ready);
@@ -102,7 +117,7 @@ public final class ServerRestart {
         // an update can finish downloading while the server is paused (nobody on, no ticks): restart from here then
         ServerLifecycleEvents.SERVER_STARTED.register(server -> AutoUpdater.onReady = () -> server.execute(() -> {
             String ready = AutoUpdater.pendingVersion;
-            if (ready != null && !ready.equals(announcedUpdate) && restartAtTick < 0 && server.getPlayerList().getPlayerCount() == 0) {
+            if (autoUpdateRestart && ready != null && !ready.equals(announcedUpdate) && restartAtTick < 0 && server.getPlayerList().getPlayerCount() == 0) {
                 announcedUpdate = ready;
                 forUpdate = true;
                 SolsMod.LOGGER.info("[restart] Nobody is on: restarting now to install Solsmod {}", ready);
@@ -116,6 +131,30 @@ public final class ServerRestart {
                 t.start();
             }
         });
+    }
+
+    private static void tellOps(MinecraftServer server, String text) {
+        SolsMod.LOGGER.info("[restart] {}", text);
+        for (var p : server.getPlayerList().getPlayers()) {
+            if (server.getPlayerList().isOp(p.nameAndId())) {
+                p.sendSystemMessage(Component.literal(text).withStyle(ChatFormatting.GOLD));
+            }
+        }
+    }
+
+    private static int auto(CommandSourceStack source, Boolean on) {
+        if (on != null) {
+            autoUpdateRestart = on;
+            try {
+                java.nio.file.Files.writeString(SETTINGS, "{\"auto_update_restart\":" + on + "}");
+            } catch (Exception ignored) {
+            }
+        }
+        boolean now = autoUpdateRestart;
+        source.sendSuccess(() -> Component.literal(now
+            ? "Auto restart is on: when a Solsmod update downloads, the server restarts by itself (right away if nobody's on, else after a 5 minute countdown)"
+            : "Auto restart is off: updates install the next time you restart or stop the server").withStyle(ChatFormatting.GREEN), on != null);
+        return 1;
     }
 
     private static int schedule(CommandSourceStack source, int seconds) {
