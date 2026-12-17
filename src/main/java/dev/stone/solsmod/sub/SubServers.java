@@ -410,8 +410,18 @@ public final class SubServers {
     }
 
     /** Saves the player's inventory, stats and spot as their state for `group`. */
+    /** Players whose state was saved as they left, before the server could change anything on their way back in. */
+    private static final java.util.Set<UUID> SAVED_ON_LEAVE = new java.util.HashSet<>();
+
     private static void saveState(ServerPlayer p, String group, Spot at) {
+        saveState(p, group, at, false);
+    }
+
+    private static void saveState(ServerPlayer p, String group, Spot at, boolean leaving) {
         TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, p.registryAccess());
+        if (leaving) {
+            out.putBoolean("saved_on_leave", true);
+        }
         p.getInventory().save(out.list("inv", ItemStackWithSlot.CODEC));
         p.getEnderChestInventory().storeAsSlots(out.list("ender", ItemStackWithSlot.CODEC));
         out.putInt("slot", p.getInventory().getSelectedSlot());
@@ -527,7 +537,8 @@ public final class SubServers {
         if (from.equals(target)) {
             return;
         }
-        if (from.equals(LOBBY) || SUBS.containsKey(from)) {
+        // just rejoined: what was saved when they left is right (the server may have reset their game mode since)
+        if ((from.equals(LOBBY) || SUBS.containsKey(from)) && !SAVED_ON_LEAVE.remove(p.getUUID())) {
             saveState(p, from, here(p));
         }
         CompoundTag saved = readState(p.getUUID(), target);
@@ -1000,6 +1011,10 @@ public final class SubServers {
         }
         String actual = groupOf(p.level());
         String recorded = CURRENT.get(p.getUUID());
+        CompoundTag left = readState(p.getUUID(), actual);
+        if (lobbyMode && !actual.equals(LOBBY) && left != null && left.getBooleanOr("saved_on_leave", false) && (recorded == null || recorded.equals(actual))) {
+            SAVED_ON_LEAVE.add(p.getUUID());
+        }
         if (recorded != null && !recorded.equals(actual)) {
             // the world they were in is gone (deleted sub server): their items belong to that group
             if (SUBS.containsKey(recorded) || recorded.equals(LOBBY)) {
@@ -1033,6 +1048,15 @@ public final class SubServers {
 
         // rejoining puts you in the lobby (your spot in the sub server is saved)
         ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> onJoin(handler.getPlayer()));
+        // leaving from a sub server: keep everything about them there (game mode, spot, items) as it is right now
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {
+            ServerPlayer p = handler.getPlayer();
+            String g = groupOf(p.level());
+            if (lobbyMode && SUBS.containsKey(g) && !p.isDeadOrDying()) {
+                saveState(p, g, here(p), true);
+            }
+            SAVED_ON_LEAVE.remove(p.getUUID());
+        });
 
 
 

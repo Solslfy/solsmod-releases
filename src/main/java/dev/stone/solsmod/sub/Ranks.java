@@ -360,8 +360,49 @@ public final class Ranks {
         });
     }
 
+    /** The Owner (or the console). Until someone is made the Owner, ops count, so the server can be set up. */
     private static boolean owner(CommandSourceStack s) {
-        return s.getPlayer() == null ? s.permissions().hasPermission(Permissions.COMMANDS_OWNER) : of(s.getPlayer()) == Rank.OWNER;
+        if (s.getPlayer() == null) {
+            return s.permissions().hasPermission(Permissions.COMMANDS_OWNER);
+        }
+        if (of(s.getPlayer()) == Rank.OWNER) {
+            return true;
+        }
+        return !SET.containsValue(Rank.OWNER) && s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
+    }
+
+    /** Says why when someone who isn't the Owner tries to make or change a rank. */
+    private static boolean notOwner(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c) {
+        if (owner(c.getSource())) {
+            return false;
+        }
+        c.getSource().sendFailure(Component.literal("Only the Owner can make or change ranks"));
+        return true;
+    }
+
+    private static int makeRank(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, String colorName, boolean bold) {
+        if (notOwner(c)) {
+            return 0;
+        }
+        String id = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
+        ChatFormatting col = colorByName(colorName);
+        if (!id.matches("[a-z0-9_]{1,16}") || List.of("owner", "op", "builder", "none", "create", "delete", "list", "edit").contains(id)) {
+            c.getSource().sendFailure(Component.literal("A rank name is 1 to 16 letters, numbers or _ (and not a built-in rank)"));
+            return 0;
+        }
+        if (col == null) {
+            c.getSource().sendFailure(Component.literal("Colors: " + String.join(", ", COLORS)));
+            return 0;
+        }
+        if (CUSTOM.containsKey(id)) {
+            c.getSource().sendFailure(Component.literal("There's already a rank called " + id + " (change it with /solsmod-rank edit " + id + ")"));
+            return 0;
+        }
+        Custom r = new Custom(id);
+        r.color = col;
+        r.bold = bold;
+        CUSTOM.put(id, r);
+        return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id + ", add permissions with /solsmod-rank edit " + id + " perm");
     }
 
     private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> CUSTOM_IDS =
@@ -375,6 +416,9 @@ public final class Ranks {
     }
 
     private static Custom customArg(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c) {
+        if (notOwner(c)) {
+            return null;
+        }
         Custom r = CUSTOM.get(StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT));
         if (r == null) {
             c.getSource().sendFailure(Component.literal("No rank called " + StringArgumentType.getString(c, "rank") + ". /solsmod-rank list shows them."));
@@ -391,30 +435,17 @@ public final class Ranks {
         d.register(Commands.literal("solsmod-rank")
             .requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) || owner(s))
             // making and changing ranks: the Owner only
-            .then(Commands.literal("create").requires(Ranks::owner)
+            .then(Commands.literal("create")
+                .executes(c -> {
+                    c.getSource().sendFailure(Component.literal("Use /solsmod-rank create <name> [color] [bold], e.g. /solsmod-rank create vip gold"));
+                    return 0;
+                })
                 .then(Commands.argument("rank", StringArgumentType.word())
+                    .executes(c -> makeRank(c, "aqua", false))
                     .then(Commands.argument("color", StringArgumentType.word()).suggests((c, b) -> SharedSuggestionProvider.suggest(COLORS, b))
-                        .executes(c -> {
-                            String id = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
-                            ChatFormatting col = colorByName(StringArgumentType.getString(c, "color"));
-                            if (!id.matches("[a-z0-9_]{1,16}") || List.of("owner", "op", "builder", "none", "create", "delete", "list", "info").contains(id)) {
-                                c.getSource().sendFailure(Component.literal("A rank name is 1 to 16 letters, numbers or _ (and not a built-in rank)"));
-                                return 0;
-                            }
-                            if (col == null) {
-                                c.getSource().sendFailure(Component.literal("Colors: " + String.join(", ", COLORS)));
-                                return 0;
-                            }
-                            if (CUSTOM.containsKey(id)) {
-                                c.getSource().sendFailure(Component.literal("There's already a rank called " + id));
-                                return 0;
-                            }
-                            Custom r = new Custom(id);
-                            r.color = col;
-                            CUSTOM.put(id, r);
-                            return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id);
-                        }))))
-            .then(Commands.literal("delete").requires(Ranks::owner)
+                        .executes(c -> makeRank(c, StringArgumentType.getString(c, "color"), false))
+                        .then(Commands.literal("bold").executes(c -> makeRank(c, StringArgumentType.getString(c, "color"), true))))))
+            .then(Commands.literal("delete")
                 .then(Commands.argument("rank", StringArgumentType.word()).suggests(CUSTOM_IDS).executes(c -> {
                     Custom r = customArg(c);
                     if (r == null) {
@@ -438,7 +469,7 @@ public final class Ranks {
                 c.getSource().sendSuccess(() -> Component.literal(sb.toString()).withStyle(ChatFormatting.GRAY), false);
                 return 1;
             }))
-            .then(Commands.literal("edit").requires(Ranks::owner)
+            .then(Commands.literal("edit")
                 .then(Commands.argument("rank", StringArgumentType.word()).suggests(CUSTOM_IDS)
                     .then(Commands.literal("tag").then(Commands.argument("text", StringArgumentType.greedyString()).executes(c -> {
                         Custom r = customArg(c);
