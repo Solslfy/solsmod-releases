@@ -26,7 +26,6 @@ import net.minecraft.server.permissions.Permissions;
  */
 public final class ServerRestart {
     private static final int[] WARN_AT = {300, 240, 180, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1};
-    private static long restartAtTick = -1;
     private static String reason = "";
     private static int startSeconds;
     private static boolean forUpdate;
@@ -55,11 +54,11 @@ public final class ServerRestart {
                 .then(Commands.literal("on").executes(c -> auto(c.getSource(), true)))
                 .then(Commands.literal("off").executes(c -> auto(c.getSource(), false))))
             .then(Commands.literal("cancel").executes(c -> {
-                if (restartAtTick < 0) {
+                if (restartAtMs < 0) {
                     c.getSource().sendFailure(Component.literal("No restart is coming up"));
                     return 0;
                 }
-                restartAtTick = -1;
+                stop();
                 c.getSource().getServer().getPlayerList().broadcastSystemMessage(
                     Component.literal("Server restart cancelled").withStyle(ChatFormatting.GREEN), false);
                 return 1;
@@ -67,36 +66,25 @@ public final class ServerRestart {
             .then(Commands.argument("seconds", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 3600))
                 .executes(c -> schedule(c.getSource(), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "seconds"))))));
 
-        ServerTickEvents.END_SERVER_TICK.register(server -> {
-            int tick = server.getTickCount();
-            // an update finished downloading: restart to install it
-            String ready = AutoUpdater.pendingVersion;
-            if (ready != null && !ready.equals(announcedUpdate) && tick % 20 == 0 && restartAtTick < 0) {
-                announcedUpdate = ready;
-                if (!autoUpdateRestart) {
-                    tellOps(server, "Solsmod " + ready + " has downloaded. It installs the next time the server restarts or stops (/solsmod-restart).");
-                    return;
-                }
-                boolean empty = server.getPlayerList().getPlayerCount() == 0;
-                forUpdate = true;
-                start(server, empty ? 5 : 300, "to install Solsmod " + ready);
+        // the countdown runs on real time from a timer, so lag (and the paused, empty server) can't make it end early or stall
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            resume(server);
+            var timer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "Solsmod restart countdown");
+                t.setDaemon(true);
+                return t;
+            });
+            TIMER = timer;
+            timer.scheduleAtFixedRate(() -> server.execute(() -> second(server)), 250, 250, java.util.concurrent.TimeUnit.MILLISECONDS);
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            if (TIMER != null) {
+                TIMER.shutdownNow();
+                TIMER = null;
             }
-            if (restartAtTick < 0) {
-                return;
-            }
-            long left = (restartAtTick - tick + 19) / 20;
-            if ((restartAtTick - tick) % 20 == 0) {
-                for (int w : WARN_AT) {
-                    if (left == w && w != startSeconds) {
-                        String when = w >= 60 ? (w / 60) + " minute" + (w >= 120 ? "s" : "") : w + " second" + (w == 1 ? "" : "s");
-                        server.getPlayerList().broadcastSystemMessage(
-                            Component.literal("Server restarting in " + when + reason).withStyle(ChatFormatting.YELLOW), false);
-                    }
-                }
-            }
-            if (tick >= restartAtTick) {
-                restartAtTick = -1;
-                restart(server);
+            if (bar != null) {
+                bar.removeAllPlayers();
+                bar = null;
             }
         });
         // a player with a newer Solsmod joined: this server is behind, so update (then the update restart countdown runs)
@@ -117,7 +105,7 @@ public final class ServerRestart {
         // an update can finish downloading while the server is paused (nobody on, no ticks): restart from here then
         ServerLifecycleEvents.SERVER_STARTED.register(server -> AutoUpdater.onReady = () -> server.execute(() -> {
             String ready = AutoUpdater.pendingVersion;
-            if (autoUpdateRestart && ready != null && !ready.equals(announcedUpdate) && restartAtTick < 0 && server.getPlayerList().getPlayerCount() == 0) {
+            if (autoUpdateRestart && ready != null && !ready.equals(announcedUpdate) && restartAtMs < 0 && server.getPlayerList().getPlayerCount() == 0) {
                 announcedUpdate = ready;
                 forUpdate = true;
                 SolsMod.LOGGER.info("[restart] Nobody is on: restarting now to install Solsmod {}", ready);
@@ -158,27 +146,172 @@ public final class ServerRestart {
     }
 
     private static int schedule(CommandSourceStack source, int seconds) {
+        if (restartAtMs >= 0) {
+            // only one countdown at a time
+            source.sendFailure(Component.literal("A restart is already coming up in " + when(secondsLeft()) + reason + ". /solsmod-restart cancel first to change it."));
+            return 0;
+        }
         forUpdate = false;
         start(source.getServer(), seconds, "");
-        source.sendSuccess(() -> Component.literal(seconds == 0 ? "Restarting now" : "Restarting in " + seconds + "s (/solsmod-restart cancel to stop it)")
+        source.sendSuccess(() -> Component.literal(seconds == 0 ? "Restarting now" : "Restarting in " + when(seconds) + " (/solsmod-restart cancel to stop it)")
             .withStyle(ChatFormatting.GRAY), true);
         return 1;
     }
 
-    /** Starts a restart countdown from other features (restoring a backup). */
-    public static void startCountdown(MinecraftServer server, int seconds, String why, boolean update) {
+    /** Starts a restart countdown from other features (restoring a backup). False if one is already coming up. */
+    public static boolean startCountdown(MinecraftServer server, int seconds, String why, boolean update) {
+        if (restartAtMs >= 0) {
+            return false;
+        }
         forUpdate = update;
         start(server, seconds, why);
+        return true;
+    }
+
+    private static long restartAtMs = -1;
+    private static long totalMs;
+    private static final java.util.Set<Integer> WARNED = new java.util.HashSet<>();
+    private static net.minecraft.server.level.ServerBossEvent bar;
+    private static java.util.concurrent.ScheduledExecutorService TIMER;
+    private static final java.nio.file.Path COUNTDOWN = FabricLoader.getInstance().getConfigDir().resolve("solsmod-restart-countdown.json");
+    private static long lastSaved;
+
+    private static String when(long seconds) {
+        if (seconds >= 60) {
+            long m = seconds / 60;
+            long sec = seconds % 60;
+            return m + " minute" + (m == 1 ? "" : "s") + (sec == 0 ? "" : " " + sec + "s");
+        }
+        return seconds + " second" + (seconds == 1 ? "" : "s");
+    }
+
+    private static long secondsLeft() {
+        return Math.max(0, (restartAtMs - System.currentTimeMillis() + 999) / 1000);
     }
 
     private static void start(MinecraftServer server, int seconds, String why) {
         reason = why.isEmpty() ? "" : " (" + why + ")";
-        restartAtTick = server.getTickCount() + Math.max(1, seconds * 20L);
         startSeconds = seconds;
+        totalMs = Math.max(1, seconds) * 1000L;
+        restartAtMs = System.currentTimeMillis() + seconds * 1000L;
+        WARNED.clear();
+        for (int w : WARN_AT) {
+            if (w >= seconds) {
+                WARNED.add(w);
+            }
+        }
         if (seconds > 0) {
-            String when = seconds >= 60 && seconds % 60 == 0 ? (seconds / 60) + " minute" + (seconds >= 120 ? "s" : "") : seconds + " second" + (seconds == 1 ? "" : "s");
             server.getPlayerList().broadcastSystemMessage(
-                Component.literal("Server restarting in " + when + reason).withStyle(ChatFormatting.YELLOW), false);
+                Component.literal("Server restarting in " + when(seconds) + reason).withStyle(ChatFormatting.YELLOW), false);
+        }
+        save();
+        second(server);
+    }
+
+    private static void stop() {
+        restartAtMs = -1;
+        if (bar != null) {
+            bar.removeAllPlayers();
+            bar = null;
+        }
+        try {
+            java.nio.file.Files.deleteIfExists(COUNTDOWN);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Runs 4 times a second on the server thread (even while it's paused). */
+    private static void second(MinecraftServer server) {
+        // an update finished downloading: restart to install it
+        String ready = AutoUpdater.pendingVersion;
+        if (ready != null && !ready.equals(announcedUpdate) && restartAtMs < 0) {
+            announcedUpdate = ready;
+            if (!autoUpdateRestart) {
+                tellOps(server, "Solsmod " + ready + " has downloaded. It installs the next time the server restarts or stops (/solsmod-restart).");
+            } else {
+                boolean empty = server.getPlayerList().getPlayerCount() == 0;
+                forUpdate = true;
+                start(server, empty ? 5 : 300, "to install Solsmod " + ready);
+            }
+        }
+        if (restartAtMs < 0) {
+            return;
+        }
+        long left = secondsLeft();
+        // chat warnings: 5, 4, 3, 2, 1 minutes, then 30, 15, 10, 5, 4, 3, 2, 1 seconds
+        int due = -1;
+        for (int w : WARN_AT) {
+            if (left <= w && WARNED.add(w)) {
+                due = due < 0 ? w : Math.min(due, w);
+            }
+        }
+        if (due > 0 && left > 0) {
+            server.getPlayerList().broadcastSystemMessage(
+                Component.literal("Server restarting in " + when(left) + reason).withStyle(ChatFormatting.YELLOW), false);
+        }
+        // the bar at the top
+        if (bar == null) {
+            bar = new net.minecraft.server.level.ServerBossEvent(java.util.UUID.randomUUID(), Component.empty(),
+                net.minecraft.world.BossEvent.BossBarColor.RED, net.minecraft.world.BossEvent.BossBarOverlay.PROGRESS);
+        }
+        bar.setName(Component.literal("Server restarting in " + when(left) + reason));
+        bar.setProgress(Math.max(0.0F, Math.min(1.0F, (restartAtMs - System.currentTimeMillis()) / (float) totalMs)));
+        for (var p : server.getPlayerList().getPlayers()) {
+            if (!bar.getPlayers().contains(p)) {
+                bar.addPlayer(p);
+            }
+        }
+        if (System.currentTimeMillis() - lastSaved > 2000) {
+            save();
+        }
+        if (System.currentTimeMillis() >= restartAtMs) {
+            stop();
+            restart(server);
+        }
+    }
+
+    /** Keeps the countdown on disk, so it carries on if the server crashes or stops before it's done. */
+    private static void save() {
+        lastSaved = System.currentTimeMillis();
+        if (restartAtMs < 0) {
+            return;
+        }
+        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+        o.addProperty("seconds_left", secondsLeft());
+        o.addProperty("total_seconds", totalMs / 1000);
+        o.addProperty("reason", reason);
+        o.addProperty("for_update", forUpdate);
+        o.addProperty("update_version", forUpdate ? String.valueOf(AutoUpdater.pendingVersion) : "");
+        try {
+            java.nio.file.Files.writeString(COUNTDOWN, o.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** After a crash or stop in the middle of a countdown: pick it up where it left off. */
+    private static void resume(MinecraftServer server) {
+        if (restartAtMs >= 0 || !java.nio.file.Files.isRegularFile(COUNTDOWN)) {
+            return;
+        }
+        try {
+            var o = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(COUNTDOWN)).getAsJsonObject();
+            java.nio.file.Files.deleteIfExists(COUNTDOWN);
+            boolean update = o.get("for_update").getAsBoolean();
+            String v = o.get("update_version").getAsString();
+            String mine = AutoUpdater.currentVersion();
+            if (update && mine != null && !v.isEmpty() && !v.equals("null") && AutoUpdater.compare(mine, v) >= 0) {
+                SolsMod.LOGGER.info("[restart] Solsmod {} got installed while the server was down, so the update restart isn't needed", v);
+                announcedUpdate = AutoUpdater.pendingVersion;
+                return;
+            }
+            int left = (int) Math.max(30, o.get("seconds_left").getAsLong());
+            String r = o.get("reason").getAsString();
+            forUpdate = update;
+            SolsMod.LOGGER.info("[restart] Picking up the restart countdown that was running: {}s left", left);
+            start(server, left, r.startsWith(" (") && r.endsWith(")") ? r.substring(2, r.length() - 1) : r);
+            totalMs = Math.max(totalMs, o.get("total_seconds").getAsLong() * 1000L);
+        } catch (Exception e) {
+            SolsMod.LOGGER.warn("[restart] Couldn't read the saved countdown: {}", e.toString());
         }
     }
 
