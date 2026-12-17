@@ -128,6 +128,9 @@ public final class SubServers {
         /** Game mode for people coming here (null = the server's default), and whether it's set every time or only the first. */
         GameType gamemode;
         boolean gamemodeAlways;
+        /** /home allowed here, and everyone's homes here. */
+        boolean homesOn;
+        final Map<UUID, List<Homes.Home>> playerHomes = new HashMap<>();
         /** Each player's own spawn here, from their first-join RTP. */
         final Map<UUID, BlockPos> homes = new HashMap<>();
         /** Who may join, build and PvP here ("join", "build", "pvp"). */
@@ -638,6 +641,7 @@ public final class SubServers {
                     sub.returnSpot = s.getBooleanOr("return_spot", true);
                     sub.gamemode = s.getString("gamemode").map(n -> GameType.byName(n, null)).orElse(null);
                     sub.gamemodeAlways = s.getBooleanOr("gamemode_always", false);
+                    Homes.load(sub, s);
                     CompoundTag homes = s.getCompoundOrEmpty("homes");
                     for (String k : homes.keySet()) {
                         int[] h = homes.getIntArray(k).orElse(new int[0]);
@@ -704,6 +708,7 @@ public final class SubServers {
                 s.putString("gamemode", sub.gamemode.getName());
             }
             s.putBoolean("gamemode_always", sub.gamemodeAlways);
+            Homes.save(sub, s);
             CompoundTag homes = new CompoundTag();
             sub.homes.forEach((id, h) -> homes.putIntArray(id.toString(), new int[] {h.getX(), h.getY(), h.getZ()}));
             s.put("homes", homes);
@@ -1054,6 +1059,7 @@ public final class SubServers {
 
         ServerTickEvents.END_SERVER_TICK.register(s -> {
             SpawnZone.tickAll(s);
+            Homes.tick(s);
             if (lobbyMode && s.getTickCount() % 10 == 0) {
                 // nobody gets hungry in the lobby
                 for (ServerPlayer p : s.getPlayerList().getPlayers()) {
@@ -1315,6 +1321,11 @@ public final class SubServers {
 
     private static void commands(CommandDispatcher<CommandSourceStack> d) {
         d.register(Commands.literal("spawnzone").executes(c -> SpawnZone.toggle(c.getSource().getPlayerOrException())));
+        d.register(Commands.literal("home").executes(c -> Homes.openCommand(c.getSource().getPlayerOrException()))
+            .then(Commands.argument("home", StringArgumentType.greedyString())
+                .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                    c.getSource().getPlayer() == null ? List.of() : Homes.names(c.getSource().getPlayer()), b))
+                .executes(c -> Homes.goCommand(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "home")))));
         d.register(Commands.literal("rtp").executes(c -> SubRtp.command(c.getSource().getPlayerOrException())));
         d.register(Commands.literal("lobby").executes(c -> {
             toLobby(c.getSource().getPlayerOrException());
@@ -1404,6 +1415,11 @@ public final class SubServers {
                         .executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), null))
                         .then(Commands.literal("always").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), true)))
                         .then(Commands.literal("firsttime").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), false))))))
+            .then(Commands.literal("home").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(c -> homeCmd(c, null))
+                    .then(Commands.literal("on").executes(c -> homeCmd(c, true)))
+                    .then(Commands.literal("off").executes(c -> homeCmd(c, false)))))
             .then(Commands.literal("returnspot").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
                     .executes(c -> returnCmd(c, null))
@@ -1539,6 +1555,21 @@ public final class SubServers {
         boolean a = lobby ? lobbyGamemodeAlways : sub.gamemodeAlways;
         msg(c, w + " game mode: " + (m == null ? (lobby ? "not set (people keep theirs)" : "the server's default (" + server.getDefaultGameType().getName() + ")")
             : m.getName() + (a ? ", set every time someone comes in (not ops and Builders)" : ", set the first time someone comes in")), ChatFormatting.GREEN);
+        return 1;
+    }
+
+    private static int homeCmd(CommandContext<CommandSourceStack> c, Boolean on) {
+        String name = StringArgumentType.getString(c, "name");
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        if (on != null) {
+            sub.homesOn = on;
+            save();
+        }
+        msg(c, name + " homes: " + (sub.homesOn ? "on (players use /home, up to " + Homes.MAX + " each)" : "off") , sub.homesOn ? ChatFormatting.GREEN : ChatFormatting.GRAY);
         return 1;
     }
 
