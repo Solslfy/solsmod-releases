@@ -161,6 +161,36 @@ public final class WorldTransfer {
         info.addProperty("spawn_x", spawn.getX());
         info.addProperty("spawn_y", spawn.getY());
         info.addProperty("spawn_z", spawn.getZ());
+        // wireless redstone keeps its frequencies (and which transmitters are on) outside the world's chunks
+        com.google.gson.JsonArray wireless = new com.google.gson.JsonArray();
+        var freq = com.stone.wirelessredstone.FrequencyData.get(server);
+        freq.blocksView().forEach((f, set) -> {
+            for (var gp : set) {
+                if (gp.dimension().identifier().getNamespace().equals("minecraft")) {
+                    JsonObject w = new JsonObject();
+                    w.addProperty("dim", gp.dimension().identifier().getPath());
+                    w.addProperty("x", gp.pos().getX());
+                    w.addProperty("y", gp.pos().getY());
+                    w.addProperty("z", gp.pos().getZ());
+                    w.addProperty("f", f);
+                    var on = freq.activeView().get(f);
+                    w.addProperty("on", on != null && on.contains(gp));
+                    wireless.add(w);
+                }
+            }
+        });
+        info.add("wireless", wireless);
+        // the world's Solsmod settings (/solsmod-setting): an imported world gets them as its own (never the assistant key)
+        try {
+            JsonObject settings = JsonParser.parseString(Files.readString(FabricLoader.getInstance().getConfigDir().resolve("carpetfix.json"))).getAsJsonObject();
+            for (String k : settings.keySet().toArray(String[]::new)) {
+                if (k.startsWith("assistant")) {
+                    settings.remove(k);
+                }
+            }
+            info.add("settings", settings);
+        } catch (Exception ignored) {
+        }
         source.sendSuccess(() -> Component.literal("Exporting " + worldName + "...").withStyle(ChatFormatting.GRAY), false);
         Util.ioPool().execute(() -> {
             try {
@@ -346,6 +376,25 @@ public final class WorldTransfer {
                 BlockPos spawn = new BlockPos(i.has("spawn_x") ? i.get("spawn_x").getAsInt() : 0, i.has("spawn_y") ? i.get("spawn_y").getAsInt() : 64,
                     i.has("spawn_z") ? i.get("spawn_z").getAsInt() : 0);
                 SubServers.addImported(name, seed, spawn);
+                if (i.has("settings") && i.get("settings").isJsonObject()) {
+                    SubSettings.makeOwn(name, i.getAsJsonObject("settings"));
+                }
+                if (i.has("wireless")) {
+                    var freq = com.stone.wirelessredstone.FrequencyData.get(server);
+                    for (var el : i.getAsJsonArray("wireless")) {
+                        JsonObject w = el.getAsJsonObject();
+                        String d = w.get("dim").getAsString();
+                        String suffix = d.equals("the_nether") ? "_nether" : d.equals("the_end") ? "_end" : "";
+                        var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+                            net.minecraft.resources.Identifier.fromNamespaceAndPath("solsmod", "sub_" + name + suffix));
+                        var gp = net.minecraft.core.GlobalPos.of(key, new BlockPos(w.get("x").getAsInt(), w.get("y").getAsInt(), w.get("z").getAsInt()));
+                        int f = w.get("f").getAsInt();
+                        freq.track(gp, f);
+                        if (w.get("on").getAsBoolean()) {
+                            freq.setTransmitting(gp, f, true);
+                        }
+                    }
+                }
                 String from = i.has("name") ? i.get("name").getAsString() : "the world";
                 status(p, "Imported " + from + " as sub server " + name + ". Add a join NPC with /solsmod-sub npc " + name, true, true);
             });

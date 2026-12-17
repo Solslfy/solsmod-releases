@@ -171,6 +171,24 @@ public final class SubServers {
 
     // ------------------------------------------------------------------ groups
 
+    /** A vanilla dimension seen from inside a sub server means that sub server's own overworld, nether or end. */
+    public static ResourceKey<Level> mapIntoGroup(ResourceKey<Level> dim, Level from) {
+        if (!dim.identifier().getNamespace().equals("minecraft")) {
+            return dim;
+        }
+        Sub sub = SUBS.get(groupOf(from));
+        if (sub == null || sub.over == null) {
+            return dim;
+        }
+        if (dim.equals(Level.NETHER)) {
+            return sub.nether.getRegistryKey();
+        }
+        if (dim.equals(Level.END)) {
+            return sub.end.getRegistryKey();
+        }
+        return dim.equals(Level.OVERWORLD) ? sub.over.getRegistryKey() : dim;
+    }
+
     static Sub sub(String name) {
         return SUBS.get(name);
     }
@@ -1341,6 +1359,7 @@ public final class SubServers {
             }
         }
         SUBS.remove(name);
+        SubSettings.removeOwn(name);
         CURRENT.values().removeIf(name::equals);
         try (var players = Files.list(dir().resolve("players"))) {
             players.forEach(pd -> {
@@ -1452,6 +1471,11 @@ public final class SubServers {
                         .executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), null))
                         .then(Commands.literal("always").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), true)))
                         .then(Commands.literal("firsttime").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), false))))))
+            .then(Commands.literal("settings").requires(SubServers::op)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                    .executes(c -> settingsCmd(c, null))
+                    .then(Commands.literal("own").executes(c -> settingsCmd(c, true)))
+                    .then(Commands.literal("shared").executes(c -> settingsCmd(c, false)))))
             .then(Commands.literal("difficulty").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
                     .executes(c -> difficultyCmd(c, null))
@@ -1598,6 +1622,25 @@ public final class SubServers {
         boolean a = lobby ? lobbyGamemodeAlways : sub.gamemodeAlways;
         msg(c, w + " game mode: " + (m == null ? (lobby ? "not set (people keep theirs)" : "the server's default (" + server.getDefaultGameType().getName() + ")")
             : m.getName() + (a ? ", set every time someone comes in (not ops and Builders)" : ", set the first time someone comes in")), ChatFormatting.GREEN);
+        return 1;
+    }
+
+    private static int settingsCmd(CommandContext<CommandSourceStack> c, Boolean own) {
+        String name = StringArgumentType.getString(c, "name");
+        if (!SUBS.containsKey(name)) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return 0;
+        }
+        if (own != null) {
+            if (own && !SubSettings.hasOwn(name)) {
+                SubSettings.makeOwn(name, null);
+            } else if (!own) {
+                SubSettings.removeOwn(name);
+            }
+        }
+        msg(c, SubSettings.hasOwn(name)
+            ? name + " has its own Solsmod settings. Change them with /solsmod-setting while you're in " + name + " (from the console or elsewhere, /solsmod-setting changes the server's)."
+            : name + " uses the server's Solsmod settings. /solsmod-sub settings " + name + " own gives it its own copy.", ChatFormatting.GREEN);
         return 1;
     }
 

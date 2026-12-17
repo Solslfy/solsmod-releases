@@ -22,6 +22,23 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class OrbitalStrikeConfig {
+    /** Where these settings are kept: config/carpetfix.json for the server, or a sub server's own file. */
+    private Path path;
+
+    public OrbitalStrikeConfig() {
+        this.path = FabricLoader.getInstance().getConfigDir().resolve("carpetfix.json");
+    }
+
+    public OrbitalStrikeConfig(Path path) {
+        this.path = path;
+    }
+
+    /** A sub server's own settings: the assistant (and its key) always come from the server's main settings. */
+    private OrbitalStrikeConfig main() {
+        OrbitalStrikeConfig m = OrbitalStrikeWemmbuMod.mainConfig();
+        return m == null || m == this ? null : m;
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger("orbitalstrike-config");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("carpetfix.json");
@@ -81,8 +98,8 @@ public class OrbitalStrikeConfig {
 
     public void load() {
         try {
-            if (Files.exists(CONFIG_PATH)) {
-                try (Reader reader = new FileReader(CONFIG_PATH.toFile())) {
+            if (Files.exists(this.path)) {
+                try (Reader reader = new FileReader(this.path.toFile())) {
                     OrbitalStrikeConfig.ConfigData data = GSON.fromJson(reader, OrbitalStrikeConfig.ConfigData.class);
                     if (data == null) {
                         LOGGER.warn("Config file is empty or invalid, using defaults");
@@ -195,6 +212,11 @@ public class OrbitalStrikeConfig {
             this.createDefaultConfig();
         } catch (Exception var8) {
             LOGGER.error("Failed to load config, using defaults", var8);
+            // keep the file that didn't load, so saving the defaults later doesn't wipe the settings for good
+            try {
+                Files.copy(this.path, this.path.resolveSibling("carpetfix.broken-" + System.currentTimeMillis() + ".json"));
+            } catch (Exception ignored) {
+            }
             this.loadDefaults();
         }
     }
@@ -233,7 +255,7 @@ public class OrbitalStrikeConfig {
             data.npc_drop_items = this.npcDropItems;
             data.assistant_enabled = this.assistantEnabled;
             data.npc_dig = this.npcDig;
-            data.assistant_key = this.assistantKey;
+            data.assistant_key = this.main() == null ? this.assistantKey : ""; // the key only ever lives in the main settings
             data.assistant_model = this.assistantModel;
             data.assistant_build_model = this.assistantBuildModel;
             data.npc_guard_radius = this.npcGuardRadius;
@@ -272,7 +294,7 @@ public class OrbitalStrikeConfig {
                 data.W_N.add(new OrbitalStrikeConfig.ConfigData.IngredientEntry(itemId, entry.getValue()));
             }
 
-            try (Writer writer = new FileWriter(CONFIG_PATH.toFile())) {
+            try (Writer writer = new FileWriter(this.path.toFile())) {
                 GSON.toJson(data, writer);
             }
         } catch (Exception var7) {
@@ -309,7 +331,7 @@ public class OrbitalStrikeConfig {
             data.W_S.add(new OrbitalStrikeConfig.ConfigData.IngredientEntry("minecraft:nether_star", 1));
             data.W_S.add(new OrbitalStrikeConfig.ConfigData.IngredientEntry("minecraft:tnt", 4));
 
-            try (Writer writer = new FileWriter(CONFIG_PATH.toFile())) {
+            try (Writer writer = new FileWriter(this.path.toFile())) {
                 GSON.toJson(data, writer);
             }
 
@@ -717,30 +739,45 @@ public class OrbitalStrikeConfig {
     }
 
     public boolean isAssistantEnabled() {
-        return this.assistantEnabled;
+        return this.main() != null ? this.main().isAssistantEnabled() : this.assistantEnabled;
     }
 
     public void setAssistantEnabled(boolean enabled) {
+        if (this.main() != null) {
+            this.main().setAssistantEnabled(enabled);
+            this.main().save();
+            return;
+        }
         this.assistantEnabled = enabled;
     }
 
     public String getAssistantKey() {
-        return this.assistantKey;
+        return this.main() != null ? this.main().getAssistantKey() : this.assistantKey;
     }
 
     public String getAssistantBuildModel() {
-        return this.assistantBuildModel;
+        return this.main() != null ? this.main().getAssistantBuildModel() : this.assistantBuildModel;
     }
 
     public void setAssistantBuildModel(String model) {
+        if (this.main() != null) {
+            this.main().setAssistantBuildModel(model);
+            this.main().save();
+            return;
+        }
         this.assistantBuildModel = model;
     }
 
     public String getAssistantModel() {
-        return this.assistantModel;
+        return this.main() != null ? this.main().getAssistantModel() : this.assistantModel;
     }
 
     public void setAssistantModel(String model) {
+        if (this.main() != null) {
+            this.main().setAssistantModel(model);
+            this.main().save();
+            return;
+        }
         this.assistantModel = model;
     }
 

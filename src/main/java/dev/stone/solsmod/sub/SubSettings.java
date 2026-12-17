@@ -1,0 +1,115 @@
+package dev.stone.solsmod.sub;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeConfig;
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod;
+import dev.stone.solsmod.SolsMod;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.storage.LevelResource;
+
+/**
+ * Solsmod settings (/solsmod-setting) per sub server. A sub server can have its own copy (made with
+ * /solsmod-sub settings <name> own, or brought along by an imported world); the rest use the server's settings.
+ * Which settings apply follows what the game is working on: a sub server's worlds while they tick, and a player's
+ * actions (and commands) while that player is in the sub server.
+ */
+public final class SubSettings {
+    private static final Map<String, OrbitalStrikeConfig> OWN = new HashMap<>();
+    private static String context;
+    private static MinecraftServer server;
+
+    /** The settings for what's being worked on right now, or null for the server's own. */
+    public static OrbitalStrikeConfig current() {
+        return context == null ? null : OWN.get(context);
+    }
+
+    /** Settings for the group this level belongs to from now on (null = the server's). Returns the one before. */
+    public static String enter(ServerLevel level) {
+        String before = context;
+        context = level == null ? null : SubServers.groupOf(level);
+        return before;
+    }
+
+    public static void restore(String before) {
+        context = before;
+    }
+
+    public static boolean hasOwn(String sub) {
+        return OWN.containsKey(sub);
+    }
+
+    static Path file(MinecraftServer s, String sub) {
+        return s.getWorldPath(LevelResource.ROOT).resolve("solsmod").resolve("subservers").resolve("settings").resolve(sub + ".json");
+    }
+
+    public static void register() {
+        ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+            server = s;
+            OWN.clear();
+            for (String name : SubServers.names()) {
+                if (Files.exists(file(s, name))) {
+                    load(name);
+                }
+            }
+        });
+        ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
+            OWN.clear();
+            context = null;
+        });
+        ServerTickEvents.START_SERVER_TICK.register(s -> context = null);
+        ServerTickEvents.START_LEVEL_TICK.register(level -> context = SubServers.groupOf(level));
+        ServerTickEvents.END_LEVEL_TICK.register(level -> context = null);
+    }
+
+    private static void load(String name) {
+        OrbitalStrikeConfig c = new OrbitalStrikeConfig(file(server, name));
+        c.load();
+        OWN.put(name, c);
+    }
+
+    /** Gives a sub server its own settings, starting from `json` (an imported world's) or a copy of the server's. */
+    static void makeOwn(String name, JsonObject json) {
+        try {
+            Path f = file(server, name);
+            Files.createDirectories(f.getParent());
+            if (json == null) {
+                json = JsonParser.parseString(Files.readString(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("carpetfix.json"))).getAsJsonObject();
+            }
+            json = json.deepCopy();
+            for (String k : json.keySet().toArray(String[]::new)) {
+                if (k.startsWith("assistant")) {
+                    json.remove(k); // the assistant and its key stay in the server's own settings only
+                }
+            }
+            Files.writeString(f, json.toString());
+            load(name);
+            OWN.get(name).save();
+        } catch (Exception e) {
+            SolsMod.LOGGER.warn("[sub settings] Couldn't give {} its own settings: {}", name, e.toString());
+            // fall back to a copy made from the server's settings in memory
+            OrbitalStrikeConfig c = new OrbitalStrikeConfig(file(server, name));
+            c.load();
+            OWN.put(name, c);
+            c.save();
+        }
+    }
+
+    static void removeOwn(String name) {
+        OWN.remove(name);
+        try {
+            Files.deleteIfExists(file(server, name));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private SubSettings() {
+    }
+}

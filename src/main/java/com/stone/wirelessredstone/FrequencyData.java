@@ -55,6 +55,15 @@ public class FrequencyData extends SavedData {
         });
     }
 
+    /** Every wireless block's frequency, and which ones are sending (for world exports). */
+    public Map<Integer, Set<GlobalPos>> blocksView() {
+        return this.blocks;
+    }
+
+    public Map<Integer, Set<GlobalPos>> activeView() {
+        return this.active;
+    }
+
     public static FrequencyData get(MinecraftServer server) {
         return server.getDataStorage().computeIfAbsent(TYPE);
     }

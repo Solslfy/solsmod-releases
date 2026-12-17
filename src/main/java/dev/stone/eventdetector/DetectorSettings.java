@@ -57,8 +57,9 @@ public class DetectorSettings extends SavedData {
         DetectorSettings old = server.overworld().getDataStorage().computeIfAbsent(TYPE);
         OrbitalStrikeConfig cfg = OrbitalStrikeWemmbuMod.getConfig();
         if (!cfg.isDetectorSettingsMoved()) {
-            cfg.setDetectorPulseTicks(old.pulseTicks);
-            cfg.setRodVanishing(cfg.isRodVanishing() || old.vanishing);
+            if (old.pulseTicks != DEFAULT_PULSE_TICKS) {
+                cfg.setDetectorPulseTicks(old.pulseTicks);
+            }
             cfg.setDetectorSettingsMoved(true);
             cfg.save();
         }

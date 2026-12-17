@@ -21,7 +21,7 @@ public abstract class InstrumentItemMixin {
     )
     private void eventdetector$hornBlown(Level level, Player player, InteractionHand hand, CallbackInfoReturnable<InteractionResult> cir) {
         if (level instanceof ServerLevel serverLevel && cir.getReturnValue() == InteractionResult.CONSUME) {
-            DetectorEvents.fire(serverLevel.getServer(), player.getItemInHand(hand), DetectorMode.GOAT_HORN);
+            DetectorEvents.fire(serverLevel.getServer(), player.getItemInHand(hand), DetectorMode.GOAT_HORN, serverLevel);
         }
     }
 }

@@ -10,10 +10,18 @@ import net.minecraft.world.level.block.state.BlockState;
 
 public final class DetectorEvents {
     public static void fire(MinecraftServer server, ItemStack stack, DetectorMode mode) {
+        fire(server, stack, mode, null);
+    }
+
+    /**
+     * `from` is where the item was used. A link to the overworld, nether or end made in a world that's now a Solsmod
+     * sub server (an imported world) points at that sub server's own overworld, nether or end.
+     */
+    public static void fire(MinecraftServer server, ItemStack stack, DetectorMode mode, net.minecraft.world.level.Level from) {
         List<GlobalPos> links = stack.get(ModComponents.LINKED_DETECTORS);
         if (links != null && !links.isEmpty()) {
             for (GlobalPos link : links) {
-                ServerLevel level = server.getLevel(link.dimension());
+                ServerLevel level = server.getLevel(from == null ? link.dimension() : dev.stone.solsmod.sub.SubServers.mapIntoGroup(link.dimension(), from));
                 BlockPos pos = link.pos();
                 if (level != null && level.isLoaded(pos)) {
                     BlockState state = level.getBlockState(pos);

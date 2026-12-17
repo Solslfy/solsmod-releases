@@ -58,7 +58,7 @@ public abstract class FishingRodItemMixin {
 
             if (DetectorEvents.isLinked(rod) || pearlRod) {
                 if (DetectorEvents.isLinked(rod)) {
-                    DetectorEvents.fire(serverLevel.getServer(), rod.copy(), DetectorMode.FISHING_ROD);
+                    DetectorEvents.fire(serverLevel.getServer(), rod.copy(), DetectorMode.FISHING_ROD, serverLevel);
                 }
 
                 if (ItemSettingsSync.isUnbreakable(rod)) {

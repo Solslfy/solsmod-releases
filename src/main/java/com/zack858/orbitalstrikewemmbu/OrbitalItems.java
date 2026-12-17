@@ -376,7 +376,7 @@ public class OrbitalItems {
             return InteractionResult.PASS;
         } else {
             if (DetectorEvents.isLinked(stack)) {
-                DetectorEvents.fire(player.level().getServer(), stack.copy(), DetectorMode.FISHING_ROD);
+                DetectorEvents.fire(player.level().getServer(), stack.copy(), DetectorMode.FISHING_ROD, player.level());
             }
 
             player.onEquippedItemBroken(stack.getItem(), hand == InteractionHand.MAIN_HAND ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND);

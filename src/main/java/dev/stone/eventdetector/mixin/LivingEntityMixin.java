@@ -48,7 +48,7 @@ public abstract class LivingEntityMixin {
         ItemStack totem = this.eventdetector$totem;
         this.eventdetector$totem = null;
         if (totem != null && cir.getReturnValueZ() && ((LivingEntity)(Object)this).level() instanceof ServerLevel level) {
-            DetectorEvents.fire(level.getServer(), totem, DetectorMode.TOTEM);
+            DetectorEvents.fire(level.getServer(), totem, DetectorMode.TOTEM, level);
         }
     }
 }

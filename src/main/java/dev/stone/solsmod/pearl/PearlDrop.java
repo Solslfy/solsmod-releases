@@ -254,9 +254,9 @@ public final class PearlDrop {
     public static void pull(ServerPlayer puller, ItemStack rod) {
         CompoundTag tag = rod.get(DataComponents.CUSTOM_DATA).copyTag();
         MinecraftServer server = puller.level().getServer();
-        ServerLevel blockLevel = server.getLevel(
-            ResourceKey.create(Registries.DIMENSION, Identifier.parse(tag.getStringOr("pearl_drop_dim", "minecraft:overworld")))
-        );
+        // a rod linked in a world that's now a sub server (imported) means that sub server's own copy of the block
+        ServerLevel blockLevel = server.getLevel(dev.stone.solsmod.sub.SubServers.mapIntoGroup(
+            ResourceKey.create(Registries.DIMENSION, Identifier.parse(tag.getStringOr("pearl_drop_dim", "minecraft:overworld"))), puller.level()));
         BlockPos blockPos = new BlockPos(tag.getIntOr("pearl_drop_x", 0), tag.getIntOr("pearl_drop_y", 0), tag.getIntOr("pearl_drop_z", 0));
         if (blockLevel != null) {
             blockLevel.getChunk(blockPos);

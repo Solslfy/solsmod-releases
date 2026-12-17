@@ -59,7 +59,17 @@ public class OrbitalStrikeWemmbuMod implements ModInitializer {
         }
     }
 
+    /**
+     * The settings that apply right now: a sub server's own settings while the game is working on something in that
+     * sub server (its worlds ticking, or a packet from a player in it), else the server's.
+     */
     public static OrbitalStrikeConfig getConfig() {
+        OrbitalStrikeConfig sub = dev.stone.solsmod.sub.SubSettings.current();
+        return sub != null ? sub : config;
+    }
+
+    /** The server's own settings, whatever sub server is being worked on. */
+    public static OrbitalStrikeConfig mainConfig() {
         return config;
     }
 

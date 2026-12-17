@@ -554,6 +554,7 @@ public class SolsMod implements ModInitializer {
         dev.stone.solsmod.sub.WorldTransfer.register();
         ServerRestart.register();
         dev.stone.solsmod.sub.Disguise.register();
+        dev.stone.solsmod.sub.SubSettings.register();
         dev.stone.solsmod.sub.Backups.register();
         ServerPlayNetworking.registerGlobalReceiver(
             SensorPayloads.SetDir.TYPE, (payload, ctx) -> BlockSensorBlock.setFacing(ctx.player(), payload.pos(), payload.dir())
