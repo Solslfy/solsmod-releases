@@ -92,13 +92,23 @@ public final class ServerRestart {
             if (theirs != null && mine != null && AutoUpdater.pendingVersion == null && AutoUpdater.compare(theirs, mine) > 0) {
                 SolsMod.LOGGER.info("[restart] {} has Solsmod {} (this server has {}), checking for the update", handler.getPlayer().getName().getString(), theirs, mine);
                 AutoUpdater.checkSoon();
-            } else if (theirs != null && mine != null && AutoUpdater.compare(theirs, mine) < 0) {
+            } else if (theirs != null && mine != null && AutoUpdater.compare(theirs, mine) < 0 && !SolsPolymer.hasSolsmodClient(handler)) {
                 // their game is behind: tell them why Solsmod blocks look plain
                 server.execute(() -> handler.getPlayer().sendSystemMessage(Component.literal("This server has Solsmod " + mine + " and your game has " + theirs
                     + ", so Solsmod blocks show their plain look (copycats look like oak) until you update. Your game downloads the update by itself: restart the game once it says it's ready.")
                     .withStyle(ChatFormatting.GOLD)));
             }
         });
+        // an update can finish downloading while the server is paused (nobody on, no ticks): restart from here then
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> AutoUpdater.onReady = () -> server.execute(() -> {
+            String ready = AutoUpdater.pendingVersion;
+            if (ready != null && !ready.equals(announcedUpdate) && restartAtTick < 0 && server.getPlayerList().getPlayerCount() == 0) {
+                announcedUpdate = ready;
+                forUpdate = true;
+                SolsMod.LOGGER.info("[restart] Nobody is on: restarting now to install Solsmod {}", ready);
+                restart(server);
+            }
+        }));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             if (exitAsCrash) {
                 // hosting panels start a server again when it stops with an error code

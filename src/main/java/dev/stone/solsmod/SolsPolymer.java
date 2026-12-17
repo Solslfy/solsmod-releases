@@ -131,6 +131,58 @@ public final class SolsPolymer {
         return tag != null && tag.value().equals(version());
     }
 
+    /** Sent by Solsmod clients (1.83.0+): a fingerprint of every Solsmod registry entry, see {@link #fingerprint()}. */
+    public static final Identifier CLIENT_FINGERPRINT = Identifier.fromNamespaceAndPath("solsmod", "client_fingerprint");
+    /** Bump when a network payload's format changes without any block, item or other registry entry changing. */
+    private static final int PROTOCOL = 1;
+    private static String fingerprint;
+
+    /**
+     * A hash of every Solsmod entry in every game registry (blocks with all their block states, items, block entity
+     * types, menus, sounds and the rest). Two versions with the same fingerprint have the same blocks and items, so a
+     * client one update behind can still get the real blocks instead of the vanilla look-alikes.
+     */
+    public static synchronized String fingerprint() {
+        if (fingerprint == null) {
+            java.util.List<String> lines = new java.util.ArrayList<>();
+            lines.add("protocol " + PROTOCOL);
+            for (var reg : net.minecraft.core.registries.BuiltInRegistries.REGISTRY) {
+                String regName = reg.key().identifier().toString();
+                for (Identifier id : reg.keySet()) {
+                    if (!ours(id)) {
+                        continue;
+                    }
+                    lines.add(regName + " " + id);
+                }
+            }
+            for (Identifier id : net.minecraft.core.registries.BuiltInRegistries.BLOCK.keySet()) {
+                if (ours(id)) {
+                    var b = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(id);
+                    for (var st : b.getStateDefinition().getPossibleStates()) {
+                        lines.add("state " + st);
+                    }
+                }
+            }
+            java.util.Collections.sort(lines);
+            try {
+                var md = java.security.MessageDigest.getInstance("SHA-256");
+                for (String l : lines) {
+                    md.update(l.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    md.update((byte) 10);
+                }
+                fingerprint = java.util.HexFormat.of().formatHex(md.digest()).substring(0, 16);
+            } catch (Exception e) {
+                fingerprint = version();
+            }
+        }
+        return fingerprint;
+    }
+
+    /** Same version, or a different version with exactly the same blocks, items and the rest (fingerprint). */
+    private static boolean compatible(net.minecraft.nbt.StringTag version, net.minecraft.nbt.StringTag fp) {
+        return sameVersion(version) || fp != null && fp.value().equals(fingerprint());
+    }
+
     /** Does this player run Solsmod? Then they get the real blocks and items, not the vanilla stand-ins. */
     static boolean hasSolsmod(PacketContext context) {
         if (context == null) {
@@ -138,11 +190,13 @@ public final class SolsPolymer {
         }
         net.minecraft.network.Connection c = context.get(PacketContext.CONNECTION);
         // a different Solsmod version has different blocks and items: treat it like a vanilla player (look-alikes) so it can still join
-        return c != null && sameVersion(eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE));
+        return c != null && compatible(eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE),
+            eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_FINGERPRINT, net.minecraft.nbt.StringTag.TYPE));
     }
 
     static boolean hasSolsmod(net.minecraft.server.network.ServerCommonPacketListenerImpl handler) {
-        return sameVersion(eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE));
+        return compatible(eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE),
+            eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, CLIENT_FINGERPRINT, net.minecraft.nbt.StringTag.TYPE));
     }
 
     /** Synced as-is to Solsmod players, hidden (vanilla look-alike) for everyone else. */
