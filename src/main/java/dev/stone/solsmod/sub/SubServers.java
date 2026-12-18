@@ -57,6 +57,7 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.block.Blocks;
@@ -446,6 +447,16 @@ public final class SubServers {
             out.putBoolean("saved_on_leave", true);
         }
         p.getInventory().save(out.list("inv", ItemStackWithSlot.CODEC));
+        // armor and the off-hand aren't part of the inventory list
+        for (net.minecraft.world.entity.EquipmentSlot slot : EQUIPMENT) {
+            ItemStack worn = p.getItemBySlot(slot);
+            if (!worn.isEmpty()) {
+                out.store("equip_" + slot.getName(), ItemStack.CODEC, worn);
+            }
+        }
+        out.putFloat("absorption", p.getAbsorptionAmount());
+        out.putInt("air", p.getAirSupply());
+        out.putInt("fire", p.getRemainingFireTicks());
         p.getEnderChestInventory().storeAsSlots(out.list("ender", ItemStackWithSlot.CODEC));
         out.putInt("slot", p.getInventory().getSelectedSlot());
         out.putInt("xp_level", p.experienceLevel);
@@ -488,9 +499,18 @@ public final class SubServers {
     }
 
     /** Puts a saved state (or a fresh one when null) on the player. Returns the saved spot, if any. */
+    private static final List<net.minecraft.world.entity.EquipmentSlot> EQUIPMENT = List.of(net.minecraft.world.entity.EquipmentSlot.HEAD,
+        net.minecraft.world.entity.EquipmentSlot.CHEST, net.minecraft.world.entity.EquipmentSlot.LEGS, net.minecraft.world.entity.EquipmentSlot.FEET,
+        net.minecraft.world.entity.EquipmentSlot.OFFHAND, net.minecraft.world.entity.EquipmentSlot.BODY);
+
     private static Spot applyState(ServerPlayer p, CompoundTag tag, String group) {
         p.closeContainer();
         p.getInventory().clearContent();
+        for (net.minecraft.world.entity.EquipmentSlot slot : EQUIPMENT) {
+            p.setItemSlot(slot, ItemStack.EMPTY);
+        }
+        p.setAbsorptionAmount(0.0F);
+        p.setAirSupply(p.getMaxAirSupply());
         p.getEnderChestInventory().clearContent();
         p.removeAllEffects();
         p.clearFire();
@@ -510,6 +530,11 @@ public final class SubServers {
         }
         ValueInput in = TagValueInput.create(ProblemReporter.DISCARDING, p.registryAccess(), tag);
         p.getInventory().load(in.listOrEmpty("inv", ItemStackWithSlot.CODEC));
+        for (net.minecraft.world.entity.EquipmentSlot slot : EQUIPMENT) {
+            in.read("equip_" + slot.getName(), ItemStack.CODEC).ifPresent(worn -> p.setItemSlot(slot, worn));
+        }
+        p.setAirSupply(in.getIntOr("air", p.getMaxAirSupply()));
+        p.setRemainingFireTicks(in.getIntOr("fire", 0));
         p.getEnderChestInventory().fromSlots(in.listOrEmpty("ender", ItemStackWithSlot.CODEC));
         p.getInventory().setSelectedSlot(in.getIntOr("slot", 0));
         p.experienceProgress = in.getFloatOr("xp_progress", 0.0F);
@@ -519,6 +544,7 @@ public final class SubServers {
         p.getFoodData().setSaturation(in.getFloatOr("saturation", 5.0F));
         in.read("effects", MobEffectInstance.CODEC.listOf()).ifPresent(list -> list.forEach(e -> p.addEffect(new MobEffectInstance(e))));
         p.setHealth(Math.max(1.0F, in.getFloatOr("health", p.getMaxHealth())));
+        p.setAbsorptionAmount(in.getFloatOr("absorption", 0.0F));
         p.setGameMode(GameType.byId(in.getIntOr("mode", server.getDefaultGameType().getId())));
         p.setRespawnPosition(in.read("respawn", ServerPlayer.RespawnConfig.CODEC).orElse(null), false);
         p.inventoryMenu.sendAllDataToRemote();
