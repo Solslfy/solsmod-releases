@@ -51,7 +51,7 @@ public class SorterHopperBlock extends HopperBlock {
                 } else {
                     SorterListMenu.open(sp, be);
                 }
-            } else if (ServerPlayNetworking.canSend(sp, SorterPayloads.Open.TYPE)) {
+            } else if (hasEditButton(sp)) {
                 player.openMenu(be); // the hopper screen, with an Edit list button
             } else {
                 SorterVanillaMenu.open(sp, be); // a chest row with a Sorting list button
@@ -63,6 +63,16 @@ public class SorterHopperBlock extends HopperBlock {
 
     @Override
     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity, InsideBlockEffectApplier effects, boolean intersects) {
+    }
+
+    /** Solsmod 1.88.3 and newer add an Edit list button to the sorter's hopper screen; older versions don't. */
+    static boolean hasEditButton(ServerPlayer sp) {
+        if (!ServerPlayNetworking.canSend(sp, SorterPayloads.Open.TYPE)) {
+            return false;
+        }
+        var tag = eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(sp.connection, dev.stone.solsmod.SolsPolymer.CLIENT_MARK,
+            net.minecraft.nbt.StringTag.TYPE);
+        return tag != null && dev.stone.solsmod.AutoUpdater.compare(tag.value(), "1.88.3") >= 0;
     }
 
     /** Sneak + right-click opens the sorting list even while holding something (the game skips blocks for that otherwise). */

@@ -37,7 +37,8 @@ public final class FastHoppers {
                 BlockPos far = n.relative(d);
                 if (level.isLoaded(far)) {
                     BlockState f = level.getBlockState(far);
-                    if (f.getBlock() instanceof ComparatorBlock && f.getValue(ComparatorBlock.FACING) == d) {
+                    // a comparator reads the block its front faces, so it points back toward the hopper
+                    if (f.getBlock() instanceof ComparatorBlock && f.getValue(ComparatorBlock.FACING) == d.getOpposite()) {
                         return true;
                     }
                 }

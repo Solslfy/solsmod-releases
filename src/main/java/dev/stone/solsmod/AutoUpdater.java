@@ -411,7 +411,7 @@ public final class AutoUpdater {
         }
     }
 
-    static int compare(String a, String b) {
+    public static int compare(String a, String b) {
         String[] x = a.split("[.+-]");
         String[] y = b.split("[.+-]");
 
