@@ -404,7 +404,7 @@ public class SolsMod implements ModInitializer {
         ),
         new SolsMod.HelpEntry(
             "  Pearl Drop settings",
-            "pearl-drop-totem-sound <true|false>, pearl-drop-npcs-per-click <1-50>, pearl-drop-detector-rod <true|false>, pearl-drop-replace-npcs <true|false>, pearl-drop-rod-count <true|false>, pearl-drop-fresh-npcs <true|false>, npc-tab-list <true|false>, fox-keep-swords <true|false>, npc-behavior <idle|walk|fight|chungie|wedge|life>, npc-guard-radius <4-64>, npc-smart-shield <true|false>, npc-attack-all <true|false>, npc-drop-items <true|false>, npc-dig <off|natural|anything>",
+            "pearl-drop-totem-sound <true|false>, pearl-drop-npcs-per-click <1-50>, pearl-drop-detector-rod <true|false>, pearl-drop-replace-npcs <true|false>, pearl-drop-rod-count <true|false>, pearl-drop-fresh-npcs <true|false>, npc-tab-list <true|false>, clear-lava <true|false>, fox-keep-swords <true|false>, npc-behavior <idle|walk|fight|chungie|wedge|life>, npc-guard-radius <4-64>, npc-smart-shield <true|false>, npc-attack-all <true|false>, npc-drop-items <true|false>, npc-dig <off|natural|anything>",
             SolsMod::isOp
         ),
         new SolsMod.HelpEntry(
@@ -559,6 +559,7 @@ public class SolsMod implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(SensorPayloads.SetDir.TYPE, SensorPayloads.SetDir.CODEC);
         dev.stone.solsmod.pearl.SpawnMap.register();
         SkinRefresh.register();
+        ClearLavaSync.register();
         dev.stone.solsmod.sub.WorldTransfer.register();
         ServerRestart.register();
         dev.stone.solsmod.sub.Disguise.register();

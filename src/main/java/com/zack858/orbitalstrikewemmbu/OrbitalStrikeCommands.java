@@ -1252,6 +1252,25 @@ public class OrbitalStrikeCommands {
                 );
                 return 1;
             }
+        } else if (setting.equalsIgnoreCase("clear-lava")) {
+            String v = value.trim().toLowerCase();
+            if (!v.equals("true") && !v.equals("false")) {
+                source.sendFailure(Component.literal("Use true or false"));
+                return 0;
+            } else {
+                boolean on = v.equals("true");
+                config.setClearLava(on);
+                config.save();
+                dev.stone.solsmod.ClearLavaSync.syncAll(source.getServer());
+                source.sendSuccess(
+                    () -> Component.literal(on
+                            ? "Players can make the lava they are under clear again (/solsmod-clearlava)"
+                            : "Lava stays orange for everyone on this server now")
+                        .withStyle(ChatFormatting.GREEN),
+                    true
+                );
+                return 1;
+            }
         } else if (setting.equalsIgnoreCase("npc-tab-list")) {
             String v = value.trim().toLowerCase();
             if (!v.equals("true") && !v.equals("false")) {
