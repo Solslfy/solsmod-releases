@@ -44,6 +44,9 @@ public final class PortalDrop {
     public static final String FLYING = "solsmod_portal_flying";
     private static final String DEST = "solsmod_pd_dest:";
     private static final int PER_PORTAL = 8;
+    /** With a spawn map: how far from the aim point the portals open, and how many blocks above the ground. */
+    private static final int MAP_DISTANCE = 28;
+    private static final int MAP_HEIGHT = 20;
     private static final int MAX_PORTALS = 30;
     private static final int SPIT_EVERY = 4; // ticks between people from the same portal
     private static final int VANISH_AFTER = 10; // ticks after the last one comes out (half a second)
@@ -73,13 +76,16 @@ public final class PortalDrop {
         int n = Math.max(1, Math.min(MAX_PORTALS, (targets.size() + PER_PORTAL - 1) / PER_PORTAL));
         RandomSource rnd = level.getRandom();
         double radius = n == 1 ? 0 : 4.0 + 3.2 * Math.sqrt(n);
-        WitherCannon.keepLoaded(level, target.getX(), target.getZ(), radius + 16.0, 400);
+        // spawn map: everyone flies to their picked block anyway, so the portals open farther out and higher up
+        boolean far = !picked.isEmpty();
+        double ring = far ? MAP_DISTANCE : 0;
+        WitherCannon.keepLoaded(level, target.getX(), target.getZ(), ring + radius + 16.0, 400);
         Run run = new Run(level, blockTag, owner, fresh, allSlots);
 
         // spots: a sunflower spiral around the aim point, at least 6 blocks apart
         List<BlockPos> spots = new ArrayList<>();
         for (int i = 0, tries = 0; spots.size() < n && tries < n * 30; tries++, i++) {
-            double r = n == 1 && spots.isEmpty() ? 0 : Math.min(radius, 2.5 * Math.sqrt(i + 1) + rnd.nextDouble());
+            double r = ring + (n == 1 && spots.isEmpty() ? 0 : Math.min(radius, 2.5 * Math.sqrt(i + 1) + rnd.nextDouble()));
             double a = i * 2.399963 + rnd.nextDouble() * 0.3;
             int x = target.getX() + (int) Math.round(Math.cos(a) * r);
             int z = target.getZ() + (int) Math.round(Math.sin(a) * r);
@@ -91,7 +97,8 @@ public final class PortalDrop {
                 }
             }
             if (ok) {
-                spots.add(new BlockPos(x, level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, x, z), z));
+                int y = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                spots.add(new BlockPos(x, far ? Math.min(y + MAP_HEIGHT, level.getMaxY() - 8) : y, z));
             }
         }
         if (spots.isEmpty()) {
