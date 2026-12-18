@@ -58,6 +58,21 @@ public interface ItemPassMemory {
         }
     }
 
+    /**
+     * For blocks that pass items straight through by design (the Auto Dropper fires an item the moment it gets one):
+     * a comparator reads 1 for a moment after each item, whatever is around it, since the item is usually gone before
+     * the comparator looks.
+     */
+    static int signalAlways(Level level, int real, Object be) {
+        return real == 0
+                && be instanceof ItemPassMemory mem
+                && mem.solsmod$lastHad() >= 0L
+                && level.getGameTime() - mem.solsmod$lastHad() < 8L
+                && level.getGameTime() - mem.solsmod$lastHad() > -8L
+            ? 1
+            : real;
+    }
+
     static int signal(Level level, int real, Object be) {
         if (be instanceof ItemPassMemory m
             && m.solsmod$blinkUntil() >= 0L

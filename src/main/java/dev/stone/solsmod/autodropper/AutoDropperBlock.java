@@ -49,7 +49,7 @@ public class AutoDropperBlock extends DropperBlock {
 
     @Override
     protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos, Direction dir) {
-        return ItemPassMemory.signal(level, super.getAnalogOutputSignal(state, level, pos, dir), level.getBlockEntity(pos));
+        return ItemPassMemory.signalAlways(level, super.getAnalogOutputSignal(state, level, pos, dir), level.getBlockEntity(pos));
     }
 
     @Override
@@ -71,7 +71,12 @@ public class AutoDropperBlock extends DropperBlock {
             Container target = HopperBlockEntity.getContainerAt(level, pos.relative(facing));
             ItemStack rest;
             if (target == null) {
-                rest = DROP.dispense(new BlockSource(level, pos, state, be), stack);
+                dev.stone.solsmod.copycat.PanelPass.dispensing++;
+                try {
+                    rest = DROP.dispense(new BlockSource(level, pos, state, be), stack);
+                } finally {
+                    dev.stone.solsmod.copycat.PanelPass.dispensing--;
+                }
             } else {
                 ItemStack left = HopperBlockEntity.addItem(be, target, stack.copyWithCount(1), facing.getOpposite());
                 if (left.isEmpty()) {

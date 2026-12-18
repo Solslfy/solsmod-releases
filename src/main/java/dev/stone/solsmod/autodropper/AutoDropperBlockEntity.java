@@ -52,8 +52,10 @@ public class AutoDropperBlockEntity extends DispenserBlockEntity implements Item
             be.cooldown--;
         } else if (!state.getValue(DispenserBlock.TRIGGERED) && !be.isEmpty() && level instanceof ServerLevel sl) {
             be.cooldown = OrbitalStrikeWemmbuMod.getConfig().isFastHoppers() ? 0 : 3;
+            be.lastHad = level.getGameTime(); // an item just went through: comparators see it even if it's already gone
             ((AutoDropperBlock)state.getBlock()).fire(sl, state, pos, be);
             ItemPassMemory.afterMove(level, be, be);
+            level.updateNeighbourForOutputSignal(pos, state.getBlock());
         }
     }
 }

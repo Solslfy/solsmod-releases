@@ -99,6 +99,15 @@ public class CopycatPanelBlock extends Block implements EntityBlock {
     }
 
     @Override
+    protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
+        // what a dispenser or dropper shoots goes through panels
+        if (ctx instanceof net.minecraft.world.phys.shapes.EntityCollisionContext ec && PanelPass.passes(ec.getEntity())) {
+            return Shapes.empty();
+        }
+        return this.getShape(state, level, pos, ctx);
+    }
+
+    @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
         VoxelShape shape = Shapes.empty();
 
