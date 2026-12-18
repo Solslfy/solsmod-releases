@@ -15,14 +15,17 @@ public abstract class RankNameMixin {
     private void solsmod$rankTab(CallbackInfoReturnable<Component> cir) {
         ServerPlayer p = (ServerPlayer) (Object) this;
         String disguise = dev.stone.solsmod.sub.Disguise.nameOf(p);
-        if (disguise != null) {
+        if (disguise != null && !dev.stone.solsmod.sub.Disguise.keepsRank(p)) {
             cir.setReturnValue(Component.literal(disguise));
             return;
         }
-        Component base = cir.getReturnValue() != null ? cir.getReturnValue() : Component.literal(p.getGameProfile().name());
+        Component base = disguise != null ? Component.literal(disguise)
+            : cir.getReturnValue() != null ? cir.getReturnValue() : Component.literal(p.getGameProfile().name());
         Component ranked = Ranks.decorate(p, base);
         if (ranked != null) {
             cir.setReturnValue(ranked);
+        } else if (disguise != null) {
+            cir.setReturnValue(base);
         }
     }
 

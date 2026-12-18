@@ -16,15 +16,17 @@ public abstract class RankChatNameMixin {
     private void solsmod$rankName(CallbackInfoReturnable<Component> cir) {
         if ((Object) this instanceof ServerPlayer p) {
             String disguise = dev.stone.solsmod.sub.Disguise.nameOf(p);
-            if (disguise != null) {
+            if (disguise != null && !dev.stone.solsmod.sub.Disguise.keepsRank(p)) {
                 // chat, join/leave and death messages show the disguise name, plain like a player with no rank
                 cir.setReturnValue(Component.literal(disguise));
                 return;
             }
             // the plain name: the rank team's own "[RANK] " prefix (for the tag above the head) mustn't show twice
-            Component ranked = Ranks.decorate(p, Component.literal(p.getGameProfile().name()));
+            Component ranked = Ranks.decorate(p, Component.literal(disguise != null ? disguise : p.getGameProfile().name()));
             if (ranked != null) {
                 cir.setReturnValue(ranked);
+            } else if (disguise != null) {
+                cir.setReturnValue(Component.literal(disguise));
             }
         }
     }

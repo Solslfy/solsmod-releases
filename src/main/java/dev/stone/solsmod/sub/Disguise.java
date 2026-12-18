@@ -32,6 +32,13 @@ import net.minecraft.world.level.storage.LevelResource;
  */
 public final class Disguise {
     private static final Map<UUID, String> NAMES = new HashMap<>();
+    /** Disguised players who chose to keep showing their real rank. */
+    private static final java.util.Set<UUID> KEEP_RANK = new java.util.HashSet<>();
+
+    /** True if this player is disguised and chose to keep their rank tag. */
+    public static boolean keepsRank(ServerPlayer p) {
+        return NAMES.containsKey(p.getUUID()) && KEEP_RANK.contains(p.getUUID());
+    }
     private static MinecraftServer server;
 
     /** The name this player is disguised as, or null. */
@@ -60,31 +67,19 @@ public final class Disguise {
         });
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> {
             d.register(Commands.literal("disguise").requires(Disguise::allowed)
-                .then(Commands.argument("name", StringArgumentType.word()).executes(c -> {
-                    ServerPlayer p = c.getSource().getPlayerOrException();
-                    String n = StringArgumentType.getString(c, "name");
-                    if (!n.matches("[A-Za-z0-9_]{3,16}")) {
-                        c.getSource().sendFailure(Component.literal("A name is 3 to 16 letters, numbers or _"));
-                        return 0;
-                    }
-                    for (ServerPlayer o : c.getSource().getServer().getPlayerList().getPlayers()) {
-                        if (o != p && (o.getGameProfile().name().equalsIgnoreCase(n) || n.equalsIgnoreCase(nameOf(o)))) {
-                            c.getSource().sendFailure(Component.literal(n + " is on the server right now, pick another name"));
-                            return 0;
-                        }
-                    }
-                    NAMES.put(p.getUUID(), n);
-                    save();
-                    apply(p);
-                    c.getSource().sendSuccess(() -> Component.literal("You now show as " + n + " (no rank). /undisguise to stop.").withStyle(ChatFormatting.GREEN), false);
-                    return 1;
-                })));
+                .then(Commands.argument("name", StringArgumentType.word())
+                    .executes(c -> disguise(c, false))
+                    .then(Commands.literal("hiderank").executes(c -> disguise(c, false)))
+                    .then(Commands.literal("showrank").executes(c -> disguise(c, true)))));
             d.register(Commands.literal("undisguise").requires(Disguise::allowed).executes(c -> {
                 ServerPlayer p = c.getSource().getPlayerOrException();
-                if (NAMES.remove(p.getUUID()) == null) {
+                KEEP_RANK.remove(p.getUUID());
+                String old = NAMES.remove(p.getUUID());
+                if (old == null) {
                     c.getSource().sendFailure(Component.literal("You're not disguised"));
                     return 0;
                 }
+                Ranks.forgetTeamEntry(old);
                 save();
                 apply(p);
                 c.getSource().sendSuccess(() -> Component.literal("You show as yourself again").withStyle(ChatFormatting.GREEN), false);
@@ -103,6 +98,36 @@ public final class Disguise {
                 return 1;
             }));
         });
+    }
+
+    private static int disguise(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, boolean showRank)
+        throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer p = c.getSource().getPlayerOrException();
+        String n = StringArgumentType.getString(c, "name");
+        if (!n.matches("[A-Za-z0-9_]{3,16}")) {
+            c.getSource().sendFailure(Component.literal("A name is 3 to 16 letters, numbers or _"));
+            return 0;
+        }
+        for (ServerPlayer o : c.getSource().getServer().getPlayerList().getPlayers()) {
+            if (o != p && (o.getGameProfile().name().equalsIgnoreCase(n) || n.equalsIgnoreCase(nameOf(o)))) {
+                c.getSource().sendFailure(Component.literal(n + " is on the server right now, pick another name"));
+                return 0;
+            }
+        }
+        String before = NAMES.put(p.getUUID(), n);
+        if (before != null && !before.equals(n)) {
+            Ranks.forgetTeamEntry(before); // the old disguise name leaves its rank team
+        }
+        if (showRank) {
+            KEEP_RANK.add(p.getUUID());
+        } else {
+            KEEP_RANK.remove(p.getUUID());
+        }
+        save();
+        apply(p);
+        c.getSource().sendSuccess(() -> Component.literal("You now show as " + n + (showRank ? " with your rank" : " with no rank")
+            + ". /undisguise to stop.").withStyle(ChatFormatting.GREEN), false);
+        return 1;
     }
 
     /** Re-sends the player to everyone so the new (or real) name shows above the head and in the tab list. */
@@ -129,6 +154,7 @@ public final class Disguise {
 
     private static void load() {
         NAMES.clear();
+        KEEP_RANK.clear();
         if (!Files.exists(file())) {
             return;
         }
@@ -136,7 +162,11 @@ public final class Disguise {
             CompoundTag t = NbtIo.readCompressed(file(), NbtAccounter.unlimitedHeap());
             for (String k : t.keySet()) {
                 try {
-                    NAMES.put(UUID.fromString(k), t.getStringOr(k, ""));
+                    if (k.startsWith("keeprank_")) {
+                        KEEP_RANK.add(UUID.fromString(k.substring(9)));
+                    } else {
+                        NAMES.put(UUID.fromString(k), t.getStringOr(k, ""));
+                    }
                 } catch (IllegalArgumentException ignored) {
                 }
             }
@@ -149,6 +179,7 @@ public final class Disguise {
     private static void save() {
         CompoundTag t = new CompoundTag();
         NAMES.forEach((id, n) -> t.putString(id.toString(), n));
+        KEEP_RANK.forEach(id -> t.putString("keeprank_" + id, "1"));
         try {
             Files.createDirectories(file().getParent());
             NbtIo.writeCompressed(t, file());

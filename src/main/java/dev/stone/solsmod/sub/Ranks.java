@@ -133,7 +133,7 @@ public final class Ranks {
 
     /** The custom rank that shows for this player: only when they have no built-in rank and aren't disguised. */
     private static Custom shownCustom(ServerPlayer p) {
-        return shown(p) == Rank.NONE && Disguise.nameOf(p) == null ? customOf(p) : null;
+        return shown(p) == Rank.NONE && (Disguise.nameOf(p) == null || Disguise.keepsRank(p)) ? customOf(p) : null;
     }
 
     /** Changes when anything about how this player's rank looks changes (to know when to re-send it). */
@@ -175,7 +175,15 @@ public final class Ranks {
 
     /** The rank others see: none while disguised (permissions still follow the real rank). */
     static Rank shown(ServerPlayer p) {
-        return Disguise.nameOf(p) != null ? Rank.NONE : of(p);
+        return Disguise.nameOf(p) != null && !Disguise.keepsRank(p) ? Rank.NONE : of(p);
+    }
+
+    /** Takes a (former disguise) name out of any rank team. */
+    static void forgetTeamEntry(String name) {
+        var t = server.getScoreboard().getPlayersTeam(name);
+        if (t != null && t.getName().startsWith("solsmod_rank_")) {
+            server.getScoreboard().removePlayerFromTeam(name, t);
+        }
     }
 
     /** Re-sends this player's tab name and order now (after a disguise change). */
@@ -267,7 +275,12 @@ public final class Ranks {
     /** A scoreboard team per rank, so the tag also shows above the player's head: "[OWNER] Stone". */
     private static void nameTag(ServerPlayer p, Rank r) {
         var board = server.getScoreboard();
-        String name = p.getScoreboardName();
+        // players see a disguised player under the disguise name, so that's the name in the rank team
+        String disguise = Disguise.nameOf(p);
+        if (disguise != null) {
+            forgetTeamEntry(p.getScoreboardName());
+        }
+        String name = disguise != null ? disguise : p.getScoreboardName();
         var current = board.getPlayersTeam(name);
         Custom custom = r == Rank.NONE ? shownCustom(p) : null;
         if (r == Rank.NONE && custom == null) {

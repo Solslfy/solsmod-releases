@@ -344,7 +344,7 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("solsmod-restart", "Restart the server after a countdown: /solsmod-restart [seconds], now, cancel, or auto on|off (restart by itself for updates)"),
         java.util.Map.entry("restart", "Restart with a countdown: /restart 5m, 30s, 1h (5 minutes if you leave it out), now, or cancel"),
         java.util.Map.entry("rtp", "Teleport to a random safe spot in the sub server you're in (every 30s)"),
-        java.util.Map.entry("disguise", "Ops and the Owner: show as another name (above your head, tab list and chat, no rank). /undisguise stops it, /realname shows who's who"),
+        java.util.Map.entry("disguise", "Show as another name: /disguise <name> [showrank|hiderank]. /undisguise stops it, /realname shows who's who"),
         java.util.Map.entry("home", "Your homes in this sub server (if it has them on): set, rename, delete, and click one to go there"),
         java.util.Map.entry("spawnzone", "Ops and Builders: show or hide the spawn protection circle of the sub server you're in"),
         java.util.Map.entry("solsmod-backup", "Back up the lobby or a sub server: /solsmod-backup <all|lobby|name>, list, restore, auto <hours|off>, onrestart on|off"),
