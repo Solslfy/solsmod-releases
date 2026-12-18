@@ -95,6 +95,7 @@ final class SubRtp {
             }
             SEARCHING.remove(p.getUUID());
             float yaw = RANDOM.nextFloat() * 360.0F - 180.0F;
+            Teleports.rememberBack(p);
             p.teleport(new TeleportTransition(level, Vec3.atBottomCenterOf(spot), Vec3.ZERO, yaw, 0.0F, TeleportTransition.DO_NOTHING));
             p.resetFallDistance();
             if (firstJoin) {

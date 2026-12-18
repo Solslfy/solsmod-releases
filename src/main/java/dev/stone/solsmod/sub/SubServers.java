@@ -429,7 +429,7 @@ public final class SubServers {
         return dir().resolve("players").resolve(id.toString()).resolve((group.equals(LOBBY) ? "_lobby" : group) + ".dat");
     }
 
-    private static Spot here(ServerPlayer p) {
+    static Spot here(ServerPlayer p) {
         return new Spot(p.level().dimension(), p.position(), p.getYRot(), p.getXRot());
     }
 
@@ -557,7 +557,7 @@ public final class SubServers {
             tag.getFloatOr("yaw", 0), tag.getFloatOr("pitch", 0));
     }
 
-    private static Spot spawnOf(String group) {
+    static Spot spawnOf(String group) {
         if (group.equals(LOBBY)) {
             ServerLevel o = server.overworld();
             return new Spot(Level.OVERWORLD, Vec3.atBottomCenterOf(o.getRespawnData().pos()), o.getRespawnData().yaw(), 0.0F);
@@ -566,7 +566,7 @@ public final class SubServers {
         return new Spot(sub.over.getRegistryKey(), Vec3.atBottomCenterOf(sub.spawn), 0.0F, 0.0F);
     }
 
-    private static void teleport(ServerPlayer p, Spot s) {
+    static void teleport(ServerPlayer p, Spot s) {
         ServerLevel level = server.getLevel(s.dim());
         if (level == null) {
             return;

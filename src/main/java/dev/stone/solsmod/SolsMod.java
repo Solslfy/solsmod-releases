@@ -343,6 +343,14 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("solsmod-world-export", "Save this world as a file you can import as a sub server (/solsmod-sub import <name>)"),
         java.util.Map.entry("solsmod-restart", "Restart the server after a countdown: /solsmod-restart [seconds], now, cancel, or auto on|off (restart by itself for updates)"),
         java.util.Map.entry("restart", "Restart with a countdown: /restart 5m, 30s, 1h (5 minutes if you leave it out), now, or cancel"),
+        java.util.Map.entry("tpa", "Ask to teleport to a player in the same world: /tpa <player> (they click Accept or use /tpaccept)"),
+        java.util.Map.entry("tpahere", "Ask a player in the same world to teleport to you"),
+        java.util.Map.entry("tpaccept", "Accept a teleport request (the newest, or /tpaccept <player>)"),
+        java.util.Map.entry("tpdeny", "Say no to a teleport request"),
+        java.util.Map.entry("tpacancel", "Take back your teleport request"),
+        java.util.Map.entry("tpatoggle", "Turn teleport requests to you off or on"),
+        java.util.Map.entry("back", "Go back to where you were before your last teleport, or where you died"),
+        java.util.Map.entry("spawn", "Go to the spawn of the world you're in"),
         java.util.Map.entry("rtp", "Teleport to a random safe spot in the sub server you're in (every 30s)"),
         java.util.Map.entry("disguise", "Show as another name: /disguise <name> [showrank|hiderank]. /undisguise stops it, /realname shows who's who"),
         java.util.Map.entry("home", "Your homes in this sub server (if it has them on): set, rename, delete, and click one to go there"),
@@ -555,6 +563,7 @@ public class SolsMod implements ModInitializer {
         ServerRestart.register();
         dev.stone.solsmod.sub.Disguise.register();
         dev.stone.solsmod.sub.SubSettings.register();
+        dev.stone.solsmod.sub.Teleports.register();
         dev.stone.solsmod.copycat.PanelPass.register();
         dev.stone.solsmod.sorter.SorterHopperBlock.registerSneakClick();
         dev.stone.solsmod.sub.Backups.register();

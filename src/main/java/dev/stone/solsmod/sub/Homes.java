@@ -184,6 +184,7 @@ final class Homes {
                 p.sendSystemMessage(Component.literal("That home's world isn't there any more").withStyle(ChatFormatting.RED));
                 continue;
             }
+            Teleports.rememberBack(p);
             p.teleport(new TeleportTransition(level, pd.home().pos(), Vec3.ZERO, pd.home().yaw(), pd.home().pitch(), TeleportTransition.DO_NOTHING));
             p.resetFallDistance();
             p.sendOverlayMessage(Component.literal("Welcome to " + pd.home().name()).withStyle(ChatFormatting.GREEN));
