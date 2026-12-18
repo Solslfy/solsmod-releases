@@ -281,6 +281,11 @@ public final class SubServers {
         return player instanceof ServerPlayer sp && Ranks.has(sp, Ranks.Perm.SPAWN_BYPASS);
     }
 
+    /** Lobby protection, a sub server's build lock or spawn protection keeps this player from using blocks here. */
+    public static boolean interactBlocked(Player player, Level level, BlockPos pos) {
+        return lobbyLocked(player, level) || blockedBySpawn(player, level, pos);
+    }
+
     static boolean blockedBySpawn(Player player, Level level, BlockPos pos) {
         return spawnProtected(level, pos) && !protectionExempt(player);
     }

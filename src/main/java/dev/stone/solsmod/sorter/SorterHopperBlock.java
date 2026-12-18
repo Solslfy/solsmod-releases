@@ -51,8 +51,10 @@ public class SorterHopperBlock extends HopperBlock {
                 } else {
                     SorterListMenu.open(sp, be);
                 }
+            } else if (ServerPlayNetworking.canSend(sp, SorterPayloads.Open.TYPE)) {
+                player.openMenu(be); // the hopper screen, with an Edit list button
             } else {
-                player.openMenu(be);
+                SorterVanillaMenu.open(sp, be); // a chest row with a Sorting list button
             }
         }
 
@@ -61,6 +63,32 @@ public class SorterHopperBlock extends HopperBlock {
 
     @Override
     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity, InsideBlockEffectApplier effects, boolean intersects) {
+    }
+
+    /** Sneak + right-click opens the sorting list even while holding something (the game skips blocks for that otherwise). */
+    public static void registerSneakClick() {
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+            if (!player.isSecondaryUseActive() || !level.getBlockState(hit.getBlockPos()).is(SolsMod.SORTER_HOPPER)) {
+                return InteractionResult.PASS;
+            }
+            if (!level.isClientSide() && dev.stone.solsmod.sub.SubServers.interactBlocked(player, level, hit.getBlockPos())) {
+                return InteractionResult.PASS; // protected here: the protection says no
+            }
+            if (player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty()) {
+                return InteractionResult.PASS; // the block's own empty-hand sneak-click does it
+            }
+            if (hand != net.minecraft.world.InteractionHand.MAIN_HAND) {
+                return InteractionResult.SUCCESS;
+            }
+            if (player instanceof ServerPlayer sp && level.getBlockEntity(hit.getBlockPos()) instanceof SorterHopperBlockEntity be) {
+                if (ServerPlayNetworking.canSend(sp, SorterPayloads.Open.TYPE)) {
+                    ServerPlayNetworking.send(sp, SorterPayloads.Open.of(be));
+                } else {
+                    SorterListMenu.open(sp, be);
+                }
+            }
+            return InteractionResult.SUCCESS;
+        });
     }
 
     public static void openList(ServerPlayer player) {
