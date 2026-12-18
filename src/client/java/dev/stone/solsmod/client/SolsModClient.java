@@ -41,6 +41,17 @@ public class SolsModClient implements ClientModInitializer {
             }
         });
         MenuScreens.register(SolsMod.SORTER_MENU, SorterHopperScreen::new);
+        // on servers the sorter opens as a plain hopper screen: give it the Edit list button too
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
+            if (screen instanceof net.minecraft.client.gui.screens.inventory.HopperScreen hs && !(screen instanceof SorterHopperScreen)
+                && hs.getTitle().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t
+                && t.getKey().equals("block.solsmod.sorter_hopper")) {
+                net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(
+                    net.minecraft.client.gui.components.Button.builder(net.minecraft.network.chat.Component.literal("Edit list"),
+                            b -> net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new SorterPayloads.OpenList()))
+                        .bounds((w - 176) / 2 + 176 - 62, (h - 133) / 2 + 3, 58, 14).build());
+            }
+        });
         // skin changer button in the pause menu
         net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
             if (screen instanceof net.minecraft.client.gui.screens.PauseScreen pause && pause.showsPauseMenu()) {

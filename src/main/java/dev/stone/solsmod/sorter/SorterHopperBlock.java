@@ -44,7 +44,16 @@ public class SorterHopperBlock extends HopperBlock {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         if (!level.isClientSide() && level.getBlockEntity(pos) instanceof SorterHopperBlockEntity be && player instanceof ServerPlayer sp) {
-            player.openMenu(be);
+            if (sp.isSecondaryUseActive()) {
+                // sneak + right-click with an empty hand: the list. Solsmod players get the list screen, others a chest menu
+                if (ServerPlayNetworking.canSend(sp, SorterPayloads.Open.TYPE)) {
+                    ServerPlayNetworking.send(sp, SorterPayloads.Open.of(be));
+                } else {
+                    SorterListMenu.open(sp, be);
+                }
+            } else {
+                player.openMenu(be);
+            }
         }
 
         return InteractionResult.SUCCESS;
