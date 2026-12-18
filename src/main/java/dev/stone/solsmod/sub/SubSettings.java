@@ -67,6 +67,11 @@ public final class SubSettings {
         context = before;
     }
 
+    /** The sub server whose own settings apply right now, or null for the server's. */
+    public static String ownSettingsHere() {
+        return current() != null ? context : null;
+    }
+
     public static boolean hasOwn(String sub) {
         return OWN.containsKey(sub);
     }
@@ -79,9 +84,18 @@ public final class SubSettings {
         ServerLifecycleEvents.SERVER_STARTED.register(s -> {
             server = s;
             OWN.clear();
-            for (String name : SubServers.names()) {
-                if (Files.exists(file(s, name))) {
-                    load(name);
+            // every sub server settings file there is (the sub servers themselves may not be loaded yet at this point)
+            Path dir = file(s, "x").getParent();
+            if (Files.isDirectory(dir)) {
+                try (var files = Files.list(dir)) {
+                    for (Path f : files.toList()) {
+                        String n = f.getFileName().toString();
+                        if (n.endsWith(".json") && n.matches("[a-z0-9_]{1,32}\\.json")) {
+                            load(n.substring(0, n.length() - 5));
+                        }
+                    }
+                } catch (Exception e) {
+                    SolsMod.LOGGER.warn("[sub settings] Couldn't read sub server settings: {}", e.toString());
                 }
             }
         });

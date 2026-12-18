@@ -122,10 +122,21 @@ public final class SolsCommands {
 
     private static Command<CommandSourceStack> show(String name, Supplier<String> value) {
         return ctx -> {
-            String v = value.get();
+            String before = dev.stone.solsmod.sub.SubSettings.enter(((CommandSourceStack) ctx.getSource()).getLevel());
+            String v;
+            try {
+                v = value.get();
+                String sub = dev.stone.solsmod.sub.SubSettings.ownSettingsHere();
+                if (sub != null) {
+                    v = v + " (sub server " + sub + "'s own settings)";
+                }
+            } finally {
+                dev.stone.solsmod.sub.SubSettings.restore(before);
+            }
+            String shown = v;
             ((CommandSourceStack)ctx.getSource())
                 .sendSuccess(
-                    () -> Component.literal(name + ": ").withStyle(ChatFormatting.GOLD).append(Component.literal(v).withStyle(ChatFormatting.WHITE)), false
+                    () -> Component.literal(name + ": ").withStyle(ChatFormatting.GOLD).append(Component.literal(shown).withStyle(ChatFormatting.WHITE)), false
                 );
             return 1;
         };
@@ -160,7 +171,25 @@ public final class SolsCommands {
                         suggestions.forEach(builder::suggest);
                         return builder.buildFuture();
                     }).executes(
-                        ctx -> OrbitalStrikeCommands.applyOsSetting((CommandSourceStack)ctx.getSource(), name, StringArgumentType.getString(ctx, "value"))
+                        ctx -> {
+                            // the settings of where it's run from: a sub server with its own settings, or the server's
+                            String before = dev.stone.solsmod.sub.SubSettings.enter(ctx.getSource().getLevel());
+                            int r;
+                            String sub;
+                            try {
+                                r = OrbitalStrikeCommands.applyOsSetting((CommandSourceStack)ctx.getSource(), name, StringArgumentType.getString(ctx, "value"));
+                                sub = dev.stone.solsmod.sub.SubSettings.ownSettingsHere();
+                            } finally {
+                                dev.stone.solsmod.sub.SubSettings.restore(before);
+                            }
+                            if (sub != null) {
+                                // say where it changed: a sub server with its own settings keeps them apart from the server's
+                                String only = sub;
+                                ctx.getSource().sendSuccess(() -> Component.literal("(changed for the sub server " + only
+                                    + " only, it has its own settings. /solsmod-sub settings " + only + " shared makes it use the server's)").withStyle(ChatFormatting.GRAY), false);
+                            }
+                            return r;
+                        }
                     ))
             )
         );

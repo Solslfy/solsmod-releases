@@ -76,11 +76,11 @@ final class Homes {
             all.put(id.toString(), l);
         });
         into.put("player_homes", all);
-        into.putBoolean("homes", sub.homesOn);
+        into.putBoolean("homes_enabled", sub.homesOn); // not "homes": that's everyone's first-join RTP spawn spots
     }
 
     static void load(SubServers.Sub sub, CompoundTag from) {
-        sub.homesOn = from.getBooleanOr("homes", false);
+        sub.homesOn = from.getBooleanOr("homes_enabled", from.get("homes") instanceof net.minecraft.nbt.ByteTag b && b.byteValue() != 0);
         CompoundTag all = from.getCompoundOrEmpty("player_homes");
         for (String k : all.keySet()) {
             List<Home> list = new ArrayList<>();
