@@ -92,6 +92,7 @@ public class OrbitalStrikeConfig {
     private boolean pearlDropRodCount = true;
     private boolean pearlDropFreshNpcs = false;
     private boolean npcTabList = false;
+    private boolean clearLava = true;
     private boolean foxKeepSwords = true;
     private String npcBehavior = "idle";
     private boolean deathSoundEnabled = true;
@@ -155,6 +156,7 @@ public class OrbitalStrikeConfig {
                     this.pearlDropRodCount = data.pearl_drop_rod_count;
                     this.pearlDropFreshNpcs = data.pearl_drop_fresh_npcs;
                     this.npcTabList = data.npc_tab_list;
+                    this.clearLava = data.clear_lava;
                     this.foxKeepSwords = data.fox_keep_swords;
                     this.npcBehavior = List.of("idle", "walk", "fight", "chungie", "wedge", "life").contains(data.npc_behavior) ? data.npc_behavior : "idle";
                     this.deathSoundEnabled = data.death_sound_enabled;
@@ -270,6 +272,7 @@ public class OrbitalStrikeConfig {
             data.pearl_drop_rod_count = this.pearlDropRodCount;
             data.pearl_drop_fresh_npcs = this.pearlDropFreshNpcs;
             data.npc_tab_list = this.npcTabList;
+            data.clear_lava = this.clearLava;
             data.fox_keep_swords = this.foxKeepSwords;
             data.npc_behavior = this.npcBehavior;
             data.death_sound_enabled = this.deathSoundEnabled;
@@ -383,6 +386,7 @@ public class OrbitalStrikeConfig {
         this.pearlDropRodCount = true;
         this.pearlDropFreshNpcs = false;
         this.npcTabList = false;
+        this.clearLava = true;
         this.foxKeepSwords = true;
         this.npcBehavior = "idle";
         this.deathSoundEnabled = true;
@@ -648,6 +652,14 @@ public class OrbitalStrikeConfig {
 
     public void setNpcTabList(boolean on) {
         this.npcTabList = on;
+    }
+
+    public boolean isClearLava() {
+        return this.clearLava;
+    }
+
+    public void setClearLava(boolean on) {
+        this.clearLava = on;
     }
 
     public boolean isPearlDropFreshNpcs() {
@@ -955,6 +967,7 @@ public class OrbitalStrikeConfig {
         public boolean pearl_drop_rod_count = true;
         public boolean pearl_drop_fresh_npcs = false;
         public boolean npc_tab_list = false;
+        public boolean clear_lava = true;
         public boolean fox_keep_swords = true;
         public String npc_behavior = "idle";
         public boolean death_sound_enabled = true;
