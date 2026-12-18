@@ -20,7 +20,30 @@ public class OrbitalStrikeWemmbuMod implements ModInitializer {
     private static final Map<UUID, Boolean> fishingRodCastState = new HashMap<>();
     private static final Map<UUID, Long> creativeModeTimestamps = new HashMap<>();
     private static OrbitalStrikeConfig config;
-    public static final Timer DELAYS = new Timer("Solsmod-delays", true);
+    /** Delayed actions. Each remembers the sub server it was started in, so its settings still apply when it fires. */
+    public static final Timer DELAYS = new Timer("Solsmod-delays", true) {
+        @Override
+        public void schedule(java.util.TimerTask task, long delay) {
+            String group = dev.stone.solsmod.sub.SubSettings.currentGroup();
+            super.schedule(new java.util.TimerTask() {
+                @Override
+                public void run() {
+                    dev.stone.solsmod.sub.SubSettings.CARRY.set(group);
+                    try {
+                        task.run();
+                    } finally {
+                        dev.stone.solsmod.sub.SubSettings.CARRY.remove();
+                    }
+                }
+
+                @Override
+                public boolean cancel() {
+                    task.cancel();
+                    return super.cancel();
+                }
+            }, delay);
+        }
+    };
 
     @Override
     public void onInitialize() {

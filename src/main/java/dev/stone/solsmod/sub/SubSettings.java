@@ -26,9 +26,34 @@ public final class SubSettings {
     private static String context;
     private static MinecraftServer server;
 
+    /** Carried from where a delayed action was started (an orbital strike's timer, say) to where it runs. */
+    public static final ThreadLocal<String> CARRY = new ThreadLocal<>();
+
     /** The settings for what's being worked on right now, or null for the server's own. */
     public static OrbitalStrikeConfig current() {
-        return context == null ? null : OWN.get(context);
+        // only the server thread works inside a sub server; anything else (web requests, timers) uses the server's
+        if (context == null || server == null || !server.isSameThread()) {
+            return null;
+        }
+        return OWN.get(context);
+    }
+
+    /** Which sub server's settings apply right now (null = the server's), for handing on to a delayed action. */
+    public static String currentGroup() {
+        return server != null && server.isSameThread() ? context : null;
+    }
+
+    /** Runs `r` with a sub server's settings, then puts back what was there. */
+    public static Runnable within(String group, Runnable r) {
+        return () -> {
+            String before = context;
+            context = group;
+            try {
+                r.run();
+            } finally {
+                context = before;
+            }
+        };
     }
 
     /** Settings for the group this level belongs to from now on (null = the server's). Returns the one before. */
