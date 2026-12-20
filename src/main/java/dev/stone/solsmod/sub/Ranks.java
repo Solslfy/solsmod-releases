@@ -428,6 +428,70 @@ public final class Ranks {
         return !SET.containsValue(Rank.OWNER) && s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
 
+    /** Can this player make and change ranks (the rank menu checks this on every click)? */
+    static boolean canEdit(ServerPlayer p) {
+        return server != null && owner(p.createCommandSourceStack());
+    }
+
+    /** Every rank, the way the tab list orders them: highest layer first (ties keep Owner, OP, Builder, then made ranks). */
+    static List<Custom> ordered() {
+        List<Custom> all = new java.util.ArrayList<>();
+        all.add(BUILTIN.get(Rank.OWNER));
+        all.add(BUILTIN.get(Rank.OP));
+        all.add(BUILTIN.get(Rank.BUILDER));
+        all.addAll(CUSTOM.values());
+        all.sort((a, b) -> Integer.compare(b.layer, a.layer));
+        return all;
+    }
+
+    /** Gives the ranks layers in this order (first = top of the tab list), saves and re-sends everyone's tab order. */
+    static void reorder(List<Custom> order) {
+        for (int i = 0; i < order.size(); i++) {
+            order.get(i).layer = Math.min(999, (order.size() - i) * 10);
+        }
+        changed();
+    }
+
+    /** Saves the ranks and re-sends everyone's tag, color and tab order now. */
+    static void changed() {
+        save();
+        SHOWN.clear();
+        refresh();
+    }
+
+    /** Names of the players who have this rank (OP: everyone opped). */
+    static List<String> members(Custom r) {
+        if (server == null) {
+            return List.of();
+        }
+        if (r == BUILTIN.get(Rank.OP)) {
+            return java.util.Arrays.stream(server.getPlayerList().getOpNames()).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        }
+        List<UUID> ids = new java.util.ArrayList<>();
+        if (builtin(r)) {
+            Rank want = r == BUILTIN.get(Rank.OWNER) ? Rank.OWNER : Rank.BUILDER;
+            SET.forEach((id, rank) -> {
+                if (rank == want) {
+                    ids.add(id);
+                }
+            });
+        } else {
+            CUSTOM_SET.forEach((id, rank) -> {
+                if (rank.equals(r.id)) {
+                    ids.add(id);
+                }
+            });
+        }
+        List<String> names = new java.util.ArrayList<>();
+        for (UUID id : ids) {
+            ServerPlayer online = server.getPlayerList().getPlayer(id);
+            names.add(online != null ? online.getGameProfile().name()
+                : server.services().nameToIdCache().get(id).map(NameAndId::name).orElse(id.toString().substring(0, 8)));
+        }
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        return names;
+    }
+
     /** Says why when someone who isn't the Owner tries to make or change a rank. */
     private static boolean notOwner(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c) {
         if (owner(c.getSource())) {
@@ -443,7 +507,7 @@ public final class Ranks {
         }
         String id = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
         ChatFormatting col = colorByName(colorName);
-        if (!id.matches("[a-z0-9_]{1,16}") || List.of("owner", "op", "builder", "none", "create", "delete", "list", "edit").contains(id)) {
+        if (!id.matches("[a-z0-9_]{1,16}") || List.of("owner", "op", "builder", "none", "create", "delete", "list", "edit", "order").contains(id)) {
             c.getSource().sendFailure(Component.literal("A rank name is 1 to 16 letters, numbers or _ (and not a built-in rank)"));
             return 0;
         }
@@ -497,11 +561,11 @@ public final class Ranks {
         return r;
     }
 
-    private static boolean builtin(Custom r) {
+    static boolean builtin(Custom r) {
         return BUILTIN.containsValue(r);
     }
 
-    private static String describe(Custom r) {
+    static String describe(Custom r) {
         return "[" + r.tag + "] " + r.id + ": " + r.color.name().toLowerCase(java.util.Locale.ROOT) + (r.bold ? ", bold" : "") + ", layer " + r.layer
             + (builtin(r) ? "" : r.perms.isEmpty() ? ", no extra permissions" : ", can " + String.join(", ", r.perms.stream().map(pm -> pm.what).toList()));
     }
@@ -534,6 +598,18 @@ public final class Ranks {
                     }
                     return ok(c, "Deleted the rank " + r.id + " (everyone who had it has no rank now)");
                 })))
+            .then(Commands.literal("order").executes(c -> {
+                ServerPlayer p = c.getSource().getPlayer();
+                if (p == null) {
+                    c.getSource().sendFailure(Component.literal("Open the rank menu in game (/solsmod-rank list shows the order here)"));
+                    return 0;
+                }
+                if (notOwner(c)) {
+                    return 0;
+                }
+                RankMenu.open(p);
+                return 1;
+            }))
             .then(Commands.literal("list").executes(c -> {
                 StringBuilder sb = new StringBuilder("Ranks (highest layer first in the tab list):");
                 sb.append("\n ").append(describe(BUILTIN.get(Rank.OWNER))).append(" (everything)");
