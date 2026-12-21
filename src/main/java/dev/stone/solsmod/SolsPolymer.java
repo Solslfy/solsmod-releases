@@ -137,6 +137,9 @@ public final class SolsPolymer {
     private static final int PROTOCOL = 1;
     private static String fingerprint;
 
+    /** Registries clients never see (chunk ticket types), so their entries don't make a client "different". */
+    private static final Set<String> SERVER_ONLY_REGISTRIES = Set.of("minecraft:ticket_type");
+
     /**
      * A hash of every Solsmod entry in every game registry (blocks with all their block states, items, block entity
      * types, menus, sounds and the rest). Two versions with the same fingerprint have the same blocks and items, so a
@@ -148,6 +151,9 @@ public final class SolsPolymer {
             lines.add("protocol " + PROTOCOL);
             for (var reg : net.minecraft.core.registries.BuiltInRegistries.REGISTRY) {
                 String regName = reg.key().identifier().toString();
+                if (SERVER_ONLY_REGISTRIES.contains(regName)) {
+                    continue;
+                }
                 for (Identifier id : reg.keySet()) {
                     if (!ours(id)) {
                         continue;

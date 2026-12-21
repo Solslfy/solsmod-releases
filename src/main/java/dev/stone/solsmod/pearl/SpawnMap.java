@@ -28,6 +28,19 @@ public final class SpawnMap {
     /** How far from the Pearl Drop block the map can be looked at / picked. */
     public static final int RANGE = 1024;
     public static final int MAX_SPOTS = 4096;
+    /** Tiles one player can have loading at once (the map asks for 8); more wait in line, so the server keeps up. */
+    static final int MAX_LOADING = 16;
+    /** Tiles each player has loading right now (server thread only). */
+    private static final java.util.Map<java.util.UUID, Integer> LOADING = new java.util.HashMap<>();
+    /** Tiles each player asked for while MAX_LOADING were loading (server thread only). */
+    private static final java.util.Map<java.util.UUID, java.util.LinkedHashMap<Long, ServerLevel>> WAITING = new java.util.HashMap<>();
+    /**
+     * Keeps a map tile's chunks loading until its colours are read: loading only (nothing ticks), not saved, and
+     * gone after 5 minutes even if something goes wrong.
+     */
+    private static final net.minecraft.server.level.TicketType TICKET = net.minecraft.core.Registry.register(
+        net.minecraft.core.registries.BuiltInRegistries.TICKET_TYPE, Identifier.fromNamespaceAndPath("solsmod", "spawn_map"),
+        new net.minecraft.server.level.TicketType(6000L, net.minecraft.server.level.TicketType.FLAG_LOADING));
 
     public static long pack(int x, int z) {
         return ((long) x << 32) | (z & 0xFFFFFFFFL);
@@ -102,6 +115,14 @@ public final class SpawnMap {
                 || Math.floorMod(p.x0(), TILE) != 0 || Math.floorMod(p.z0(), TILE) != 0) {
                 return;
             }
+            if (LOADING.getOrDefault(ctx.player().getUUID(), 0) >= MAX_LOADING) {
+                // the whole range is about 1100 tiles, so this only stops a broken client
+                var line = WAITING.computeIfAbsent(ctx.player().getUUID(), k -> new java.util.LinkedHashMap<>());
+                if (line.size() < 2048) {
+                    line.putIfAbsent(pack(p.x0(), p.z0()), (ServerLevel) be.getLevel());
+                }
+                return;
+            }
             sendTile(ctx.player(), (ServerLevel) be.getLevel(), p.x0(), p.z0());
         });
         ServerPlayNetworking.registerGlobalReceiver(Save.TYPE, (p, ctx) -> {
@@ -142,28 +163,55 @@ public final class SpawnMap {
 
     // ------------------------------------------------------------------ colours
 
-    /** Loads (or generates) the tile's chunks off the main thread, then sends its colours. */
+    /**
+     * Loads (or generates) the tile's chunks without waiting for them, then sends its colours. Each chunk gets a
+     * load-only ticket (no mobs or redstone run there) that's taken off once the colours are read.
+     */
     private static void sendTile(ServerPlayer player, ServerLevel level, int x0, int z0) {
+        java.util.UUID id = player.getUUID();
+        LOADING.merge(id, 1, Integer::sum);
         java.util.Map<Long, java.util.concurrent.CompletableFuture<?>> futures = new java.util.LinkedHashMap<>();
         for (int cx = x0 >> 4; cx <= (x0 + TILE - 1) >> 4; cx++) {
             for (int cz = z0 >> 4; cz <= (z0 + TILE - 1) >> 4; cz++) {
                 futures.put(net.minecraft.world.level.ChunkPos.pack(cx, cz),
-                    level.getChunkSource().getChunkFuture(cx, cz, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true));
+                    level.getChunkSource().addTicketAndLoadWithRadius(TICKET, new net.minecraft.world.level.ChunkPos(cx, cz), 0));
             }
         }
         java.util.concurrent.CompletableFuture.allOf(futures.values().toArray(new java.util.concurrent.CompletableFuture[0]))
-            .thenRunAsync(() -> {
+            .handleAsync((done, error) -> {
+                LOADING.computeIfPresent(id, (k, n) -> n > 1 ? n - 1 : null);
                 java.util.Map<Long, net.minecraft.world.level.chunk.ChunkAccess> chunks = new java.util.HashMap<>();
                 futures.forEach((k, f) -> {
-                    Object r = f.join();
-                    if (r instanceof net.minecraft.server.level.ChunkResult<?> res && res.orElse(null) instanceof net.minecraft.world.level.chunk.ChunkAccess c) {
+                    // a chunk that failed to load stays black instead of losing the whole tile
+                    Object r = f.isCompletedExceptionally() ? null : f.join();
+                    // the ticket's future holds the list of chunks it loaded (just this one, radius 0)
+                    if (r instanceof net.minecraft.server.level.ChunkResult<?> res && res.orElse(null) instanceof List<?> list
+                        && !list.isEmpty() && list.get(0) instanceof net.minecraft.world.level.chunk.ChunkAccess c) {
                         chunks.put(k, c);
                     }
                 });
-                if (!player.hasDisconnected()) {
-                    ServerPlayNetworking.send(player, new Tile(x0, z0, colors(level, chunks, x0, z0)));
+                try {
+                    if (!player.hasDisconnected()) {
+                        ServerPlayNetworking.send(player, new Tile(x0, z0, colors(level, chunks, x0, z0)));
+                    }
+                } finally {
+                    futures.keySet().forEach(k -> level.getChunkSource().removeTicketWithRadius(TICKET, net.minecraft.world.level.ChunkPos.unpack(k), 0));
+                    startWaiting(level.getServer(), id);
                 }
+                return null;
             }, level.getServer());
+    }
+
+    /** Starts the next tile the player has waiting, if they're still online. */
+    private static void startWaiting(net.minecraft.server.MinecraftServer server, java.util.UUID id) {
+        var line = WAITING.get(id);
+        ServerPlayer player = server.getPlayerList().getPlayer(id);
+        if (line == null || player == null || line.isEmpty()) {
+            WAITING.remove(id);
+            return;
+        }
+        var next = line.pollFirstEntry();
+        sendTile(player, next.getValue(), x(next.getKey()), z(next.getKey()));
     }
 
     /** Map colours like a vanilla map: the top block's map colour, shaded by the height difference to the north. */
