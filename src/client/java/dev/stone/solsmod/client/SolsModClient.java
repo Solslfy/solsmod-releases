@@ -59,6 +59,15 @@ public class SolsModClient implements ClientModInitializer {
                 net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(net.minecraft.client.gui.components.Button.builder(
                     net.minecraft.network.chat.Component.literal("Change Skin"), b -> mc.gui.setScreen(new dev.stone.solsmod.client.skin.SkinScreen(screen)))
                     .bounds(4, 4, 90, 20).build());
+                // the highlight starts on Disconnect
+                for (Object n : net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).toArray()) {
+                    if (n instanceof net.minecraft.client.gui.components.AbstractWidget w2
+                        && w2.getMessage().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc
+                        && (tc.getKey().equals("menu.disconnect") || tc.getKey().equals("menu.returnToMenu"))) {
+                        screen.setFocused(w2);
+                        break;
+                    }
+                }
             }
         });
         ClientPlayNetworking.registerGlobalReceiver(dev.stone.solsmod.sub.WorldTransfer.Ask.TYPE,
