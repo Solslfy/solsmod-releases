@@ -48,7 +48,8 @@ public final class PortalDrop {
     private static final int MAP_DISTANCE = 28;
     private static final int MAP_HEIGHT = 20;
     private static final int MAX_PORTALS = 30;
-    private static final int SPIT_EVERY = 4; // ticks between people from the same portal
+    private static final int MIN_FLIGHT = 18;
+    private static final int MAX_FLIGHT = 70;
     private static final int VANISH_AFTER = 10; // ticks after the last one comes out (half a second)
     private static final int OPEN_DELAY = 40; // ticks a portal swirls after opening before the first one comes out
     private static final List<Run> RUNS = new ArrayList<>();
@@ -104,12 +105,10 @@ public final class PortalDrop {
         if (spots.isEmpty()) {
             spots.add(target.above(3));
         }
-        // like the Portal Cannon: the portals open one after another (over up to a second), each one swirls for
-        // a moment, then people start coming out (about 2 seconds after using the rod for the first one)
-        int span = Math.min(20, 3 * (spots.size() - 1));
-        for (int i = 0; i < spots.size(); i++) {
-            Plan plan = new Plan(spots.get(i), rnd.nextBoolean() ? Axis.X : Axis.Z, spots.size() == 1 ? 0 : i * span / (spots.size() - 1));
-            run.plans.add(plan);
+        // every portal opens at once, swirls for a moment, then everyone comes out together
+        // (about 2 seconds after using the rod)
+        for (BlockPos spot : spots) {
+            run.plans.add(new Plan(spot, rnd.nextBoolean() ? Axis.X : Axis.Z, 0));
         }
         for (int i = 0; i < targets.size(); i++) {
             run.plans.get(i % run.plans.size()).queue.add(targets.get(i));
@@ -120,7 +119,11 @@ public final class PortalDrop {
             List<Long> order = new ArrayList<>(picked);
             java.util.Collections.shuffle(order, new java.util.Random(targets.size() * 31L + picked.size()));
             for (int i = 0; i < targets.size(); i++) {
-                run.dest.put(targets.get(i), order.get(i % order.size()));
+                long goal = order.get(i % order.size());
+                run.dest.put(targets.get(i), goal);
+                // one flight time for everyone (the farthest one's), so they all land together
+                BlockPos from = run.plans.get(i % run.plans.size()).spot;
+                run.flight = Math.max(run.flight, flightTicks(Math.hypot(SpawnMap.x(goal) + 0.5 - from.getX(), SpawnMap.z(goal) + 0.5 - from.getZ())));
             }
         }
         dev.stone.solsmod.SolsMod.LOGGER.info("Portal drop: {} portals for {} NPCs/players", run.plans.size(), targets.size());
@@ -158,12 +161,13 @@ public final class PortalDrop {
                     continue;
                 }
                 busy = true;
-                if (p.wait > SPIT_EVERY && p.wait % 4 == 0) { // swirling before anyone comes out
+                if (p.wait % 4 == 0) { // swirling before anyone comes out
                     run.level.sendParticles(ParticleTypes.PORTAL, p.center.x, p.center.y, p.center.z, 25, 0.6, 1.2, 0.6, 0.8);
                 }
                 if (--p.wait <= 0) {
-                    p.wait = SPIT_EVERY;
-                    run.spit(p, p.queue.poll());
+                    while (!p.queue.isEmpty()) {
+                        run.spit(p, p.queue.poll());
+                    }
                 }
             }
             if (busy) {
@@ -213,6 +217,8 @@ public final class PortalDrop {
         /** Where each one should land (spawn map), or nothing. */
         final Map<PearlDrop.Target, Long> dest = new java.util.IdentityHashMap<>();
         BlockPos fallback;
+        /** Spawn map: ticks everyone spends in the air, so they all land on the same tick. */
+        int flight = MIN_FLIGHT;
         int age;
         /** Every block we changed, with what was there before (put back when the portals vanish). */
         final Map<BlockPos, BlockState> before = new LinkedHashMap<>();
@@ -329,16 +335,16 @@ public final class PortalDrop {
             RandomSource rnd = this.level.getRandom();
             double side = rnd.nextBoolean() ? 1.0 : -1.0;
             double across = (rnd.nextDouble() - 0.5) * 1.2;
-            double y = p.center.y + (rnd.nextDouble() - 0.5);
+            double y = p.center.y; // same height and lift for everyone, so they land together
             double out = 1.3 * side; // start just outside the portal plane so nobody gets pulled through it
             double speedOut = (0.55 + rnd.nextDouble() * 0.4) * side;
             double speedAcross = (rnd.nextDouble() - 0.5) * 0.4;
-            double up = 0.55 + rnd.nextDouble() * 0.3;
+            double up = 0.7;
             Vec3 pos = p.axis == Axis.X ? new Vec3(p.center.x + across, y, p.center.z + out) : new Vec3(p.center.x + out, y, p.center.z + across);
             Vec3 vel = p.axis == Axis.X ? new Vec3(speedAcross, up, speedOut) : new Vec3(speedOut, up, speedAcross);
             Long goal = this.dest.get(who);
             if (goal != null) {
-                vel = arcTo(this.level, pos, goal);
+                vel = arcTo(this.level, pos, goal, this.flight);
             }
             final Long dest = goal;
             float yaw = (float) (Math.toDegrees(Math.atan2(-vel.x, vel.z)));
@@ -372,15 +378,13 @@ public final class PortalDrop {
             }
         }
 
-        /** The launch speed that lands a falling living entity (gravity 0.08, air drag) on that block. */
-        static Vec3 arcTo(ServerLevel level, Vec3 from, long spot) {
+        /** The launch speed that lands a falling living entity (gravity 0.08, air drag) on that block after that many ticks. */
+        static Vec3 arcTo(ServerLevel level, Vec3 from, long spot, int ticks) {
             int x = SpawnMap.x(spot);
             int z = SpawnMap.z(spot);
             double tx = x + 0.5;
             double tz = z + 0.5;
             double ty = SpawnMap.height(level, x, z);
-            double dist = Math.hypot(tx - from.x, tz - from.z);
-            int ticks = (int) Math.max(18, Math.min(70, 14 + dist * 1.1));
             double a = 0;
             double b = 0;
             double h = 0;
@@ -419,6 +423,11 @@ public final class PortalDrop {
                 SAFE.merge(id, safeUntil, Math::max);
             }
         }
+    }
+
+    /** How long a flight of that many blocks takes (ticks), so far ones arc higher instead of shooting flat. */
+    static int flightTicks(double dist) {
+        return (int) Math.max(MIN_FLIGHT, Math.min(MAX_FLIGHT, 14 + dist * 1.1));
     }
 
     /** NpcBrain: true while this NPC is still flying out of a portal (it lands, then the tag goes away). */
