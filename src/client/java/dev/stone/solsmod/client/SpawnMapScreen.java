@@ -2,12 +2,16 @@ package dev.stone.solsmod.client;
 
 import dev.stone.solsmod.pearl.SpawnMap;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -15,20 +19,39 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.Util;
 import org.lwjgl.glfw.GLFW;
 
 /**
  * The Pearl Drop's spawn map: a top-down map of the world around the Pearl Drop. Left click / drag paints spawn
  * spots, right click / drag erases, scroll zooms, middle drag (or WASD / arrow keys) moves the map.
+ *
+ * <p>Each 64x64 tile is drawn from its own texture (terrain with the picked spots on top), redrawn only when its
+ * colours arrive or its spots change, so a zoomed-out map costs a few hundred draws a frame, not one per block.
  */
 public class SpawnMapScreen extends Screen {
-    private static final int PICKED = 0xC0FF40FF;
+    /** A picked block: the old see-through pink (0xC0FF40FF) as it looked over the map's dark background. */
+    private static final int PICKED = 0xFFC434C4;
+    private static final int LOADING = 0xFF202020;
+    private static final int OUTSIDE = 0xFF101010;
+    /** Tiles asked for at once (nearest the middle first), so zooming out doesn't flood the server. */
+    private static final int IN_FLIGHT = 8;
+    /** A tile that hasn't come back after this long is asked for again (new terrain can take a while to generate). */
+    private static final long RETRY_MS = 30000;
+    /** Tile textures redrawn per frame at most; the rest wait for the next frame. */
+    private static final int BAKES_PER_FRAME = 64;
+    private static int textureCounter;
     private static final int[] SCALES = {1, 2, 3, 4, 6, 8, 12, 16};
 
     private final BlockPos block;
     private final Set<Long> spots;
     private final Map<Long, int[]> tiles = new HashMap<>();
-    private final Set<Long> asked = new HashSet<>();
+    /** Tiles asked for and not back yet, with when they were asked. */
+    private final Map<Long, Long> asked = new HashMap<>();
+    private final Map<Long, TileTexture> textures = new HashMap<>();
+    /** Tiles whose texture needs redrawing (new colours or changed spots). */
+    private final Set<Long> dirty = new HashSet<>();
     private double cx;
     private double cz;
     private int scale = 3;
@@ -55,7 +78,13 @@ public class SpawnMapScreen extends Screen {
         for (int i = 0; i < c.length && i < tile.colors().size(); i++) {
             c[i] = tile.colors().get(i);
         }
-        this.tiles.put(SpawnMap.pack(tile.x0(), tile.z0()), c);
+        long key = SpawnMap.pack(tile.x0(), tile.z0());
+        this.tiles.put(key, c);
+        this.asked.remove(key);
+        this.dirty.add(key);
+    }
+
+    private record TileTexture(Identifier id, DynamicTexture texture) {
     }
 
     // ------------------------------------------------------------------ layout
@@ -99,7 +128,10 @@ public class SpawnMapScreen extends Screen {
         this.brushLabel = this.addRenderableWidget(Button.builder(Component.literal("Brush " + this.brush), b -> this.setBrush(this.brush % 9 + 1))
             .bounds(30, y, 56, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("+"), b -> this.setBrush(this.brush + 1)).bounds(88, y, 20, 20).build());
-        this.addRenderableWidget(Button.builder(Component.literal("Clear Spots"), b -> this.spots.clear()).bounds(Math.max(112, this.width / 2 - 150), y, 98, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("Clear Spots"), b -> {
+            this.spots.clear();
+            this.dirty.addAll(this.textures.keySet());
+        }).bounds(Math.max(112, this.width / 2 - 150), y, 98, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> this.onClose()).bounds(Math.max(112, this.width / 2 - 150) + 102, y, 98, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Save Spots"), b -> {
             ClientPlayNetworking.send(new SpawnMap.Save(this.block, new ArrayList<>(this.spots)));
@@ -114,14 +146,80 @@ public class SpawnMapScreen extends Screen {
         int tz = Math.floorDiv(z, SpawnMap.TILE) * SpawnMap.TILE;
         long key = SpawnMap.pack(tx, tz);
         int[] t = this.tiles.get(key);
-        if (t == null) {
-            if (Math.abs(tx + SpawnMap.TILE / 2 - this.block.getX()) <= SpawnMap.RANGE + SpawnMap.TILE
-                && Math.abs(tz + SpawnMap.TILE / 2 - this.block.getZ()) <= SpawnMap.RANGE + SpawnMap.TILE && this.asked.add(key)) {
-                ClientPlayNetworking.send(new SpawnMap.Request(this.block, tx, tz));
-            }
-            return 0xFF202020;
+        return t == null ? LOADING : t[(z - tz) * SpawnMap.TILE + (x - tx)];
+    }
+
+    private static long tileKey(int x, int z) {
+        return SpawnMap.pack(Math.floorDiv(x, SpawnMap.TILE) * SpawnMap.TILE, Math.floorDiv(z, SpawnMap.TILE) * SpawnMap.TILE);
+    }
+
+    /** Whether any of the tile at tx, tz is in the Pearl Drop's range (the server only sends those). */
+    private boolean tileInRange(int tx, int tz) {
+        return Math.abs(tx + SpawnMap.TILE / 2 - this.block.getX()) <= SpawnMap.RANGE + SpawnMap.TILE
+            && Math.abs(tz + SpawnMap.TILE / 2 - this.block.getZ()) <= SpawnMap.RANGE + SpawnMap.TILE;
+    }
+
+    /** Asks for the missing tiles in view, nearest the middle first, a few at a time. */
+    private void requestTiles(int tx0, int tx1, int tz0, int tz1) {
+        long now = Util.getMillis();
+        this.asked.values().removeIf(at -> now - at >= RETRY_MS);
+        int room = IN_FLIGHT - this.asked.size();
+        if (room <= 0) {
+            return;
         }
-        return t[(z - tz) * SpawnMap.TILE + (x - tx)];
+        List<Long> want = new ArrayList<>();
+        for (int tz = tz0; tz <= tz1; tz += SpawnMap.TILE) {
+            for (int tx = tx0; tx <= tx1; tx += SpawnMap.TILE) {
+                long key = SpawnMap.pack(tx, tz);
+                if (this.tileInRange(tx, tz) && !this.tiles.containsKey(key) && !this.asked.containsKey(key)) {
+                    want.add(key);
+                }
+            }
+        }
+        double half = SpawnMap.TILE / 2.0;
+        want.sort(Comparator.comparingDouble(k -> Math.hypot(SpawnMap.x(k) + half - this.cx, SpawnMap.z(k) + half - this.cz)));
+        for (int i = 0; i < want.size() && i < room; i++) {
+            long key = want.get(i);
+            ClientPlayNetworking.send(new SpawnMap.Request(this.block, SpawnMap.x(key), SpawnMap.z(key)));
+            this.asked.put(key, now);
+        }
+    }
+
+    /** The tile's texture, redrawn first if it changed; null if it has never been drawn and there's no time this frame. */
+    private Identifier tileTexture(long key, int tx, int tz, int[] budget) {
+        TileTexture tt = this.textures.get(key);
+        boolean fresh = tt == null;
+        if (!this.dirty.contains(key) && !fresh) {
+            return tt.id();
+        }
+        if (budget[0] <= 0) {
+            return fresh ? null : tt.id();
+        }
+        budget[0]--;
+        if (fresh) {
+            Identifier id = Identifier.fromNamespaceAndPath("solsmod", "spawn_map_" + textureCounter++);
+            tt = new TileTexture(id, new DynamicTexture(() -> "Solsmod spawn map", SpawnMap.TILE, SpawnMap.TILE, false));
+            this.minecraft.getTextureManager().register(id, tt.texture());
+            this.textures.put(key, tt);
+        }
+        var img = tt.texture().getPixels();
+        for (int dz = 0; dz < SpawnMap.TILE; dz++) {
+            for (int dx = 0; dx < SpawnMap.TILE; dx++) {
+                img.setPixel(dx, dz, this.shade(tx + dx, tz + dz));
+            }
+        }
+        tt.texture().upload();
+        this.dirty.remove(key);
+        return tt.id();
+    }
+
+    @Override
+    public void removed() {
+        for (TileTexture tt : this.textures.values()) {
+            this.minecraft.getTextureManager().release(tt.id());
+        }
+        this.textures.clear();
+        super.removed();
     }
 
     private boolean inRange(int x, int z) {
@@ -168,12 +266,14 @@ public class SpawnMapScreen extends Screen {
         if (!this.inRange(x, z)) {
             return;
         }
+        boolean changed;
         if (add) {
-            if (this.spots.size() < SpawnMap.MAX_SPOTS) {
-                this.spots.add(SpawnMap.pack(x, z));
-            }
+            changed = this.spots.size() < SpawnMap.MAX_SPOTS && this.spots.add(SpawnMap.pack(x, z));
         } else {
-            this.spots.remove(SpawnMap.pack(x, z));
+            changed = this.spots.remove(SpawnMap.pack(x, z));
+        }
+        if (changed) {
+            this.dirty.add(tileKey(x, z));
         }
     }
 
@@ -278,28 +378,31 @@ public class SpawnMapScreen extends Screen {
         int z1 = (int) Math.floor(this.blockZAt(b - 1));
         double originX = (l + r) / 2.0 - this.cx * s;
         double originZ = (t + b) / 2.0 - this.cz * s;
-        for (int z = z0; z <= z1; z++) {
-            int sy0 = Math.max(t, (int) Math.floor(originZ + z * s));
-            int sy1 = Math.min(b, (int) Math.floor(originZ + (z + 1) * s));
-            if (sy1 <= sy0) {
-                continue;
-            }
-            // one rectangle per run of same-coloured blocks in the row
-            int runStart = x0;
-            int runColor = this.shade(x0, z);
-            for (int x = x0 + 1; x <= x1 + 1; x++) {
-                int c = x <= x1 ? this.shade(x, z) : 0;
-                if (x > x1 || c != runColor) {
-                    int sx0 = Math.max(l, (int) Math.floor(originX + runStart * s));
-                    int sx1 = Math.min(r, (int) Math.floor(originX + x * s));
-                    if (sx1 > sx0) {
-                        g.fill(sx0, sy0, sx1, sy1, runColor);
-                    }
-                    runStart = x;
-                    runColor = c;
+        int tx0 = Math.floorDiv(x0, SpawnMap.TILE) * SpawnMap.TILE;
+        int tx1 = Math.floorDiv(x1, SpawnMap.TILE) * SpawnMap.TILE;
+        int tz0 = Math.floorDiv(z0, SpawnMap.TILE) * SpawnMap.TILE;
+        int tz1 = Math.floorDiv(z1, SpawnMap.TILE) * SpawnMap.TILE;
+        this.requestTiles(tx0, tx1, tz0, tz1);
+        // one textured square per 64x64 tile, cut to the map's frame
+        int size = SpawnMap.TILE * s;
+        int[] budget = {BAKES_PER_FRAME};
+        g.enableScissor(l, t, r, b);
+        for (int tz = tz0; tz <= tz1; tz += SpawnMap.TILE) {
+            for (int tx = tx0; tx <= tx1; tx += SpawnMap.TILE) {
+                if (!this.tileInRange(tx, tz)) {
+                    continue;
+                }
+                int sx = (int) Math.floor(originX + tx * s);
+                int sy = (int) Math.floor(originZ + tz * s);
+                Identifier id = this.tileTexture(SpawnMap.pack(tx, tz), tx, tz, budget);
+                if (id == null) {
+                    g.fill(sx, sy, sx + size, sy + size, LOADING);
+                } else {
+                    g.blit(RenderPipelines.GUI_TEXTURED, id, sx, sy, 0, 0, size, size, SpawnMap.TILE, SpawnMap.TILE, SpawnMap.TILE, SpawnMap.TILE);
                 }
             }
         }
+        g.disableScissor();
 
         // the Pearl Drop block
         int hx = (int) Math.floor(originX + this.block.getX() * s);
@@ -315,11 +418,11 @@ public class SpawnMapScreen extends Screen {
             int bz = (int) Math.floor(this.blockZAt(mouseY)) + lo;
             int ox = (int) Math.floor(originX + bx * s);
             int oz = (int) Math.floor(originZ + bz * s);
-            int size = this.brush * s;
+            int brushSize = this.brush * s;
             int x0b = Math.max(l, ox);
             int z0b = Math.max(t, oz);
-            int x1b = Math.min(r, ox + size);
-            int z1b = Math.min(b, oz + size);
+            int x1b = Math.min(r, ox + brushSize);
+            int z1b = Math.min(b, oz + brushSize);
             if (x1b > x0b && z1b > z0b) {
                 g.outline(x0b, z0b, x1b - x0b, z1b - z0b, 0xC0FFFFFF);
             }
@@ -340,7 +443,7 @@ public class SpawnMapScreen extends Screen {
 
     private int shade(int x, int z) {
         if (!this.inRange(x, z)) {
-            return 0xFF101010;
+            return OUTSIDE;
         }
         if (this.spots.contains(SpawnMap.pack(x, z))) {
             return PICKED;
