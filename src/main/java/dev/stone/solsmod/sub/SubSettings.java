@@ -38,6 +38,17 @@ public final class SubSettings {
         return OWN.get(context);
     }
 
+    /** The settings a sub server uses: its own, or the server's. */
+    static OrbitalStrikeConfig of(String sub) {
+        String before = context;
+        context = sub;
+        try {
+            return OrbitalStrikeWemmbuMod.getConfig();
+        } finally {
+            context = before;
+        }
+    }
+
     /** Which sub server's settings apply right now (null = the server's), for handing on to a delayed action. */
     public static String currentGroup() {
         return server != null && server.isSameThread() ? context : null;

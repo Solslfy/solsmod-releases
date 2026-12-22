@@ -195,6 +195,22 @@ public class PearlDropBlockEntity extends BlockEntity {
         PearlDrop.rememberCount(this);
     }
 
+    /** Unlinks up to `count` NPCs, the ones added last first (only those with this name, unless it's empty). Returns how many. */
+    public int removeNpcs(int count, String name) {
+        int removed = 0;
+        for (int i = this.npcs.size() - 1; i >= 0 && removed < count; i--) {
+            if (name.isEmpty() || this.npcs.get(i).name().equalsIgnoreCase(name)) {
+                this.npcs.remove(i);
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            this.setChanged();
+            PearlDrop.rememberCount(this);
+        }
+        return removed;
+    }
+
     @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);

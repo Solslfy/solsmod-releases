@@ -69,7 +69,13 @@ public class DeathBanHandler {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> lastSafeGround.remove(handler.getPlayer().getUUID()));
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
             if (entity instanceof ServerPlayer player) {
-                handlePlayerDeath(player, damageSource);
+                // the settings of the world they died in, also when something outside it killed them (/kill from the console)
+                String before = dev.stone.solsmod.sub.SubSettings.enter(player.level());
+                try {
+                    handlePlayerDeath(player, damageSource);
+                } finally {
+                    dev.stone.solsmod.sub.SubSettings.restore(before);
+                }
             }
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {

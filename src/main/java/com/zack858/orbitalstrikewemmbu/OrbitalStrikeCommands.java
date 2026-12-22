@@ -368,6 +368,12 @@ public class OrbitalStrikeCommands {
         return d.equals("-2") ? "Kick (no ban)" : config.formatBanDuration(d);
     }
 
+    /** Says so when a sub server's own settings are the ones shown or changed. */
+    private static String onlyHere() {
+        String sub = dev.stone.solsmod.sub.SubSettings.ownSettingsHere();
+        return sub == null ? "" : " (sub server " + sub + " only)";
+    }
+
     private static void registerDeathBanCommand(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(
             (LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)Commands.literal("deathban")
@@ -378,7 +384,7 @@ public class OrbitalStrikeCommands {
                                 ((CommandSourceStack)ctx.getSource())
                                     .sendSuccess(
                                         () -> Component.literal(
-                                                "Death ban: " + (config.isDeathBanEnabled() ? "ON" : "OFF") + " | Ban length: " + describeBanDuration(config)
+                                                "Death ban: " + (config.isDeathBanEnabled() ? "ON" : "OFF") + " | Ban length: " + describeBanDuration(config) + onlyHere()
                                             )
                                             .withStyle(ChatFormatting.GOLD),
                                         false
@@ -392,28 +398,43 @@ public class OrbitalStrikeCommands {
                                     ctx -> {
                                         ((CommandSourceStack)ctx.getSource())
                                             .sendSuccess(
-                                                () -> Component.literal("Ban length: " + describeBanDuration(OrbitalStrikeWemmbuMod.getConfig())), false
+                                                () -> Component.literal("Ban length: " + describeBanDuration(OrbitalStrikeWemmbuMod.getConfig()) + onlyHere()), false
                                             );
                                         return 1;
                                     }
                                 ))
                             .then(
                                 Commands.argument("value", StringArgumentType.word())
-                                    .suggests((ctx, builder) -> suggest(Arrays.asList("-2", "-1", "30m", "1h", "1d", "7d"), builder))
+                                    .suggests((ctx, builder) -> suggest(Arrays.asList("kick", "permanent", "30m", "1h", "1d", "7d"), builder))
                                     .executes(ctx -> {
                                         CommandSourceStack source = (CommandSourceStack)ctx.getSource();
                                         OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
                                         String duration = StringArgumentType.getString(ctx, "value").toLowerCase();
+                                        if (duration.equals("kick")) {
+                                            duration = "-2";
+                                        } else if (duration.equals("permanent")) {
+                                            duration = "-1";
+                                        }
+
                                         if (!duration.equals("-2") && !duration.equals("-1") && !duration.matches("\\d+[smhd]")) {
-                                            source.sendFailure(Component.literal("Invalid format! Use -2 (kick), -1 (permanent), or like 30m, 1h, 1d, 7d"));
+                                            source.sendFailure(Component.literal("Invalid format! Use kick, permanent, or like 30m, 1h, 1d, 7d"));
                                             return 0;
                                         } else {
                                             config.setBanDuration(duration);
                                             config.save();
                                             source.sendSuccess(
-                                                () -> Component.literal("Ban length set to: " + describeBanDuration(config)).withStyle(ChatFormatting.GREEN),
+                                                () -> Component.literal("Ban length set to: " + describeBanDuration(config) + onlyHere()).withStyle(ChatFormatting.GREEN),
                                                 true
                                             );
+                                            int back = dev.stone.solsmod.sub.SubServers.clearOldBans();
+                                            if (back > 0) {
+                                                source.sendSuccess(
+                                                    () -> Component.literal(back + (back == 1 ? " death ban" : " death bans") + " lifted: they can join again")
+                                                        .withStyle(ChatFormatting.GREEN),
+                                                    true
+                                                );
+                                            }
+
                                             return 1;
                                         }
                                     })
@@ -433,7 +454,7 @@ public class OrbitalStrikeCommands {
                                 boolean on = value.equalsIgnoreCase("true");
                                 config.setDeathBanEnabled(on);
                                 config.save();
-                                source.sendSuccess(() -> Component.literal("Death ban set to: " + on).withStyle(ChatFormatting.GREEN), true);
+                                source.sendSuccess(() -> Component.literal("Death ban set to: " + on + onlyHere()).withStyle(ChatFormatting.GREEN), true);
                                 return 1;
                             }
                         })

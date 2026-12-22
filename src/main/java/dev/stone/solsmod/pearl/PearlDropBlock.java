@@ -81,6 +81,11 @@ public class PearlDropBlock extends Block implements EntityBlock {
                 sp.openMenu(new SimpleMenuProvider((id, inv, p) -> NpcGearMenu.create(id, inv, be), Component.literal("NPC Gear")));
                 return InteractionResult.SUCCESS_SERVER;
             }
+        } else if (stack.is(Items.CONCRETE.red())) {
+            this.removeNpcs(sp, be, stack);
+            // a vanilla player's game thinks it placed the block, so show them their items again
+            sp.containerMenu.sendAllDataToRemote();
+            return InteractionResult.SUCCESS_SERVER;
         } else if (!stack.is(Items.TOTEM_OF_UNDYING)) {
             return this.toggle(sp, be, pos);
         } else if (!EventDetectorMod.isOp(sp)) {
@@ -108,6 +113,25 @@ public class PearlDropBlock extends Block implements EntityBlock {
             );
             return InteractionResult.SUCCESS_SERVER;
         }
+    }
+
+    /** The totem the other way round: unlinks the NPCs added last, or the ones with the name of a renamed block. */
+    private void removeNpcs(ServerPlayer sp, PearlDropBlockEntity be, ItemStack stack) {
+        if (!EventDetectorMod.isOp(sp)) {
+            sp.sendOverlayMessage(Component.literal("Only ops can remove NPCs from a Pearl Drop").withStyle(ChatFormatting.RED));
+            return;
+        }
+        Component custom = stack.get(DataComponents.CUSTOM_NAME);
+        String name = custom != null ? custom.getString().trim() : "";
+        int removed = be.removeNpcs(OrbitalStrikeWemmbuMod.getConfig().getPearlDropNpcsPerClick(), name);
+        if (removed == 0) {
+            sp.sendOverlayMessage(Component.literal(name.isEmpty() ? "This Pearl Drop has no NPCs to remove" : "This Pearl Drop has no NPCs named " + name)
+                .withStyle(ChatFormatting.RED));
+            return;
+        }
+        sp.level().playSound(null, be.getBlockPos(), SoundEvents.ENDERMAN_TELEPORT, SoundSource.BLOCKS, 0.6F, 0.8F);
+        String who = name.isEmpty() ? (removed == 1 ? "1 NPC" : removed + " NPCs") : (removed == 1 ? "NPC " + name : removed + " NPCs named " + name);
+        sp.sendSystemMessage(Component.literal("Removed " + who + " from this Pearl Drop (" + be.linkedCount() + " linked)").withStyle(ChatFormatting.LIGHT_PURPLE));
     }
 
     @Override
