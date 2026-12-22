@@ -58,6 +58,11 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.HitResult.Type;
@@ -83,6 +88,10 @@ public final class PearlDrop {
     /** ...which is this far to the thrower's side of the drop, at least this high (higher for wide drops). */
     private static final double FAN_RUN = 13.5;
     private static final double FAN_RISE = 24.0;
+    /** With more than this part of the pearls blocked, the stream comes from straight above. */
+    private static final double MAX_BLOCKED = 0.1;
+    /** A pearl that stops this near its spot (a step, a slope) counts as there. */
+    private static final double CLOSE_ENOUGH = 3.0;
     /** The stream leaves over this long, so the drop lands as a wave. */
     private static final int STREAM_TICKS = 40;
     private static final int BEAM_TICKS = 30;
@@ -442,21 +451,28 @@ public final class PearlDrop {
             Vec3 along = start.lerp(new Vec3(cx, splitY, cz), f);
             WitherCannon.keepLoaded(level, (int) Math.floor(along.x), (int) Math.floor(along.z), 16.0, 300);
         }
-        if (!clear(level, start, split)) {
-            // a cliff or tower is in the way: come in from straight above instead
+        java.util.Random random = new java.util.Random();
+        Vec3[] aims = new Vec3[n];
+        Vec3[] jitter = new Vec3[n];
+        for (int i = 0; i < n; i++) {
+            aims[i] = new Vec3(txs[i], grounds[i], tzs[i]);
+            jitter[i] = new Vec3(random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5);
+        }
+        boolean[] reaches = reaches(level, start, split, jitter, aims);
+        if (blocked(reaches) > n * MAX_BLOCKED) {
+            // a cliff or tower is in the way: the stream comes in from straight above instead
             split = new Vec3(cx, splitY, cz);
             start = new Vec3(cx, startY, cz);
+            reaches = reaches(level, start, split, jitter, aims);
         }
-        java.util.Random random = new java.util.Random();
         List<ThrownEnderpearl> pearls = new ArrayList<>();
-        List<Vec3> aims = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            double tx = txs[i];
-            double tz = tzs[i];
+            // one that would still hit something on its way falls straight down onto its own spot: nothing is above that
+            Vec3 at = reaches[i] ? start : new Vec3(txs[i], startY, tzs[i]);
+            Vec3 beam = reaches[i] ? split.add(jitter[i]) : new Vec3(txs[i], splitY, tzs[i]);
             ThrownEnderpearl pearl = new ThrownEnderpearl(EntityTypes.ENDER_PEARL, level);
-            pearl.setPos(start.x, start.y, start.z);
-            Vec3 beam = split.add(random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5);
-            pearl.setDeltaMovement(velocity(start, beam, BEAM_TICKS));
+            pearl.setPos(at.x, at.y, at.z);
+            pearl.setDeltaMovement(velocity(at, beam, BEAM_TICKS));
             pearl.addTag("solsmod_pearl_drop");
             PearlDrop.Target who = targets.get(i);
             if (who.player() != null) {
@@ -473,7 +489,6 @@ public final class PearlDrop {
             }
 
             pearls.add(pearl);
-            aims.add(new Vec3(tx, grounds[i], tz));
         }
 
         List<Integer> turns = new ArrayList<>();
@@ -484,9 +499,9 @@ public final class PearlDrop {
         for (int i = 0; i < n; i++) {
             int wait = turns.get(i) * STREAM_TICKS / n;
             if (wait == 0) {
-                launch(level, pearls.get(i), aims.get(i));
+                launch(level, pearls.get(i), aims[i]);
             } else {
-                LATER.add(new Later(level, level.getGameTime() + wait, pearls.get(i), aims.get(i)));
+                LATER.add(new Later(level, level.getGameTime() + wait, pearls.get(i), aims[i]));
             }
         }
 
@@ -508,35 +523,54 @@ public final class PearlDrop {
         return new Vec3(0.0, 0.0, -1.0);
     }
 
-    /** Whether the beam (a few blocks thick) gets from one point to the other without hitting anything. */
-    private static boolean clear(ServerLevel level, Vec3 from, Vec3 to) {
-        // the pearls arc a little above and below the straight line, so the rays cover that too
-        for (Vec3 off : new Vec3[] {Vec3.ZERO, new Vec3(2, 0, 0), new Vec3(-2, 0, 0), new Vec3(0, 0, 2), new Vec3(0, 0, -2), new Vec3(0, -2, 0)}) {
-            for (double sag : new double[] {0.0, 1.0}) {
-                Vec3 last = from.add(off);
-                for (int k = 1; k <= 6; k++) {
-                    double f = k / 6.0;
-                    Vec3 next = from.lerp(to, f).add(off).add(0.0, sag * beamArc(from, to, f), 0.0);
-                    if (level.clip(new ClipContext(last, next, ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, CollisionContext.empty())).getType() != Type.MISS) {
-                        return false;
-                    }
-                    last = next;
-                }
+    /** For each pearl of a stream, whether it gets to its own spot. */
+    private static boolean[] reaches(ServerLevel level, Vec3 start, Vec3 split, Vec3[] jitter, Vec3[] aims) {
+        boolean[] reaches = new boolean[aims.length];
+        for (int i = 0; i < aims.length; i++) {
+            reaches[i] = reaches(level, start, split.add(jitter[i]), aims[i]);
+        }
+        return reaches;
+    }
+
+    private static int blocked(boolean[] reaches) {
+        int blocked = 0;
+        for (boolean r : reaches) {
+            if (!r) {
+                blocked++;
             }
+        }
+        return blocked;
+    }
+
+    /** Flies a pearl's whole way (beam and fan) tick by tick, as it will really move, to see if it stops short of its spot. */
+    private static boolean reaches(ServerLevel level, Vec3 start, Vec3 split, Vec3 aim) {
+        Vec3 pos = start;
+        Vec3 speed = velocity(start, split, BEAM_TICKS);
+        for (int t = 0; t < BEAM_TICKS + FAN_TICKS; t++) {
+            if (t == BEAM_TICKS) {
+                speed = velocity(pos, aim, FAN_TICKS);
+            }
+            speed = speed.add(0.0, -GRAVITY, 0.0).scale(DRAG);
+            Vec3 next = pos.add(speed);
+            HitResult hit = level.clip(new PastLeaves(pos, next));
+            if (hit.getType() != Type.MISS) {
+                return Math.hypot(hit.getLocation().x - aim.x, hit.getLocation().z - aim.z) <= CLOSE_ENOUGH;
+            }
+            pos = next;
         }
         return true;
     }
 
-    /** How far a pearl on the beam is above the straight line, this far (0 to 1) along it. */
-    private static double beamArc(Vec3 from, Vec3 to, double f) {
-        Vec3 v = velocity(from, to, BEAM_TICKS);
-        double sink = v.y;
-        double y = from.y;
-        for (int t = 0; t < Math.round(f * BEAM_TICKS); t++) {
-            sink = (sink - GRAVITY) * DRAG;
-            y += sink;
+    /** Looks for solid blocks but not leaves: spots are picked under them, so treetops are never in the way. */
+    private static final class PastLeaves extends ClipContext {
+        PastLeaves(Vec3 from, Vec3 to) {
+            super(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty());
         }
-        return y - (from.y + (to.y - from.y) * f);
+
+        @Override
+        public VoxelShape getBlockShape(BlockState state, BlockGetter level, BlockPos pos) {
+            return state.is(BlockTags.LEAVES) ? Shapes.empty() : super.getBlockShape(state, level, pos);
+        }
     }
 
     /** The speed that takes a thrown pearl from one point to another in this many ticks (with its gravity and drag). */
