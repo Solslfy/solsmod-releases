@@ -1,5 +1,6 @@
 package dev.stone.solsmod.servertest;
 
+import dev.stone.solsmod.pearl.SpawnMap;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
@@ -21,12 +22,15 @@ import net.minecraft.network.HashedStack;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
+import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ServerboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ServerboundPongPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.network.protocol.configuration.ClientConfigurationPacketListener;
 import net.minecraft.network.protocol.configuration.ClientboundFinishConfigurationPacket;
 import net.minecraft.network.protocol.configuration.ClientboundSelectKnownPacks;
@@ -83,6 +87,7 @@ public final class TestClient {
     private final ItemStack[] hotbar = new ItemStack[9];
     private final Set<Integer> itemEntities = new HashSet<>();
     private final Map<Integer, ItemStack> droppedItems = new HashMap<>();
+    private final Map<Long, List<Integer>> mapTiles = new HashMap<>();
     private int slot;
     /** The slot the server was last told about: like the real client, it's only told again when this changes. */
     private int sentSlot;
@@ -160,7 +165,18 @@ public final class TestClient {
         return this.droppedItems.values().stream().filter(s -> ItemStack.isSameItem(s, like)).mapToInt(ItemStack::getCount).sum();
     }
 
+    /** The colours the server sent for this tile of the spawn map since it was last asked for, or null. */
+    public synchronized List<Integer> mapTile(int x0, int z0) {
+        return this.mapTiles.get(SpawnMap.pack(x0, z0));
+    }
+
     // what the player does
+
+    /** Asks for a tile of the spawn map, with either of its packets. */
+    public synchronized void askMapTile(int x0, int z0, CustomPacketPayload ask) {
+        this.mapTiles.remove(SpawnMap.pack(x0, z0));
+        this.conn.send(new ServerboundCustomPayloadPacket(ask));
+    }
 
     public synchronized void selectSlot(int slot) {
         this.slot = slot;
@@ -282,6 +298,7 @@ public final class TestClient {
                     this.droppedItems.put(d.id(), s.copy());
                 }
             });
+            case ClientboundCustomPayloadPacket p when p.payload() instanceof SpawnMap.Tile t -> this.mapTiles.put(SpawnMap.pack(t.x0(), t.z0()), t.colors());
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);

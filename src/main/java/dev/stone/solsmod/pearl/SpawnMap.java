@@ -1,20 +1,46 @@
 package dev.stone.solsmod.pearl;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntBinaryOperator;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.ChatFormatting;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.util.SimpleBitStorage;
+import net.minecraft.util.Util;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.MapColor;
 
@@ -28,12 +54,23 @@ public final class SpawnMap {
     /** How far from the Pearl Drop block the map can be looked at / picked. */
     public static final int RANGE = 1024;
     public static final int MAX_SPOTS = 4096;
-    /** Tiles one player can have loading at once (the map asks for 8); more wait in line, so the server keeps up. */
-    static final int MAX_LOADING = 16;
-    /** Tiles each player has loading right now (server thread only). */
-    private static final java.util.Map<java.util.UUID, Integer> LOADING = new java.util.HashMap<>();
-    /** Tiles each player asked for while MAX_LOADING were loading (server thread only). */
-    private static final java.util.Map<java.util.UUID, java.util.LinkedHashMap<Long, ServerLevel>> WAITING = new java.util.HashMap<>();
+    /** Tiles read for one player at once; more wait in line, so other chunk loading isn't held up. */
+    private static final int READS = 4;
+    /** Tiles one player can have waiting: the whole range is about 1100, so this only stops a broken client. */
+    private static final int MAX_WAITING = 2048;
+    /** New terrain only starts generating while ticks are faster than this... */
+    private static final float BUSY_MS = 40.0F;
+    /** ...or this many ticks after the last tile, so a busy server still gets there. */
+    private static final int BUSY_WAIT_TICKS = 100;
+    /** A tile whose terrain takes longer than this is given up (the map asks again). */
+    private static final int GENERATE_SECONDS = 60;
+    /** What each player's map is waiting for (server thread only). */
+    private static final Map<UUID, Reads> READING = new HashMap<>();
+    /** Tiles waiting for new terrain, one at a time for the whole server (server thread only). */
+    private static final LinkedHashSet<NewTerrain> TO_GENERATE = new LinkedHashSet<>();
+    /** The tile whose terrain is generating now, or null. */
+    private static NewTerrain generating;
+    private static int sinceGenerated;
     /**
      * Keeps a map tile's chunks loading until its colours are read: loading only (nothing ticks), not saved, and
      * gone after 5 minutes even if something goes wrong.
@@ -68,7 +105,7 @@ public final class SpawnMap {
         }
     }
 
-    /** Server -> client: the colours of a 64x64 piece of the map (ARGB per block, row by row). */
+    /** Server -> client: the colours of a 64x64 piece of the map (ARGB per block, row by row); none = no terrain there yet. */
     public record Tile(int x0, int z0, List<Integer> colors) implements CustomPacketPayload {
         public static final Type<Tile> TYPE = new Type<>(Identifier.fromNamespaceAndPath("solsmod", "spawn_map_tile"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Tile> CODEC = StreamCodec.composite(
@@ -80,11 +117,26 @@ public final class SpawnMap {
         }
     }
 
-    /** Client -> server: send me the tile starting at x0, z0. */
+    /** Client -> server: send me the tile starting at x0, z0, however long it takes (Solsmod before 1.89.10). */
     public record Request(BlockPos block, int x0, int z0) implements CustomPacketPayload {
         public static final Type<Request> TYPE = new Type<>(Identifier.fromNamespaceAndPath("solsmod", "spawn_map_request"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC = StreamCodec.composite(
             BlockPos.STREAM_CODEC, Request::block, ByteBufCodecs.VAR_INT, Request::x0, ByteBufCodecs.VAR_INT, Request::z0, Request::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Client -> server: send me the tile starting at x0, z0. Without generate, a tile that has no terrain yet comes
+     * back at once with no colours, so the map can fill in everything explored first.
+     */
+    public record Ask(BlockPos block, int x0, int z0, boolean generate) implements CustomPacketPayload {
+        public static final Type<Ask> TYPE = new Type<>(Identifier.fromNamespaceAndPath("solsmod", "spawn_map_ask"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Ask> CODEC = StreamCodec.composite(
+            BlockPos.STREAM_CODEC, Ask::block, ByteBufCodecs.VAR_INT, Ask::x0, ByteBufCodecs.VAR_INT, Ask::z0, ByteBufCodecs.BOOL, Ask::generate, Ask::new);
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -108,22 +160,15 @@ public final class SpawnMap {
         PayloadTypeRegistry.clientboundPlay().register(Open.TYPE, Open.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Tile.TYPE, Tile.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Request.TYPE, Request.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Ask.TYPE, Ask.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Save.TYPE, Save.CODEC);
-        ServerPlayNetworking.registerGlobalReceiver(Request.TYPE, (p, ctx) -> {
-            PearlDropBlockEntity be = blockFor(ctx.player(), p.block());
-            if (be == null || Math.abs(p.x0() + TILE / 2 - p.block().getX()) > RANGE + TILE || Math.abs(p.z0() + TILE / 2 - p.block().getZ()) > RANGE + TILE
-                || Math.floorMod(p.x0(), TILE) != 0 || Math.floorMod(p.z0(), TILE) != 0) {
-                return;
-            }
-            if (LOADING.getOrDefault(ctx.player().getUUID(), 0) >= MAX_LOADING) {
-                // the whole range is about 1100 tiles, so this only stops a broken client
-                var line = WAITING.computeIfAbsent(ctx.player().getUUID(), k -> new java.util.LinkedHashMap<>());
-                if (line.size() < 2048) {
-                    line.putIfAbsent(pack(p.x0(), p.z0()), (ServerLevel) be.getLevel());
-                }
-                return;
-            }
-            sendTile(ctx.player(), (ServerLevel) be.getLevel(), p.x0(), p.z0());
+        ServerPlayNetworking.registerGlobalReceiver(Request.TYPE, (p, ctx) -> ask(ctx.player(), p.block(), p.x0(), p.z0(), true));
+        ServerPlayNetworking.registerGlobalReceiver(Ask.TYPE, (p, ctx) -> ask(ctx.player(), p.block(), p.x0(), p.z0(), p.generate()));
+        ServerTickEvents.END_SERVER_TICK.register(SpawnMap::generateNext);
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            READING.clear();
+            TO_GENERATE.clear();
+            generating = null;
         });
         ServerPlayNetworking.registerGlobalReceiver(Save.TYPE, (p, ctx) -> {
             PearlDropBlockEntity be = blockFor(ctx.player(), p.block());
@@ -163,91 +208,231 @@ public final class SpawnMap {
 
     // ------------------------------------------------------------------ colours
 
-    /**
-     * Loads (or generates) the tile's chunks without waiting for them, then sends its colours. Each chunk gets a
-     * load-only ticket (no mobs or redstone run there) that's taken off once the colours are read.
-     */
-    private static void sendTile(ServerPlayer player, ServerLevel level, int x0, int z0) {
-        java.util.UUID id = player.getUUID();
-        LOADING.merge(id, 1, Integer::sum);
-        java.util.Map<Long, java.util.concurrent.CompletableFuture<?>> futures = new java.util.LinkedHashMap<>();
-        for (int cx = x0 >> 4; cx <= (x0 + TILE - 1) >> 4; cx++) {
-            for (int cz = z0 >> 4; cz <= (z0 + TILE - 1) >> 4; cz++) {
-                futures.put(net.minecraft.world.level.ChunkPos.pack(cx, cz),
-                    level.getChunkSource().addTicketAndLoadWithRadius(TICKET, new net.minecraft.world.level.ChunkPos(cx, cz), 0));
-            }
+    /** A 64x64 piece of a world, by its lowest x and z. */
+    private record Area(ServerLevel level, int x0, int z0) {
+    }
+
+    private record NewTerrain(UUID player, Area area) {
+    }
+
+    /** One player's tiles: being read now, and waiting in line (with whether to generate missing terrain). */
+    private static final class Reads {
+        final Set<Area> now = new HashSet<>();
+        final LinkedHashMap<Area, Boolean> line = new LinkedHashMap<>();
+    }
+
+    private static void ask(ServerPlayer player, BlockPos block, int x0, int z0, boolean generate) {
+        PearlDropBlockEntity be = blockFor(player, block);
+        if (be == null || Math.abs(x0 + TILE / 2 - block.getX()) > RANGE + TILE || Math.abs(z0 + TILE / 2 - block.getZ()) > RANGE + TILE
+            || Math.floorMod(x0, TILE) != 0 || Math.floorMod(z0, TILE) != 0) {
+            return;
         }
-        java.util.concurrent.CompletableFuture.allOf(futures.values().toArray(new java.util.concurrent.CompletableFuture[0]))
+        ask(player, new Area((ServerLevel) be.getLevel(), x0, z0), generate);
+    }
+
+    private static void ask(ServerPlayer player, Area area, boolean generate) {
+        NewTerrain terrain = new NewTerrain(player.getUUID(), area);
+        Reads reads = READING.computeIfAbsent(player.getUUID(), k -> new Reads());
+        // asked again while it's still on its way
+        if (reads.now.contains(area) || TO_GENERATE.contains(terrain) || terrain.equals(generating)) {
+            return;
+        }
+        if (reads.line.size() < MAX_WAITING) {
+            reads.line.merge(area, generate, Boolean::logicalOr);
+        }
+        readNext(player.level().getServer(), player.getUUID());
+    }
+
+    /** Starts reading the player's next tiles, if they're still online. */
+    private static void readNext(MinecraftServer server, UUID id) {
+        Reads reads = READING.get(id);
+        if (reads == null) {
+            return;
+        }
+        ServerPlayer player = server.getPlayerList().getPlayer(id);
+        if (player == null) {
+            reads.line.clear();
+        }
+        while (reads.now.size() < READS && !reads.line.isEmpty()) {
+            var next = reads.line.pollFirstEntry();
+            read(player, next.getKey(), next.getValue());
+        }
+        if (reads.now.isEmpty()) {
+            READING.remove(id);
+        }
+    }
+
+    /**
+     * Sends the tile from terrain that's already there: loaded chunks as they are now, the rest from the world's
+     * files without loading them, away from the server thread. Reading a whole zoomed-out map this way costs the
+     * server's ticks next to nothing.
+     */
+    private static void read(ServerPlayer player, Area area, boolean generate) {
+        MinecraftServer server = area.level().getServer();
+        UUID id = player.getUUID();
+        READING.get(id).now.add(area);
+        List<CompletableFuture<Column>> columns = new ArrayList<>();
+        for (ChunkPos pos : chunks(area)) {
+            LevelChunk loaded = area.level().getChunkSource().getChunkNow(pos.x(), pos.z());
+            columns.add(loaded != null ? CompletableFuture.completedFuture(column(loaded))
+                : area.level().getChunkSource().chunkMap.read(pos)
+                    .thenApplyAsync(tag -> tag.map(t -> savedColumn(area.level(), t)).orElse(null), Util.backgroundExecutor()));
+        }
+        CompletableFuture.allOf(columns.toArray(new CompletableFuture[0]))
+            // empty = some of it isn't there yet (or can't be read, then loading the chunk sorts it out)
+            .thenApplyAsync(done -> columns.stream().anyMatch(c -> c.join() == null) ? List.<Integer>of()
+                : colors(columns.stream().map(CompletableFuture::join).toArray(Column[]::new)), Util.backgroundExecutor())
+            .exceptionally(error -> List.of())
+            .thenAcceptAsync(colors -> {
+                Reads reads = READING.get(id);
+                if (reads != null) {
+                    reads.now.remove(area);
+                }
+                if (colors.isEmpty() && generate) {
+                    TO_GENERATE.add(new NewTerrain(id, area));
+                } else if (!player.hasDisconnected()) {
+                    ServerPlayNetworking.send(player, new Tile(area.x0(), area.z0(), colors));
+                }
+                readNext(server, id);
+            }, server);
+    }
+
+    /** Starts the next tile that needs new terrain: one at a time, and only while the server keeps up. */
+    private static void generateNext(MinecraftServer server) {
+        sinceGenerated++;
+        if (generating != null || TO_GENERATE.isEmpty() || server.getCurrentSmoothedTickTime() > BUSY_MS && sinceGenerated < BUSY_WAIT_TICKS) {
+            return;
+        }
+        NewTerrain next = TO_GENERATE.removeFirst();
+        ServerPlayer player = server.getPlayerList().getPlayer(next.player());
+        // the player left, or the sub server closed
+        if (player != null && server.getLevel(next.area().level().dimension()) == next.area().level()) {
+            generate(player, next);
+        }
+    }
+
+    /**
+     * Generates the tile's chunks without waiting for them, then sends its colours. Each chunk gets a load-only
+     * ticket (no mobs or redstone run there) that's taken off once the colours are read.
+     */
+    private static void generate(ServerPlayer player, NewTerrain terrain) {
+        Area area = terrain.area();
+        ServerLevel level = area.level();
+        generating = terrain;
+        List<ChunkPos> chunks = chunks(area);
+        List<CompletableFuture<?>> futures = new ArrayList<>();
+        for (ChunkPos pos : chunks) {
+            futures.add(level.getChunkSource().addTicketAndLoadWithRadius(TICKET, pos, 0));
+        }
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+            .orTimeout(GENERATE_SECONDS, TimeUnit.SECONDS)
             .handleAsync((done, error) -> {
-                LOADING.computeIfPresent(id, (k, n) -> n > 1 ? n - 1 : null);
-                java.util.Map<Long, net.minecraft.world.level.chunk.ChunkAccess> chunks = new java.util.HashMap<>();
-                futures.forEach((k, f) -> {
-                    // a chunk that failed to load stays black instead of losing the whole tile
-                    Object r = f.isCompletedExceptionally() ? null : f.join();
-                    // the ticket's future holds the list of chunks it loaded (just this one, radius 0)
-                    if (r instanceof net.minecraft.server.level.ChunkResult<?> res && res.orElse(null) instanceof List<?> list
-                        && !list.isEmpty() && list.get(0) instanceof net.minecraft.world.level.chunk.ChunkAccess c) {
-                        chunks.put(k, c);
-                    }
-                });
                 try {
-                    if (!player.hasDisconnected()) {
-                        ServerPlayNetworking.send(player, new Tile(x0, z0, colors(level, chunks, x0, z0)));
+                    if (!player.hasDisconnected() && futures.stream().allMatch(CompletableFuture::isDone)) {
+                        // a chunk that failed to load stays black instead of losing the whole tile
+                        ServerPlayNetworking.send(player, new Tile(area.x0(), area.z0(), colors(chunks.stream().map(pos -> {
+                            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x(), pos.z());
+                            return chunk == null ? null : column(chunk);
+                        }).toArray(Column[]::new))));
                     }
                 } finally {
-                    futures.keySet().forEach(k -> level.getChunkSource().removeTicketWithRadius(TICKET, net.minecraft.world.level.ChunkPos.unpack(k), 0));
-                    startWaiting(level.getServer(), id);
+                    chunks.forEach(pos -> level.getChunkSource().removeTicketWithRadius(TICKET, pos, 0));
+                    generating = null;
+                    sinceGenerated = 0;
                 }
                 return null;
             }, level.getServer());
     }
 
-    /** Starts the next tile the player has waiting, if they're still online. */
-    private static void startWaiting(net.minecraft.server.MinecraftServer server, java.util.UUID id) {
-        var line = WAITING.get(id);
-        ServerPlayer player = server.getPlayerList().getPlayer(id);
-        if (line == null || player == null || line.isEmpty()) {
-            WAITING.remove(id);
-            return;
+    /** The area's chunks, row by row. */
+    private static List<ChunkPos> chunks(Area area) {
+        List<ChunkPos> out = new ArrayList<>();
+        for (int dz = 0; dz < TILE; dz += 16) {
+            for (int dx = 0; dx < TILE; dx += 16) {
+                out.add(new ChunkPos(area.x0() + dx >> 4, area.z0() + dz >> 4));
+            }
         }
-        var next = line.pollFirstEntry();
-        sendTile(player, next.getValue(), x(next.getKey()), z(next.getKey()));
+        return out;
+    }
+
+    /** What the map needs of a chunk, per block row by row: height of the top block, its map colour, how deep its water is. */
+    private record Column(int[] height, byte[] color, byte[] water) {
+    }
+
+    @FunctionalInterface
+    private interface BlockAt {
+        BlockState get(int x, int y, int z);
+    }
+
+    private static Column column(LevelChunk chunk) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        return column((x, z) -> chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x, z), (x, y, z) -> chunk.getBlockState(pos.set(x, y, z)));
+    }
+
+    /** The same from a chunk as it's saved, or null if it isn't fully generated, or from an older Minecraft. */
+    private static Column savedColumn(ServerLevel level, CompoundTag tag) {
+        if (NbtUtils.getDataVersion(tag, -1) != SharedConstants.getCurrentVersion().dataVersion().version()
+            || tag.read("Status", ChunkStatus.CODEC).orElse(ChunkStatus.EMPTY) != ChunkStatus.FULL) {
+            return null;
+        }
+        long[] raw = tag.getCompoundOrEmpty("Heightmaps").getLongArray(Heightmap.Types.WORLD_SURFACE.getSerializationKey()).orElse(null);
+        if (raw == null) {
+            return null;
+        }
+        SimpleBitStorage heights = new SimpleBitStorage(Mth.ceillog2(level.getHeight() + 1), 256, raw);
+        Map<Integer, CompoundTag> saved = new HashMap<>();
+        tag.getListOrEmpty("sections").compoundStream().forEach(s -> s.getCompound("block_states").ifPresent(b -> saved.put((int) s.getByteOr("Y", (byte) 0), b)));
+        // only the few sections the surface is in are unpacked
+        Map<Integer, PalettedContainer<BlockState>> blocks = new HashMap<>();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        return column((x, z) -> heights.get(x + z * 16) + level.getMinY() - 1, (x, y, z) -> {
+            CompoundTag states = saved.get(y >> 4);
+            return states == null ? air : blocks.computeIfAbsent(y >> 4, k -> level.palettedContainerFactory().blockStatesContainerCodec()
+                .parse(NbtOps.INSTANCE, states).promotePartial(problem -> { }).getOrThrow()).get(x, y & 15, z);
+        });
+    }
+
+    private static Column column(IntBinaryOperator top, BlockAt blocks) {
+        Column out = new Column(new int[256], new byte[256], new byte[256]);
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                int i = x + z * 16;
+                int y = top.applyAsInt(x, z);
+                MapColor c = color(blocks.get(x, y, z));
+                out.height[i] = y;
+                out.color[i] = (byte) c.id;
+                while (c == MapColor.WATER && out.water[i] < 12 && color(blocks.get(x, y - out.water[i], z)) == MapColor.WATER) {
+                    out.water[i]++;
+                }
+            }
+        }
+        return out;
+    }
+
+    private static MapColor color(BlockState state) {
+        return state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
     }
 
     /** Map colours like a vanilla map: the top block's map colour, shaded by the height difference to the north. */
-    static List<Integer> colors(ServerLevel level, java.util.Map<Long, net.minecraft.world.level.chunk.ChunkAccess> chunks, int x0, int z0) {
+    private static List<Integer> colors(Column[] columns) {
         List<Integer> out = new ArrayList<>(TILE * TILE);
-        int[] north = new int[TILE];
-        for (int dx = 0; dx < TILE; dx++) {
-            var c = chunks.get(net.minecraft.world.level.ChunkPos.pack((x0 + dx) >> 4, z0 >> 4));
-            north[dx] = c == null ? 0 : c.getHeight(Heightmap.Types.WORLD_SURFACE, (x0 + dx) & 15, z0 & 15) + 1;
-        }
-        for (int dz = 0; dz < TILE; dz++) {
-            for (int dx = 0; dx < TILE; dx++) {
-                int x = x0 + dx;
-                int z = z0 + dz;
-                var chunk = chunks.get(net.minecraft.world.level.ChunkPos.pack(x >> 4, z >> 4));
-                if (chunk == null) {
+        for (int z = 0; z < TILE; z++) {
+            for (int x = 0; x < TILE; x++) {
+                Column at = columns[(z >> 4) * (TILE >> 4) + (x >> 4)];
+                if (at == null) {
                     out.add(0xFF000000);
                     continue;
                 }
-                int h = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) + 1;
-                BlockPos top = new BlockPos(x, h - 1, z);
-                BlockState st = chunk.getBlockState(top);
-                MapColor c = st.getMapColor(level, top);
+                int i = (x & 15) + (z & 15) * 16;
+                MapColor c = MapColor.byId(at.color[i] & 0xFF);
                 MapColor.Brightness b;
                 if (c == MapColor.WATER) {
-                    int depth = 0;
-                    BlockPos p = top;
-                    while (depth < 12 && chunk.getBlockState(p).getMapColor(level, p) == MapColor.WATER) {
-                        p = p.below();
-                        depth++;
-                    }
-                    b = depth > 7 ? MapColor.Brightness.LOW : depth > 3 ? MapColor.Brightness.NORMAL : MapColor.Brightness.HIGH;
+                    b = at.water[i] > 7 ? MapColor.Brightness.LOW : at.water[i] > 3 ? MapColor.Brightness.NORMAL : MapColor.Brightness.HIGH;
                 } else {
-                    b = h > north[dx] ? MapColor.Brightness.HIGH : h < north[dx] ? MapColor.Brightness.LOW : MapColor.Brightness.NORMAL;
+                    Column north = z == 0 ? at : columns[(z - 1 >> 4) * (TILE >> 4) + (x >> 4)];
+                    int diff = z == 0 || north == null ? 0 : at.height[i] - north.height[(x & 15) + (z - 1 & 15) * 16];
+                    b = diff > 0 ? MapColor.Brightness.HIGH : diff < 0 ? MapColor.Brightness.LOW : MapColor.Brightness.NORMAL;
                 }
-                north[dx] = h;
                 out.add(c == MapColor.NONE ? 0xFF000000 : c.calculateARGBColor(b) | 0xFF000000);
             }
         }

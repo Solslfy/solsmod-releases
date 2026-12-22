@@ -1,13 +1,13 @@
 package dev.stone.solsmod.client;
 
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
 import dev.stone.solsmod.pearl.SpawnMap;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -27,8 +27,8 @@ import org.lwjgl.glfw.GLFW;
  * The Pearl Drop's spawn map: a top-down map of the world around the Pearl Drop. Left click / drag paints spawn
  * spots, right click / drag erases, scroll zooms, middle drag (or WASD / arrow keys) moves the map.
  *
- * <p>Each 64x64 tile is drawn from its own texture (terrain with the picked spots on top), redrawn only when its
- * colours arrive or its spots change, so a zoomed-out map costs a few hundred draws a frame, not one per block.
+ * <p>The whole range is one texture (terrain with the picked spots on top) and the map draws the part in view, so
+ * every zoom costs the same single draw a frame. Only 64x64 tiles that changed are sent to the graphics card.
  */
 public class SpawnMapScreen extends Screen {
     /** A picked block: the old see-through pink (0xC0FF40FF) as it looked over the map's dark background. */
@@ -36,22 +36,37 @@ public class SpawnMapScreen extends Screen {
     private static final int LOADING = 0xFF202020;
     private static final int OUTSIDE = 0xFF101010;
     /** Tiles asked for at once (nearest the middle first), so zooming out doesn't flood the server. */
-    private static final int IN_FLIGHT = 8;
+    private static final int IN_FLIGHT = 16;
+    /** The same for tiles that need new terrain, and for all tiles on a server without {@link SpawnMap.Ask}. */
+    private static final int GENERATING = 2;
+    private static final int IN_FLIGHT_OLD = 8;
     /** A tile that hasn't come back after this long is asked for again (new terrain can take a while to generate). */
     private static final long RETRY_MS = 30000;
-    /** Tile textures redrawn per frame at most; the rest wait for the next frame. */
-    private static final int BAKES_PER_FRAME = 64;
-    private static int textureCounter;
+    /** Changed tiles sent to the graphics card per frame at most; the rest wait for the next frame. */
+    private static final int UPLOADS_PER_FRAME = 64;
+    /** Tiles along each side of the texture: enough for the whole range wherever the Pearl Drop is in its tile. */
+    private static final int GRID = 2 * SpawnMap.RANGE / SpawnMap.TILE + 1;
+    private static final int TEXTURE = GRID * SpawnMap.TILE;
+    private static final Identifier TEXTURE_ID = Identifier.fromNamespaceAndPath("solsmod", "spawn_map");
     private static final int[] SCALES = {1, 2, 3, 4, 6, 8, 12, 16};
 
     private final BlockPos block;
     private final Set<Long> spots;
-    private final Map<Long, int[]> tiles = new HashMap<>();
-    /** Tiles asked for and not back yet, with when they were asked. */
-    private final Map<Long, Long> asked = new HashMap<>();
-    private final Map<Long, TileTexture> textures = new HashMap<>();
-    /** Tiles whose texture needs redrawing (new colours or changed spots). */
-    private final Set<Long> dirty = new HashSet<>();
+    /** The block at the texture's top left corner. */
+    private final int gridX;
+    private final int gridZ;
+    /** Each tile's colours, row by row; null until they arrive. */
+    private final int[][] tiles = new int[GRID * GRID][];
+    /** When each tile was asked for, 0 if it isn't on its way. */
+    private final long[] asked = new long[GRID * GRID];
+    /** Tiles without terrain yet: asked for last, a few at a time. */
+    private final BitSet noTerrain = new BitSet(GRID * GRID);
+    /** Tiles whose part of the texture is out of date (new colours or changed spots). */
+    private final BitSet dirty = new BitSet(GRID * GRID);
+    /** The map's texture; its own image is one tile big, used to send changed tiles. Null until drawn. */
+    private DynamicTexture texture;
+    /** Whether tiles in view are still on their way. */
+    private boolean loading;
     private double cx;
     private double cz;
     private int scale = 3;
@@ -65,6 +80,8 @@ public class SpawnMapScreen extends Screen {
         super(Component.literal("Spawn map"));
         this.block = open.block();
         this.spots = new LinkedHashSet<>(open.spots());
+        this.gridX = Math.floorDiv(this.block.getX() - SpawnMap.RANGE, SpawnMap.TILE) * SpawnMap.TILE;
+        this.gridZ = Math.floorDiv(this.block.getZ() - SpawnMap.RANGE, SpawnMap.TILE) * SpawnMap.TILE;
         this.cx = this.block.getX() + 0.5;
         this.cz = this.block.getZ() + 0.5;
     }
@@ -74,17 +91,21 @@ public class SpawnMapScreen extends Screen {
     }
 
     public void addTile(SpawnMap.Tile tile) {
-        int[] c = new int[SpawnMap.TILE * SpawnMap.TILE];
-        for (int i = 0; i < c.length && i < tile.colors().size(); i++) {
-            c[i] = tile.colors().get(i);
+        int i = this.tileAt(tile.x0(), tile.z0());
+        if (i < 0) {
+            return;
         }
-        long key = SpawnMap.pack(tile.x0(), tile.z0());
-        this.tiles.put(key, c);
-        this.asked.remove(key);
-        this.dirty.add(key);
-    }
-
-    private record TileTexture(Identifier id, DynamicTexture texture) {
+        this.asked[i] = 0;
+        if (tile.colors().isEmpty()) {
+            this.noTerrain.set(i);
+            return;
+        }
+        int[] c = new int[SpawnMap.TILE * SpawnMap.TILE];
+        for (int p = 0; p < c.length && p < tile.colors().size(); p++) {
+            c[p] = tile.colors().get(p);
+        }
+        this.tiles[i] = c;
+        this.dirty.set(i);
     }
 
     // ------------------------------------------------------------------ layout
@@ -130,7 +151,7 @@ public class SpawnMapScreen extends Screen {
         this.addRenderableWidget(Button.builder(Component.literal("+"), b -> this.setBrush(this.brush + 1)).bounds(88, y, 20, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Clear Spots"), b -> {
             this.spots.clear();
-            this.dirty.addAll(this.textures.keySet());
+            this.dirty.set(0, GRID * GRID);
         }).bounds(Math.max(112, this.width / 2 - 150), y, 98, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> this.onClose()).bounds(Math.max(112, this.width / 2 - 150) + 102, y, 98, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Save Spots"), b -> {
@@ -141,84 +162,118 @@ public class SpawnMapScreen extends Screen {
 
     // ------------------------------------------------------------------ map data
 
-    private int color(int x, int z) {
-        int tx = Math.floorDiv(x, SpawnMap.TILE) * SpawnMap.TILE;
-        int tz = Math.floorDiv(z, SpawnMap.TILE) * SpawnMap.TILE;
-        long key = SpawnMap.pack(tx, tz);
-        int[] t = this.tiles.get(key);
-        return t == null ? LOADING : t[(z - tz) * SpawnMap.TILE + (x - tx)];
+    /** The number of the tile this block is in, or -1 if the map doesn't reach it. */
+    private int tileAt(int x, int z) {
+        int tx = Math.floorDiv(x - this.gridX, SpawnMap.TILE);
+        int tz = Math.floorDiv(z - this.gridZ, SpawnMap.TILE);
+        return tx < 0 || tz < 0 || tx >= GRID || tz >= GRID ? -1 : tz * GRID + tx;
     }
 
-    private static long tileKey(int x, int z) {
-        return SpawnMap.pack(Math.floorDiv(x, SpawnMap.TILE) * SpawnMap.TILE, Math.floorDiv(z, SpawnMap.TILE) * SpawnMap.TILE);
+    private int tileX(int i) {
+        return this.gridX + i % GRID * SpawnMap.TILE;
     }
 
-    /** Whether any of the tile at tx, tz is in the Pearl Drop's range (the server only sends those). */
-    private boolean tileInRange(int tx, int tz) {
-        return Math.abs(tx + SpawnMap.TILE / 2 - this.block.getX()) <= SpawnMap.RANGE + SpawnMap.TILE
-            && Math.abs(tz + SpawnMap.TILE / 2 - this.block.getZ()) <= SpawnMap.RANGE + SpawnMap.TILE;
+    private int tileZ(int i) {
+        return this.gridZ + i / GRID * SpawnMap.TILE;
     }
 
-    /** Asks for the missing tiles in view, nearest the middle first, a few at a time. */
-    private void requestTiles(int tx0, int tx1, int tz0, int tz1) {
+    /**
+     * Asks for the missing tiles in view, nearest the middle first, a few at a time. Explored land comes first, tiles
+     * that need new terrain after that.
+     */
+    private void requestTiles(int x0, int x1, int z0, int z1) {
         long now = Util.getMillis();
-        this.asked.values().removeIf(at -> now - at >= RETRY_MS);
-        int room = IN_FLIGHT - this.asked.size();
-        if (room <= 0) {
+        boolean canAsk = ClientPlayNetworking.canSend(SpawnMap.Ask.TYPE);
+        int room = canAsk ? IN_FLIGHT : IN_FLIGHT_OLD;
+        int roomNew = GENERATING;
+        List<Integer> want = new ArrayList<>();
+        List<Integer> wantNew = new ArrayList<>();
+        this.loading = false;
+        for (int i = 0; i < this.tiles.length; i++) {
+            if (this.asked[i] != 0 && now - this.asked[i] >= RETRY_MS) {
+                this.asked[i] = 0;
+            }
+            boolean inView = this.tiles[i] == null && this.tileX(i) <= x1 && this.tileX(i) + SpawnMap.TILE > x0
+                && this.tileZ(i) <= z1 && this.tileZ(i) + SpawnMap.TILE > z0
+                // the texture's last row and column can be all out of range
+                && this.tileX(i) <= this.block.getX() + SpawnMap.RANGE && this.tileZ(i) <= this.block.getZ() + SpawnMap.RANGE;
+            this.loading |= inView;
+            if (this.asked[i] != 0) {
+                if (this.noTerrain.get(i)) {
+                    roomNew--;
+                } else {
+                    room--;
+                }
+            } else if (inView) {
+                (this.noTerrain.get(i) ? wantNew : want).add(i);
+            }
+        }
+        this.request(want, room, false, canAsk, now);
+        if (want.isEmpty()) {
+            this.request(wantNew, roomNew, true, canAsk, now);
+        }
+    }
+
+    private void request(List<Integer> want, int room, boolean generate, boolean canAsk, long now) {
+        if (room <= 0 || want.isEmpty()) {
             return;
         }
-        List<Long> want = new ArrayList<>();
-        for (int tz = tz0; tz <= tz1; tz += SpawnMap.TILE) {
-            for (int tx = tx0; tx <= tx1; tx += SpawnMap.TILE) {
-                long key = SpawnMap.pack(tx, tz);
-                if (this.tileInRange(tx, tz) && !this.tiles.containsKey(key) && !this.asked.containsKey(key)) {
-                    want.add(key);
-                }
-            }
-        }
         double half = SpawnMap.TILE / 2.0;
-        want.sort(Comparator.comparingDouble(k -> Math.hypot(SpawnMap.x(k) + half - this.cx, SpawnMap.z(k) + half - this.cz)));
-        for (int i = 0; i < want.size() && i < room; i++) {
-            long key = want.get(i);
-            ClientPlayNetworking.send(new SpawnMap.Request(this.block, SpawnMap.x(key), SpawnMap.z(key)));
-            this.asked.put(key, now);
+        want.sort(Comparator.comparingDouble(i -> Math.hypot(this.tileX(i) + half - this.cx, this.tileZ(i) + half - this.cz)));
+        for (int i : want.subList(0, Math.min(room, want.size()))) {
+            ClientPlayNetworking.send(canAsk ? new SpawnMap.Ask(this.block, this.tileX(i), this.tileZ(i), generate)
+                : new SpawnMap.Request(this.block, this.tileX(i), this.tileZ(i)));
+            this.asked[i] = now;
         }
     }
 
-    /** The tile's texture, redrawn first if it changed; null if it has never been drawn and there's no time this frame. */
-    private Identifier tileTexture(long key, int tx, int tz, int[] budget) {
-        TileTexture tt = this.textures.get(key);
-        boolean fresh = tt == null;
-        if (!this.dirty.contains(key) && !fresh) {
-            return tt.id();
-        }
-        if (budget[0] <= 0) {
-            return fresh ? null : tt.id();
-        }
-        budget[0]--;
-        if (fresh) {
-            Identifier id = Identifier.fromNamespaceAndPath("solsmod", "spawn_map_" + textureCounter++);
-            tt = new TileTexture(id, new DynamicTexture(() -> "Solsmod spawn map", SpawnMap.TILE, SpawnMap.TILE, false));
-            this.minecraft.getTextureManager().register(id, tt.texture());
-            this.textures.put(key, tt);
-        }
-        var img = tt.texture().getPixels();
-        for (int dz = 0; dz < SpawnMap.TILE; dz++) {
-            for (int dx = 0; dx < SpawnMap.TILE; dx++) {
-                img.setPixel(dx, dz, this.shade(tx + dx, tz + dz));
+    /** Makes the texture the first time, and brings changed tiles up to date. */
+    private void updateTexture() {
+        if (this.texture == null) {
+            this.texture = new DynamicTexture(() -> "Solsmod spawn map", TEXTURE, TEXTURE, false);
+            this.texture.getPixels().fillRect(0, 0, TEXTURE, TEXTURE, OUTSIDE);
+            int x0 = this.block.getX() - SpawnMap.RANGE - this.gridX;
+            int z0 = this.block.getZ() - SpawnMap.RANGE - this.gridZ;
+            this.texture.getPixels().fillRect(x0, z0, 2 * SpawnMap.RANGE + 1, 2 * SpawnMap.RANGE + 1, LOADING);
+            this.texture.upload();
+            // from here on only single tiles are sent, so the big image can go
+            this.texture.setPixels(new NativeImage(SpawnMap.TILE, SpawnMap.TILE, false));
+            this.minecraft.getTextureManager().register(TEXTURE_ID, this.texture);
+            for (int i = 0; i < this.tiles.length; i++) {
+                this.dirty.set(i, this.tiles[i] != null);
+            }
+            for (long spot : this.spots) {
+                this.spotChanged(SpawnMap.x(spot), SpawnMap.z(spot));
             }
         }
-        tt.texture().upload();
-        this.dirty.remove(key);
-        return tt.id();
+        NativeImage img = this.texture.getPixels();
+        int left = UPLOADS_PER_FRAME;
+        for (int i = this.dirty.nextSetBit(0); i >= 0 && left > 0; i = this.dirty.nextSetBit(i + 1), left--) {
+            int[] c = this.tiles[i];
+            for (int dz = 0; dz < SpawnMap.TILE; dz++) {
+                for (int dx = 0; dx < SpawnMap.TILE; dx++) {
+                    img.setPixel(dx, dz, this.shade(this.tileX(i) + dx, this.tileZ(i) + dz, c == null ? LOADING : c[dz * SpawnMap.TILE + dx]));
+                }
+            }
+            RenderSystem.getDevice().createCommandEncoder()
+                .writeToTexture(this.texture.getTexture(), img, 0, 0, i % GRID * SpawnMap.TILE, i / GRID * SpawnMap.TILE);
+            this.dirty.clear(i);
+        }
+    }
+
+    private void spotChanged(int x, int z) {
+        int i = this.tileAt(x, z);
+        if (i >= 0) {
+            this.dirty.set(i);
+        }
     }
 
     @Override
     public void removed() {
-        for (TileTexture tt : this.textures.values()) {
-            this.minecraft.getTextureManager().release(tt.id());
+        if (this.texture != null) {
+            this.minecraft.getTextureManager().release(TEXTURE_ID);
+            this.texture = null;
         }
-        this.textures.clear();
         super.removed();
     }
 
@@ -273,7 +328,7 @@ public class SpawnMapScreen extends Screen {
             changed = this.spots.remove(SpawnMap.pack(x, z));
         }
         if (changed) {
-            this.dirty.add(tileKey(x, z));
+            this.spotChanged(x, z);
         }
     }
 
@@ -378,31 +433,19 @@ public class SpawnMapScreen extends Screen {
         int z1 = (int) Math.floor(this.blockZAt(b - 1));
         double originX = (l + r) / 2.0 - this.cx * s;
         double originZ = (t + b) / 2.0 - this.cz * s;
-        int tx0 = Math.floorDiv(x0, SpawnMap.TILE) * SpawnMap.TILE;
-        int tx1 = Math.floorDiv(x1, SpawnMap.TILE) * SpawnMap.TILE;
-        int tz0 = Math.floorDiv(z0, SpawnMap.TILE) * SpawnMap.TILE;
-        int tz1 = Math.floorDiv(z1, SpawnMap.TILE) * SpawnMap.TILE;
-        this.requestTiles(tx0, tx1, tz0, tz1);
-        // one textured square per 64x64 tile, cut to the map's frame
-        int size = SpawnMap.TILE * s;
-        int[] budget = {BAKES_PER_FRAME};
-        g.enableScissor(l, t, r, b);
-        for (int tz = tz0; tz <= tz1; tz += SpawnMap.TILE) {
-            for (int tx = tx0; tx <= tx1; tx += SpawnMap.TILE) {
-                if (!this.tileInRange(tx, tz)) {
-                    continue;
-                }
-                int sx = (int) Math.floor(originX + tx * s);
-                int sy = (int) Math.floor(originZ + tz * s);
-                Identifier id = this.tileTexture(SpawnMap.pack(tx, tz), tx, tz, budget);
-                if (id == null) {
-                    g.fill(sx, sy, sx + size, sy + size, LOADING);
-                } else {
-                    g.blit(RenderPipelines.GUI_TEXTURED, id, sx, sy, 0, 0, size, size, SpawnMap.TILE, SpawnMap.TILE, SpawnMap.TILE, SpawnMap.TILE);
-                }
-            }
+        this.requestTiles(x0, x1, z0, z1);
+        this.updateTexture();
+        // the part of the texture in view, cut to the map's frame
+        int bx0 = Math.max(x0, this.gridX);
+        int bz0 = Math.max(z0, this.gridZ);
+        int w = Math.min(x1 + 1, this.gridX + TEXTURE) - bx0;
+        int h = Math.min(z1 + 1, this.gridZ + TEXTURE) - bz0;
+        if (w > 0 && h > 0) {
+            g.enableScissor(l, t, r, b);
+            g.blit(RenderPipelines.GUI_TEXTURED, TEXTURE_ID, (int) Math.floor(originX + bx0 * s), (int) Math.floor(originZ + bz0 * s),
+                bx0 - this.gridX, bz0 - this.gridZ, w * s, h * s, w, h, TEXTURE, TEXTURE);
+            g.disableScissor();
         }
-        g.disableScissor();
 
         // the Pearl Drop block
         int hx = (int) Math.floor(originX + this.block.getX() * s);
@@ -435,20 +478,20 @@ public class SpawnMapScreen extends Screen {
             int bz = (int) Math.floor(this.blockZAt(mouseY));
             status += "   " + bx + ", " + bz + (this.inRange(bx, bz) ? "" : " (too far)");
         }
+        if (this.loading) {
+            status += "   loading map...";
+        }
         if (this.spots.isEmpty()) {
             status += "   (no spots: pearls land where you aim)";
         }
         g.text(this.font, Component.literal(status), 112, b + 3, 0xFFC0C0C0);
     }
 
-    private int shade(int x, int z) {
+    private int shade(int x, int z, int terrain) {
         if (!this.inRange(x, z)) {
             return OUTSIDE;
         }
-        if (this.spots.contains(SpawnMap.pack(x, z))) {
-            return PICKED;
-        }
-        return this.color(x, z);
+        return !this.spots.isEmpty() && this.spots.contains(SpawnMap.pack(x, z)) ? PICKED : terrain;
     }
 
     @Override
