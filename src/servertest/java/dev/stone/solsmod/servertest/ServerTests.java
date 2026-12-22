@@ -29,6 +29,7 @@ public final class ServerTests implements ModInitializer {
     static {
         // add new tests here
         DropTest.register(TESTS);
+        SpawnMapTest.register(TESTS);
     }
 
     public final MinecraftServer server;
@@ -138,7 +139,8 @@ public final class ServerTests implements ModInitializer {
     }
 
     public <T> T fromServer(Supplier<T> s) {
-        return this.server.submit(s).join();
+        // a waitFor check already runs on the server's thread, waiting for it there would never end
+        return this.server.isSameThread() ? s.get() : this.server.submit(s).join();
     }
 
     public void waitFor(String what, BooleanSupplier done) {
