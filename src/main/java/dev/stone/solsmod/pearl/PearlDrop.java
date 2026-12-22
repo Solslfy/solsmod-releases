@@ -58,6 +58,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.phys.HitResult.Type;
 
 public final class PearlDrop {
@@ -580,6 +581,7 @@ public final class PearlDrop {
                 case DOWN -> loc.subtract(0.0, 1.85, 0.0);
                 default -> loc.add(bh.getDirection().getStepX() * 0.31, -0.5, bh.getDirection().getStepZ() * 0.31);
             };
+            at = onSurface(level, at);
         }
 
         if (fits(level, at)) {
@@ -607,6 +609,20 @@ public final class PearlDrop {
 
             return at;
         }
+    }
+
+    /**
+     * Feet that are inside a block's collision shape (a slab, a stair, a side hit's offset point) are lifted to
+     * the top of that shape, so the NPC stands on the surface instead of sinking into it.
+     */
+    private static Vec3 onSurface(ServerLevel level, Vec3 feet) {
+        BlockPos pos = BlockPos.containing(feet.x, feet.y, feet.z);
+        VoxelShape shape = level.getBlockState(pos).getCollisionShape(level, pos);
+        if (shape.isEmpty()) {
+            return feet;
+        }
+        double top = pos.getY() + shape.max(Direction.Axis.Y);
+        return feet.y < top ? new Vec3(feet.x, top, feet.z) : feet;
     }
 
     private static boolean fits(ServerLevel level, Vec3 feet) {
