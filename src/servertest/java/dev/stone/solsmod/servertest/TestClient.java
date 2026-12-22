@@ -75,7 +75,7 @@ import net.minecraft.world.level.GameType;
 
 /**
  * A vanilla player without the game around it, connected over TCP, so everything goes through the real encoder (and
- * Polymer). It only knows what the server told it: its own hotbar, selected slot and the dropped items it can see.
+ * Polymer). It only knows what the server told it: its own hotbar, selected slot and the entities it can see.
  * Actions do what the real client does with that, so a client and server that disagree show up as a failing test.
  */
 public final class TestClient {
@@ -88,6 +88,7 @@ public final class TestClient {
     private final Set<Integer> itemEntities = new HashSet<>();
     private final Map<Integer, ItemStack> droppedItems = new HashMap<>();
     private final Map<Long, List<Integer>> mapTiles = new HashMap<>();
+    private final Map<Integer, String> entities = new HashMap<>();
     private int slot;
     /** The slot the server was last told about: like the real client, it's only told again when this changes. */
     private int sentSlot;
@@ -168,6 +169,11 @@ public final class TestClient {
     /** The colours the server sent for this tile of the spawn map since it was last asked for, or null. */
     public synchronized List<Integer> mapTile(int x0, int z0) {
         return this.mapTiles.get(SpawnMap.pack(x0, z0));
+    }
+
+    /** How many entities of this type (like "mannequin") are in view. */
+    public synchronized int sees(String type) {
+        return (int)this.entities.values().stream().filter(type::equals).count();
     }
 
     // what the player does
@@ -273,6 +279,7 @@ public final class TestClient {
                 this.waitingForSlot = true;
                 this.itemEntities.clear();
                 this.droppedItems.clear();
+                this.entities.clear();
                 this.conn.send(new ServerboundPlayerLoadedPacket());
             }
             case ClientboundSetHeldSlotPacket h -> {
@@ -292,7 +299,13 @@ public final class TestClient {
                 }
             }
             case ClientboundSetPlayerInventoryPacket s when s.slot() >= 0 && s.slot() < 9 -> this.hotbar[s.slot()] = s.contents().copy();
-            case ClientboundAddEntityPacket a when BuiltInRegistries.ENTITY_TYPE.getKey(a.getType()).getPath().equals("item") -> this.itemEntities.add(a.getId());
+            case ClientboundAddEntityPacket a -> {
+                String type = BuiltInRegistries.ENTITY_TYPE.getKey(a.getType()).getPath();
+                this.entities.put(a.getId(), type);
+                if (type.equals("item")) {
+                    this.itemEntities.add(a.getId());
+                }
+            }
             case ClientboundSetEntityDataPacket d when this.itemEntities.contains(d.id()) -> d.packedItems().forEach(v -> {
                 if (v.value() instanceof ItemStack s) {
                     this.droppedItems.put(d.id(), s.copy());
@@ -302,6 +315,7 @@ public final class TestClient {
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);
+                this.entities.remove(id);
             });
             default -> onCommon(packet);
         }

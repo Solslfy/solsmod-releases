@@ -9,6 +9,8 @@
     "WitherSkullMixin",
     "WitherShotHitMixin",
     "PearlDropHitMixin",
+    "PearlDropPassMixin",
+    "PearlDropLeavesMixin",
     "PearlKeepOnDeathMixin",
     "ProjectileOwnerAccessor",
     "PistonSensorMixin",

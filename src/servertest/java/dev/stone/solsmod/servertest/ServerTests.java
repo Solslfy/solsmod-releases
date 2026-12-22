@@ -32,6 +32,7 @@ public final class ServerTests implements ModInitializer {
         SpawnMapTest.register(TESTS);
         PearlDropLandTest.register(TESTS);
         SubSettingsTest.register(TESTS);
+        PearlDropTest.register(TESTS);
     }
 
     public final MinecraftServer server;
@@ -109,14 +110,16 @@ public final class ServerTests implements ModInitializer {
         Runtime.getRuntime().halt(failed.isEmpty() && ran > 0 ? 0 : 1);
     }
 
-    /** A new player joins; back once they're in the world. */
+    /** A new player joins; back once they're in the world and the server has put them at the lobby's spawn. */
     public TestClient join(String name) {
         TestClient c = new TestClient(this.server, name);
         this.clients.add(c);
         waitFor(name + " to join", () -> {
             check(c.disconnected() == null, name + " couldn't join: " + c.disconnected());
-            return c.inGame() && player(c) != null;
+            return c.inGame() && player(c) != null && player(c).connection.hasClientLoaded();
         });
+        int loaded = fromServer(this.server::getTickCount);
+        waitFor(name + " to be moved to the lobby", () -> this.server.getTickCount() > loaded + 1);
         return c;
     }
 
