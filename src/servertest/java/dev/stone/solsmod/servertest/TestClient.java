@@ -53,13 +53,16 @@ import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundChunkBatchReceivedPacket;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.network.protocol.login.ClientLoginPacketListener;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
@@ -69,9 +72,12 @@ import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundLoginAcknowledgedPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.EventLoopGroupHolder;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * A vanilla player without the game around it, connected over TCP, so everything goes through the real encoder (and
@@ -98,6 +104,7 @@ public final class TestClient {
      */
     private boolean waitingForSlot;
     private int stateId;
+    private int sequence;
     private volatile boolean creative;
     private volatile boolean inGame;
     private volatile String disconnected;
@@ -215,6 +222,23 @@ public final class TestClient {
         return dropped.copy();
     }
 
+    /** Types a command (without the slash). */
+    public void command(String command) {
+        this.conn.send(new ServerboundChatCommandPacket(command));
+    }
+
+    /**
+     * Right-clicks the top of a block with the held item. Solsmod's blocks look like plain ones to a vanilla player, so
+     * the game thinks a held block got placed and takes one away until the server says otherwise.
+     */
+    public synchronized void useOn(BlockPos pos, boolean placesBlock) {
+        if (placesBlock && !this.creative) {
+            this.hotbar[this.slot].shrink(1);
+        }
+        this.conn.send(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
+            new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false), ++this.sequence));
+    }
+
     public void respawn() {
         this.conn.send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
     }
@@ -229,6 +253,8 @@ public final class TestClient {
             this.conn.tick();
             if (inGame()) {
                 sendSlot();
+                // Polymer ignores a second click until the client says its tick is over
+                this.conn.send(ServerboundClientTickEndPacket.INSTANCE);
             }
         } else if (this.disconnected == null) {
             this.conn.handleDisconnection();

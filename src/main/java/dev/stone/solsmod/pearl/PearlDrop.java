@@ -269,7 +269,13 @@ public final class PearlDrop {
             );
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (entity instanceof Mannequin npc && npc.entityTags().contains("solsmod_npc") && npc.level() instanceof ServerLevel level) {
-                onNpcDeath(npc, level);
+                // killed from the console or another world: still this world's settings
+                String before = dev.stone.solsmod.sub.SubSettings.enter(level);
+                try {
+                    onNpcDeath(npc, level);
+                } finally {
+                    dev.stone.solsmod.sub.SubSettings.restore(before);
+                }
             }
         });
     }
@@ -307,9 +313,13 @@ public final class PearlDrop {
 
                 NpcBanData bans = NpcBanData.get(server);
                 boolean fresh = OrbitalStrikeWemmbuMod.getConfig().isPearlDropFreshNpcs() && be.getMembers().isEmpty();
+                boolean kickOnly = OrbitalStrikeWemmbuMod.getConfig().isDeathBanKickOnly();
                 int banned = 0;
 
                 for (PearlDropBlockEntity.NpcSlot slot : be.getNpcs()) {
+                    if (kickOnly && bans.isBanned(slot.id())) {
+                        bans.resetDeaths(slot.id()); // banned before the setting became kick only
+                    }
                     if (!fresh && bans.isBanned(slot.id())) {
                         banned++;
                     } else {

@@ -400,7 +400,7 @@ public class SolsMod implements ModInitializer {
         ),
         new SolsMod.HelpEntry("  Event Detector settings", "detector-signal-time <seconds>", SolsMod::isOp),
         new SolsMod.HelpEntry(
-            "  Death settings", "deathban <true|false>, deathban-duration <-2|-1|30m|1h|1d>, death-sound <on|off>, death-sound-name <sound>", SolsMod::isOp
+            "  Death settings", "deathban <true|false>, deathban-duration <kick|permanent|30m|1h|1d>, death-sound <on|off>, death-sound-name <sound>", SolsMod::isOp
         ),
         new SolsMod.HelpEntry(
             "  Pearl Drop settings",

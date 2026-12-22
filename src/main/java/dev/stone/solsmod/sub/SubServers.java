@@ -103,13 +103,13 @@ public final class SubServers {
         /** When each death ban ends (epoch ms); missing or 0 = until an op unbans them. */
         final Map<UUID, Long> lockedUntil = new HashMap<>();
 
-        /** Death banned from here right now? (A timed ban that has run out is cleared.) */
+        /** Death banned from here right now? (A timed ban that has run out is cleared, and so is one from before the setting became kick only.) */
         boolean isLocked(UUID id) {
             if (!this.locked.containsKey(id)) {
                 return false;
             }
             long until = this.lockedUntil.getOrDefault(id, 0L);
-            if (until > 0 && System.currentTimeMillis() >= until) {
+            if (until > 0 && System.currentTimeMillis() >= until || SubSettings.of(this.name).isDeathBanKickOnly()) {
                 this.locked.remove(id);
                 this.lockedUntil.remove(id);
                 save();
@@ -632,6 +632,7 @@ public final class SubServers {
             return false;
         }
         boolean first = readState(p.getUUID(), name) == null;
+        TO_LOBBY.remove(p.getUUID()); // just logged in: they already picked where to go
         transfer(p, name, sub.returnSpot);
         p.sendSystemMessage(Component.literal("Joined " + name + ". Type /lobby to go back.").withStyle(ChatFormatting.GREEN));
         BlockPos home = sub.homes.get(p.getUUID());
@@ -684,6 +685,17 @@ public final class SubServers {
         p.sendSystemMessage(Component.literal("You were death banned from " + g + (ms > 0 ? " for " + cfg.formatBanDuration(cfg.getBanDuration()) : "")
             + ". You'll go back to the lobby.").withStyle(ChatFormatting.RED));
         return true;
+    }
+
+    /** Lifts every death ban that no longer counts (see isLocked). Returns how many. */
+    public static int clearOldBans() {
+        int n = 0;
+        for (Sub sub : SUBS.values()) {
+            for (UUID id : java.util.List.copyOf(sub.locked.keySet())) {
+                n += sub.isLocked(id) ? 0 : 1;
+            }
+        }
+        return n;
     }
 
     // ------------------------------------------------------------------ data
@@ -1426,6 +1438,7 @@ public final class SubServers {
                 if (SUBS.isEmpty()) {
                     msg(c, "No sub servers yet. Ops: /solsmod-sub create <name> <normal|flat|void>", ChatFormatting.GRAY);
                 }
+                clearOldBans();
                 for (Sub s : SUBS.values()) {
                     msg(c, s.name + " - " + s.type + ", " + playing(s.name) + " playing, " + s.locked.size() + " death banned", ChatFormatting.GOLD);
                 }

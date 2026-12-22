@@ -480,6 +480,11 @@ public class OrbitalStrikeConfig {
         return this.banDuration;
     }
 
+    /** Dying too often only kicks (in a sub server: back to the lobby); nobody stays banned. */
+    public boolean isDeathBanKickOnly() {
+        return this.banDuration.equals("-2");
+    }
+
     public void setBanDuration(String duration) {
         this.banDuration = duration;
     }
