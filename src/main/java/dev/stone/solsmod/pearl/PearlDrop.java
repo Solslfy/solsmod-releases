@@ -73,11 +73,17 @@ public final class PearlDrop {
     public static final String FRESH_TAG = "solsmod_pd_fresh";
     public static final String BLOCK_PREFIX = "solsmod_pd_block:";
     public static final String NPC_OWNER_PREFIX = "solsmod_pd_owner:";
-    /** On a drop's NPC pearls: which drop they're from, so its NPCs all appear together. */
-    private static final String GROUP_PREFIX = "solsmod_pd_group:";
-    private static final double HEIGHT = 100.0;
-    private static final double SPACING = 1.7;
-    private static final double DOWN_SPEED = 1.2;
+    /** On a pearl still in the beam: when to break out and which spot to go for (saved with it, so restarts keep it). */
+    private static final String AIM_PREFIX = "solsmod_pd_aim:";
+    /** Where the pearl stream starts: this high above the drop and this far towards the thrower. */
+    private static final double HEIGHT = 80.0;
+    private static final double BACK = 45.0;
+    /** How far along the way (0 to 1) the tight beam fans out. */
+    private static final double SPLIT = 0.7;
+    /** The stream leaves over this long, so the drop lands as a wave. */
+    private static final int STREAM_TICKS = 40;
+    private static final int BEAM_TICKS = 30;
+    private static final int FAN_TICKS = 20;
     private static final double GRAVITY = 0.03;
     private static final double DRAG = 0.99;
     private static final Map<String, Integer> COUNTS = new HashMap<>();
@@ -212,32 +218,17 @@ public final class PearlDrop {
                     if (l.level().getGameTime() < l.at()) {
                         return false;
                     }
-                    l.level().addFreshEntity(l.pearl());
-                    return true;
-                });
-            }
-            if (!GROUPS.isEmpty()) {
-                // a pearl that never lands (fell out of the world, killed) doesn't hold the others back for long
-                GROUPS.values().removeIf(g -> {
-                    if (g.level.getGameTime() < g.deadline) {
-                        return false;
-                    }
-                    g.release();
+                    launch(l.level(), l.pearl(), l.aim());
                     return true;
                 });
             }
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
-            // nothing gets lost on a restart: waiting pearls are let go (they're saved and land after it) and
-            // NPCs waiting for the rest of their drop appear now
+            // nothing gets lost on a restart: waiting pearls are let go now (they're saved and land after it)
             for (Later l : LATER) {
-                l.level().addFreshEntity(l.pearl());
+                launch(l.level(), l.pearl(), l.aim());
             }
             LATER.clear();
-            for (Group g : GROUPS.values()) {
-                g.release();
-            }
-            GROUPS.clear();
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> COUNTS.clear());
         ServerLivingEntityEvents.ALLOW_DAMAGE
@@ -399,7 +390,6 @@ public final class PearlDrop {
         int n = targets.size();
         double cx = target.getX() + 0.5;
         double cz = target.getZ() + 0.5;
-        Vec3 start = new Vec3(cx, Math.min(target.getY() + 1 + 100.0, level.getMaxY() - 1.0), cz);
         double radius = 1.7 * Math.sqrt(n);
         if (!spots.isEmpty()) {
             // spread evenly over the picked blocks; when there are more pearls than blocks, they share
@@ -407,21 +397,15 @@ public final class PearlDrop {
             for (long s : spots) {
                 radius = Math.max(radius, Math.hypot(SpawnMap.x(s) + 0.5 - cx, SpawnMap.z(s) + 0.5 - cz));
             }
-            int topY = target.getY();
-            for (long s : spots) {
-                topY = Math.max(topY, SpawnMap.height(level, SpawnMap.x(s), SpawnMap.z(s)));
-            }
-            start = new Vec3(cx, Math.min(topY + 100.0, level.getMaxY() - 1.0), cz);
         }
         WitherCannon.keepLoaded(level, target.getX(), target.getZ(), radius + 8.0, 200);
         List<Long> order = new ArrayList<>(spots);
         java.util.Collections.shuffle(order, new java.util.Random(n * 31L + spots.size()));
-        // everyone lands on the same tick: each pearl starts the same height above its own landing spot (so
-        // they all fall for the same time), and any that can't (world height) are let go a little later
+        // one tight stream flies in from the thrower's side, then fans out to everyone's own spot just above the ground
         double[] txs = new double[n];
         double[] tzs = new double[n];
         int[] grounds = new int[n];
-        int lowest = Integer.MAX_VALUE;
+        int highest = target.getY() + 1;
         for (int i = 0; i < n; i++) {
             double tx;
             double tz;
@@ -441,37 +425,26 @@ public final class PearlDrop {
             txs[i] = tx;
             tzs[i] = tz;
             grounds[i] = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(tx), (int)Math.floor(tz));
-            lowest = Math.min(lowest, grounds[i]);
+            highest = Math.max(highest, grounds[i]);
         }
 
-        double height = Math.max(1.0, start.y - lowest);
-        String group = UUID.randomUUID().toString();
-        int npcs = 0;
+        Vec3 from = towardsThrower(level, ownerId, cx, cz);
+        Vec3 start = new Vec3(cx + from.x * BACK, Math.min(highest + HEIGHT, level.getMaxY() - 1.0), cz + from.z * BACK);
+        Vec3 split = start.lerp(new Vec3(cx, highest, cz), SPLIT);
+        // the pearls have nobody's own chunk loading, so the whole way in stays loaded while they fly
+        for (double f = 0.0; f < 1.0; f += 0.25) {
+            WitherCannon.keepLoaded(level, (int) Math.floor(cx + from.x * BACK * (1 - f)), (int) Math.floor(cz + from.z * BACK * (1 - f)), 16.0, 300);
+        }
+        java.util.Random random = new java.util.Random();
         List<ThrownEnderpearl> pearls = new ArrayList<>();
-        List<Integer> fallTicks = new ArrayList<>();
+        List<Vec3> aims = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             double tx = txs[i];
             double tz = tzs[i];
-            double fromY = Math.min(grounds[i] + height, level.getMaxY() - 1.0);
-            double fall = Math.max(1.0, fromY - grounds[i]);
-            double vy = -1.2;
-            double y = 0.0;
-            double reach = 0.0;
-            double h = 1.0;
-            int ticks = 0;
-
-            for (; ticks < 200 && y > -fall; ticks++) {
-                vy = (vy - 0.03) * 0.99;
-                h *= 0.99;
-                y += vy;
-                reach += h;
-            }
-
-            double vx = (tx - cx) / Math.max(1.0, reach);
-            double vz = (tz - cz) / Math.max(1.0, reach);
             ThrownEnderpearl pearl = new ThrownEnderpearl(EntityTypes.ENDER_PEARL, level);
-            pearl.setPos(start.x, fromY, start.z);
-            pearl.setDeltaMovement(vx, -1.2, vz);
+            pearl.setPos(start.x, start.y, start.z);
+            Vec3 beam = split.add(random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5);
+            pearl.setDeltaMovement(velocity(start, beam, BEAM_TICKS));
             pearl.addTag("solsmod_pearl_drop");
             PearlDrop.Target who = targets.get(i);
             if (who.player() != null) {
@@ -482,31 +455,81 @@ public final class PearlDrop {
                 pearl.addTag("solsmod_pd_name:" + name + (who.npc().name().isEmpty() ? "|default" : "|skin"));
                 pearl.addTag(blockTag);
                 pearl.addTag("solsmod_pd_owner:" + ownerId);
-                pearl.addTag(GROUP_PREFIX + group);
-                npcs++;
                 if (fresh) {
                     pearl.addTag("solsmod_pd_fresh");
                 }
             }
 
             pearls.add(pearl);
-            fallTicks.add(ticks);
+            aims.add(new Vec3(tx, grounds[i], tz));
         }
 
-        int longest = fallTicks.stream().mapToInt(Integer::intValue).max().orElse(0);
-        if (npcs > 1) {
-            GROUPS.put(group, new Group(level, npcs, level.getGameTime() + longest + 60));
-        }
+        List<Integer> turns = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            int wait = longest - fallTicks.get(i);
-            if (wait <= 0) {
-                level.addFreshEntity(pearls.get(i));
+            turns.add(i);
+        }
+        java.util.Collections.shuffle(turns, random);
+        for (int i = 0; i < n; i++) {
+            int wait = turns.get(i) * STREAM_TICKS / n;
+            if (wait == 0) {
+                launch(level, pearls.get(i), aims.get(i));
             } else {
-                LATER.add(new Later(level, level.getGameTime() + wait, pearls.get(i)));
+                LATER.add(new Later(level, level.getGameTime() + wait, pearls.get(i), aims.get(i)));
             }
         }
 
         level.playSound(null, start.x, start.y, start.z, SoundEvents.ENDER_PEARL_THROW, SoundSource.PLAYERS, 1.5F, 0.6F);
+    }
+
+    /** Flat direction from the drop towards whoever threw it (north if they're right on it or elsewhere). */
+    private static Vec3 towardsThrower(ServerLevel level, String ownerId, double cx, double cz) {
+        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(UUID.fromString(ownerId));
+        if (owner != null && owner.level() == level) {
+            Vec3 flat = new Vec3(owner.getX() - cx, 0.0, owner.getZ() - cz);
+            if (flat.lengthSqr() < 4.0) {
+                flat = new Vec3(-owner.getLookAngle().x, 0.0, -owner.getLookAngle().z);
+            }
+            if (flat.lengthSqr() > 1.0E-4) {
+                return flat.normalize();
+            }
+        }
+        return new Vec3(0.0, 0.0, -1.0);
+    }
+
+    /** The speed that takes a thrown pearl from one point to another in this many ticks (with its gravity and drag). */
+    private static Vec3 velocity(Vec3 from, Vec3 to, int ticks) {
+        double fall = 0.0;
+        double sink = 0.0;
+        double reach = 0.0;
+        double drag = 1.0;
+        for (int t = 0; t < ticks; t++) {
+            sink = (sink - GRAVITY) * DRAG;
+            fall += sink;
+            drag *= DRAG;
+            reach += drag;
+        }
+        return new Vec3((to.x - from.x) / reach, (to.y - from.y - fall) / reach, (to.z - from.z) / reach);
+    }
+
+    private static void launch(ServerLevel level, ThrownEnderpearl pearl, Vec3 aim) {
+        pearl.addTag(AIM_PREFIX + (level.getGameTime() + BEAM_TICKS) + ":" + aim.x + ":" + aim.y + ":" + aim.z);
+        level.addFreshEntity(pearl);
+    }
+
+    /** Each tick of a drop's pearl: once its time in the beam is over it breaks out towards its own spot. */
+    public static void steer(ThrownEnderpearl pearl) {
+        for (String tag : pearl.entityTags()) {
+            if (tag.startsWith(AIM_PREFIX)) {
+                String[] aim = tag.substring(AIM_PREFIX.length()).split(":");
+                if (pearl.level().getGameTime() >= Long.parseLong(aim[0])) {
+                    Vec3 to = new Vec3(Double.parseDouble(aim[1]), Double.parseDouble(aim[2]), Double.parseDouble(aim[3]));
+                    pearl.setDeltaMovement(velocity(pearl.position(), to, FAN_TICKS));
+                    pearl.needsSync = true;
+                    pearl.removeTag(tag);
+                }
+                return;
+            }
+        }
     }
 
     public static void land(ThrownEnderpearl pearl, HitResult hit) {
@@ -534,30 +557,16 @@ public final class PearlDrop {
             }
 
             Vec3 at = landingSpot(level, pearl, hit);
-            Group group = pearl.entityTags().stream().filter(t -> t.startsWith(GROUP_PREFIX)).findFirst()
-                .map(t -> GROUPS.get(t.substring(GROUP_PREFIX.length()))).orElse(null);
             pearl.discard();
             if (npcId != null && npcName != null) {
                 String id = npcId;
                 String name = npcName;
                 String block = blockTag;
-                Runnable appear = () -> {
-                    Mannequin spawned = spawnNpc(level, at, id, name, block, fresh);
-                    if (ownerTag != null) {
-                        spawned.addTag(ownerTag);
-                    }
-                    level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
-                };
-                if (group == null) {
-                    appear.run();
-                } else {
-                    // the whole drop's NPCs appear on the same tick, once the last of its pearls has landed
-                    group.waiting.add(appear);
-                    if (group.waiting.size() >= group.npcs) {
-                        GROUPS.values().remove(group);
-                        group.release();
-                    }
+                Mannequin spawned = spawnNpc(level, at, id, name, block, fresh);
+                if (ownerTag != null) {
+                    spawned.addTag(ownerTag);
                 }
+                level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
             } else if (var13 != null) {
                 ServerPlayer member = level.getServer().getPlayerList().getPlayer(var13);
                 if (member != null && member.isAlive()) {
@@ -824,33 +833,10 @@ public final class PearlDrop {
     private PearlDrop() {
     }
 
-    /** Pearls waiting to be let go (shorter falls wait so the whole drop lands together). */
+    /** Pearls still to leave: they go out one after another to make the stream. */
     private static final List<Later> LATER = new ArrayList<>();
 
-    private record Later(ServerLevel level, long at, ThrownEnderpearl pearl) {
-    }
-
-    /** A drop's NPC pearls that are still falling: the NPCs of the ones that landed wait for the rest. */
-    private static final Map<String, Group> GROUPS = new HashMap<>();
-
-    private static final class Group {
-        final ServerLevel level;
-        final int npcs;
-        final long deadline;
-        final List<Runnable> waiting = new ArrayList<>();
-
-        Group(ServerLevel level, int npcs, long deadline) {
-            this.level = level;
-            this.npcs = npcs;
-            this.deadline = deadline;
-        }
-
-        void release() {
-            for (Runnable r : this.waiting) {
-                r.run();
-            }
-            this.waiting.clear();
-        }
+    private record Later(ServerLevel level, long at, ThrownEnderpearl pearl, Vec3 aim) {
     }
 
     record Target(Entity player, PearlDropBlockEntity.NpcSlot npc) {
