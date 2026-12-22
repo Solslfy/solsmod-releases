@@ -58,7 +58,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.phys.HitResult.Type;
 
 public final class PearlDrop {
@@ -613,16 +612,27 @@ public final class PearlDrop {
 
     /**
      * Feet that are inside a block's collision shape (a slab, a stair, a side hit's offset point) are lifted to
-     * the top of that shape, so the NPC stands on the surface instead of sinking into it.
+     * the top of that shape under them, so the NPC stands on the surface instead of sinking into it. Feet that
+     * already fit (air, a ladder, an open door) are left alone.
      */
-    private static Vec3 onSurface(ServerLevel level, Vec3 feet) {
-        BlockPos pos = BlockPos.containing(feet.x, feet.y, feet.z);
-        VoxelShape shape = level.getBlockState(pos).getCollisionShape(level, pos);
-        if (shape.isEmpty()) {
+    public static Vec3 onSurface(ServerLevel level, Vec3 feet) {
+        if (fits(level, feet)) {
             return feet;
         }
-        double top = pos.getY() + shape.max(Direction.Axis.Y);
-        return feet.y < top ? new Vec3(feet.x, top, feet.z) : feet;
+        BlockPos pos = BlockPos.containing(feet.x, feet.y, feet.z);
+        double lx = feet.x - pos.getX();
+        double lz = feet.z - pos.getZ();
+        double top = Double.NEGATIVE_INFINITY;
+        for (AABB box : level.getBlockState(pos).getCollisionShape(level, pos).toAabbs()) {
+            if (lx >= box.minX && lx <= box.maxX && lz >= box.minZ && lz <= box.maxZ) {
+                top = Math.max(top, box.maxY);
+            }
+        }
+        if (top == Double.NEGATIVE_INFINITY) {
+            return feet;
+        }
+        double y = pos.getY() + top;
+        return feet.y < y ? new Vec3(feet.x, y, feet.z) : feet;
     }
 
     private static boolean fits(ServerLevel level, Vec3 feet) {
