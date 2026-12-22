@@ -24,7 +24,7 @@ loom {
 			source sourceSets.servertest
 			runDir "run/servertest"
 			programArgs "nogui"
-			vmArgs "-Xmx1024m"
+			vmArgs "-Xmx768m", "-XX:MaxMetaspaceSize=384m", "-XX:ReservedCodeCacheSize=128m"
 			ideConfigGenerated false
 		}
 	}
@@ -71,6 +71,13 @@ processResources {
 tasks.named("runServerTest") {
 	def dir = file("run/servertest")
 	doFirst {
+		// another copy's server test can be running on the same machine: started short of memory, the server gets killed
+		def meminfo = new File("/proc/meminfo")
+		def free = { -> meminfo.readLines().find { it.startsWith("MemAvailable:") }.split()[1].toLong().intdiv(1024) }
+		for (int i = 0; meminfo.exists() && free() < 1800 && i < 120; i++) {
+			if (i % 12 == 0) println "Waiting for memory: ${free()} MB free, the server needs about 1800"
+			sleep(5000)
+		}
 		delete dir
 		dir.mkdirs()
 		new File(dir, "eula.txt").text = "eula=true\n"
