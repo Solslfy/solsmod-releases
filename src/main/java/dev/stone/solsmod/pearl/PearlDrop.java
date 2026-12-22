@@ -57,6 +57,7 @@ import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -90,8 +91,9 @@ public final class PearlDrop {
     private static final double FAN_RISE = 24.0;
     /** With more than this part of the pearls blocked, the stream comes from straight above. */
     private static final double MAX_BLOCKED = 0.1;
-    /** A pearl that stops this near its spot (a step, a slope) counts as there. */
+    /** A pearl that stops this near its spot (a step, a slope) counts as there: this far across and this far up or down. */
     private static final double CLOSE_ENOUGH = 4.0;
+    private static final double CLOSE_ENOUGH_DOWN = 1.5;
     /** The stream leaves over this long, so the drop lands as a wave. */
     private static final int STREAM_TICKS = 40;
     private static final int BEAM_TICKS = 30;
@@ -473,7 +475,7 @@ public final class PearlDrop {
             ThrownEnderpearl pearl = new ThrownEnderpearl(EntityTypes.ENDER_PEARL, level);
             pearl.setPos(at.x, at.y, at.z);
             pearl.setDeltaMovement(velocity(at, beam, BEAM_TICKS));
-            pearl.addTag("solsmod_pearl_drop");
+            pearl.addTag(PEARL_TAG);
             PearlDrop.Target who = targets.get(i);
             if (who.player() != null) {
                 pearl.addTag("solsmod_pd:" + who.player().getUUID());
@@ -552,16 +554,25 @@ public final class PearlDrop {
             }
             speed = speed.add(0.0, -GRAVITY, 0.0).scale(DRAG);
             Vec3 next = pos.add(speed);
-            HitResult hit = level.clip(new PastLeaves(pos, next));
+            HitResult hit = clip(level, pos, next);
             if (hit.getType() != Type.MISS) {
-                return hit.getLocation().distanceTo(aim) <= CLOSE_ENOUGH;
+                // a stop on the ground near the spot counts (a step, a slope); a wall beside it doesn't
+                Vec3 at = hit.getLocation();
+                return Math.abs(at.y - aim.y) <= CLOSE_ENOUGH_DOWN && Math.hypot(at.x - aim.x, at.z - aim.z) <= CLOSE_ENOUGH;
             }
             pos = next;
         }
         return true;
     }
 
-    /** Looks for solid blocks but not leaves: spots are picked under them, so treetops are never in the way. */
+    /**
+     * Where a drop's pearl hits a block on its way from one point to the next: solid blocks only. Leaves don't stop
+     * it, so a spot under a canopy is reached (the pearl's own flight uses this too, see PearlDropLeavesMixin).
+     */
+    public static HitResult clip(Level level, Vec3 from, Vec3 to) {
+        return level.clipIncludingBorder(new PastLeaves(from, to));
+    }
+
     private static final class PastLeaves extends ClipContext {
         PastLeaves(Vec3 from, Vec3 to) {
             super(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty());

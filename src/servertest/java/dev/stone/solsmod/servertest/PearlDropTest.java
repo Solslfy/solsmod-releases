@@ -63,7 +63,9 @@ final class PearlDropTest {
         });
         tests.put("pearl drop under trees", t -> {
             Drop d = new Drop(t, MAIN);
-            d.build(-5, 25, 5, 5, 0, 30, Blocks.OAK_LEAVES);
+            // two canopies over the spots, so a pearl has to get through both
+            d.build(-5, 25, 10, 10, 0, 30, Blocks.OAK_LEAVES);
+            d.build(-5, 25, 30, 30, 0, 30, Blocks.OAK_LEAVES);
             d.pull(true);
         });
         tests.put("pearl drop on a wide map", t -> {
@@ -109,6 +111,13 @@ final class PearlDropTest {
             t.waitFor("the chunks of " + dim, () -> this.level.isPositionEntityTicking(new BlockPos(8, 0, 14))
                 && this.level.isPositionEntityTicking(new BlockPos(8, 0, 80)));
             this.ground = t.fromServer(() -> this.level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, 8, 14));
+            // the drop tests leave a stone platform at y 99 over the spots: it would catch the pearls
+            t.command(in(dim) + "fill -30 99 -30 40 104 40 minecraft:air");
+            sleep(500);
+        }
+
+        private static String in(String dim) {
+            return "execute in " + dim + " run ";
         }
 
         void build(int x0, int x1, int up0, int up1, int z0, int z1, Block block) {
@@ -158,10 +167,14 @@ final class PearlDropTest {
                 });
                 check(fromTheSide ? side[0] > 40.0 : side[0] < 20.0, "the pearls should come from " + (fromTheSide ? "the thrower's side" : "straight above")
                     + " but were seen up to z " + side[0]);
+                // every NPC lands on the ground of a picked spot (not on a canopy), and the spots each get one
                 List<String> off = this.t.fromServer(() -> all(Mannequin.class).stream()
-                    .filter(e -> spots.stream().noneMatch(s -> Math.hypot(SpawnMap.x(s) + 0.5 - e.getX(), SpawnMap.z(s) + 0.5 - e.getZ()) <= 3.0))
+                    .filter(e -> spots.stream().noneMatch(s -> Math.hypot(SpawnMap.x(s) + 0.5 - e.getX(), SpawnMap.z(s) + 0.5 - e.getZ()) <= 3.0 && e.getY() < this.ground + 1.5))
                     .map(e -> e.position().toString()).toList());
-                check(off.isEmpty(), "NPCs landed off the picked spots, at " + off);
+                check(off.isEmpty(), "NPCs landed off the picked spots or above the ground, at " + off);
+                int covered = this.t.fromServer(() -> (int)spots.stream().filter(s -> all(Mannequin.class).stream()
+                    .anyMatch(e -> Math.hypot(SpawnMap.x(s) + 0.5 - e.getX(), SpawnMap.z(s) + 0.5 - e.getZ()) <= 2.0)).count());
+                check(covered >= spots.size() * 0.9, "only " + covered + " of " + spots.size() + " spots got an NPC");
                 for (int i = 0; i < 100 && (this.watcher.sees("mannequin") != spots.size() || this.watcher.sees("ender_pearl") > 0); i++) {
                     sleep(100);
                 }
