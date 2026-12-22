@@ -1325,6 +1325,9 @@ public final class SubServers {
         if (!name.matches("[a-z0-9_]{1,24}") || name.endsWith("_nether") || name.endsWith("_end")) {
             return "Names can use a-z, 0-9 and _ (up to 24), and can't end in _nether or _end";
         }
+        if (name.equals(ALL)) {
+            return "\"all\" means every sub server, so it can't be a name";
+        }
         if (SUBS.containsKey(name)) {
             return "There's already a sub server called " + name;
         }
@@ -1348,16 +1351,13 @@ public final class SubServers {
     private static int create(CommandContext<CommandSourceStack> c, long seed) {
         String name = StringArgumentType.getString(c, "name").toLowerCase(java.util.Locale.ROOT);
         String type = StringArgumentType.getString(c, "type").toLowerCase(java.util.Locale.ROOT);
-        if (!name.matches("[a-z0-9_]{1,24}") || name.endsWith("_nether") || name.endsWith("_end")) {
-            c.getSource().sendFailure(Component.literal("Names can use a-z, 0-9 and _ (up to 24), and can't end in _nether or _end"));
+        String bad = badName(name);
+        if (bad != null) {
+            c.getSource().sendFailure(Component.literal(bad));
             return 0;
         }
         if (!List.of("normal", "flat", "void").contains(type)) {
             c.getSource().sendFailure(Component.literal("Type must be normal, flat or void"));
-            return 0;
-        }
-        if (SUBS.containsKey(name)) {
-            c.getSource().sendFailure(Component.literal("There's already a sub server called " + name));
             return 0;
         }
         Sub sub = new Sub(name, type, seed, BlockPos.ZERO);
@@ -1488,7 +1488,7 @@ public final class SubServers {
                     return WorldTransfer.ask(c.getSource().getPlayerOrException(), name) ? 1 : 0;
                 })))
             .then(Commands.literal("rtp").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(c -> rtpCmd(c, null, null, null))
                     .then(Commands.literal("on").executes(c -> rtpCmd(c, true, null, null)))
                     .then(Commands.literal("off").executes(c -> rtpCmd(c, false, null, null)))
@@ -1506,40 +1506,43 @@ public final class SubServers {
                         .then(Commands.literal("always").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), true)))
                         .then(Commands.literal("firsttime").executes(c -> gamemodeCmd(c, StringArgumentType.getString(c, "mode"), false))))))
             .then(Commands.literal("settings").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(c -> settingsCmd(c, null))
                     .then(Commands.literal("own").executes(c -> settingsCmd(c, true)))
                     .then(Commands.literal("shared").executes(c -> settingsCmd(c, false)))))
+            .then(Commands.literal("copy").requires(SubServers::op)
+                .then(Commands.argument("from", StringArgumentType.word()).suggests(NAMES)
+                    .then(Commands.argument("to", StringArgumentType.word()).suggests(NAMES_AND_ALL).executes(SubServers::copyCmd))))
             .then(Commands.literal("difficulty").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(c -> difficultyCmd(c, null))
                     .then(Commands.argument("level", StringArgumentType.word())
                         .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(List.of("peaceful", "easy", "normal", "hard", "default"), b))
                         .executes(c -> difficultyCmd(c, StringArgumentType.getString(c, "level"))))))
             .then(Commands.literal("home").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(c -> homeCmd(c, null))
                     .then(Commands.literal("on").executes(c -> homeCmd(c, true)))
                     .then(Commands.literal("off").executes(c -> homeCmd(c, false)))))
             .then(Commands.literal("returnspot").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(c -> returnCmd(c, null))
                     .then(Commands.literal("on").executes(c -> returnCmd(c, true)))
                     .then(Commands.literal("off").executes(c -> returnCmd(c, false)))))
             .then(Commands.literal("locatorbar").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(c -> locatorCmd(c, null))
                     .then(Commands.literal("on").executes(c -> locatorCmd(c, true)))
                     .then(Commands.literal("off").executes(c -> locatorCmd(c, false)))))
             .then(Commands.literal("spawnprotect").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(c -> spawnProtect(c, -1))
                     .then(Commands.literal("on").executes(c -> spawnProtect(c, 16)))
                     .then(Commands.literal("off").executes(c -> spawnProtect(c, 0)))
                     .then(Commands.argument("radius", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 1000))
                         .executes(c -> spawnProtect(c, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "radius"))))))
             .then(Commands.literal("lock").requires(SubServers::op)
-                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES)
+                .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(SubServers::showLocks)
                     .then(Commands.argument("what", StringArgumentType.word())
                         .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("join", "build", "pvp"), b))
@@ -1551,9 +1554,12 @@ public final class SubServers {
                             .executes(c -> editLock(c, "add"))))
                         .then(Commands.literal("remove").then(Commands.argument("player", StringArgumentType.word())
                             .suggests((c, b) -> {
-                                Sub sub = SUBS.get(StringArgumentType.getString(c, "name"));
+                                String name = StringArgumentType.getString(c, "name");
                                 String what = StringArgumentType.getString(c, "what");
-                                return SharedSuggestionProvider.suggest(sub == null ? List.of() : sub.lock(what).names, b);
+                                List<Sub> subs = name.equals(ALL) ? List.copyOf(SUBS.values()) : SUBS.containsKey(name) ? List.of(SUBS.get(name)) : List.of();
+                                java.util.Set<String> names = new java.util.LinkedHashSet<>();
+                                subs.forEach(sub -> names.addAll(sub.lock(what).names));
+                                return SharedSuggestionProvider.suggest(names, b);
                             })
                             .executes(c -> editLock(c, "remove"))))
                         .then(Commands.literal("clear").executes(c -> editLock(c, "clear"))))))
@@ -1614,67 +1620,163 @@ public final class SubServers {
         }
     }
 
+    /** The name that means every sub server (a sub server can't take it as its name). */
+    static final String ALL = "all";
+
     private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> NAMES_AND_LOBBY = (c, b) -> {
-        List<String> all = new ArrayList<>(List.of("lobby"));
+        List<String> all = new ArrayList<>(List.of("lobby", ALL));
         all.addAll(SUBS.keySet());
         return net.minecraft.commands.SharedSuggestionProvider.suggest(all, b);
     };
 
+    private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> NAMES_AND_ALL = (c, b) -> {
+        List<String> all = new ArrayList<>(List.of(ALL));
+        all.addAll(SUBS.keySet());
+        return SharedSuggestionProvider.suggest(all, b);
+    };
+
+    /** The sub servers a command's name means: that one, or every one for "all". Null if there's none (already said). */
+    private static List<Sub> targets(CommandContext<CommandSourceStack> c, String name) {
+        if (name.equals(ALL)) {
+            if (SUBS.isEmpty()) {
+                c.getSource().sendFailure(Component.literal("There are no sub servers yet"));
+                return null;
+            }
+            return List.copyOf(SUBS.values());
+        }
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+            return null;
+        }
+        return List.of(sub);
+    }
+
     private static int gamemodeCmd(CommandContext<CommandSourceStack> c, String mode, Boolean always) {
         String w = StringArgumentType.getString(c, "world");
         boolean lobby = w.equals("lobby");
-        Sub sub = lobby ? null : SUBS.get(w);
-        if (!lobby && sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + w));
+        List<Sub> subs = lobby ? List.of() : targets(c, w);
+        if (!lobby && subs == null) {
             return 0;
         }
+        GameType m = null;
         if (mode != null) {
-            GameType m = mode.equals("default") ? null : GameType.byName(mode, null);
+            m = mode.equals("default") ? null : GameType.byName(mode, null);
             if (m == null && !mode.equals("default")) {
                 c.getSource().sendFailure(Component.literal("Game modes: survival, creative, adventure, spectator, default"));
                 return 0;
             }
-            if (lobby) {
+        }
+        if (lobby) {
+            if (mode != null) {
                 lobbyGamemode = m;
                 if (always != null) {
                     lobbyGamemodeAlways = always;
                 }
-            } else {
-                sub.gamemode = m;
-                if (always != null) {
-                    sub.gamemodeAlways = always;
-                }
+                save();
+                applyGamemodeToPlayers(LOBBY);
             }
-            save();
-            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-                if (groupOf(p.level()).equals(lobby ? LOBBY : w)) {
-                    applyGamemode(p, lobby ? LOBBY : w, false);
-                }
+            msg(c, lobbyGamemodeText(), ChatFormatting.GREEN);
+            return 1;
+        }
+        for (Sub sub : subs) {
+            if (mode != null) {
+                setGamemode(sub, m, always);
+            }
+            msg(c, sub.name + " game mode: " + gamemodeText(sub), ChatFormatting.GREEN);
+        }
+        return 1;
+    }
+
+    /** Sets a sub server's game mode (and when it applies) and puts the people in it into it now. */
+    private static void setGamemode(Sub sub, GameType m, Boolean always) {
+        sub.gamemode = m;
+        if (always != null) {
+            sub.gamemodeAlways = always;
+        }
+        save();
+        applyGamemodeToPlayers(sub.name);
+    }
+
+    private static void applyGamemodeToPlayers(String group) {
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (groupOf(p.level()).equals(group)) {
+                applyGamemode(p, group, false);
             }
         }
-        GameType m = lobby ? lobbyGamemode : sub.gamemode;
-        boolean a = lobby ? lobbyGamemodeAlways : sub.gamemodeAlways;
-        msg(c, w + " game mode: " + (m == null ? (lobby ? "not set (people keep theirs)" : "the server's default (" + server.getDefaultGameType().getName() + ")")
-            : m.getName() + (a ? ", set every time someone comes in (not ops and Builders)" : ", set the first time someone comes in")), ChatFormatting.GREEN);
-        return 1;
+    }
+
+    private static String lobbyGamemodeText() {
+        GameType m = lobbyGamemode;
+        return "lobby game mode: " + (m == null ? "not set (people keep theirs)"
+            : m.getName() + (lobbyGamemodeAlways ? ", set every time someone comes in (not ops and Builders)" : ", set the first time someone comes in"));
+    }
+
+    private static String gamemodeText(Sub sub) {
+        GameType m = sub.gamemode;
+        return m == null ? "the server's default (" + server.getDefaultGameType().getName() + ")"
+            : m.getName() + (sub.gamemodeAlways ? ", set every time someone comes in (not ops and Builders)" : ", set the first time someone comes in");
     }
 
     private static int settingsCmd(CommandContext<CommandSourceStack> c, Boolean own) {
         String name = StringArgumentType.getString(c, "name");
-        if (!SUBS.containsKey(name)) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, name);
+        if (subs == null) {
             return 0;
         }
-        if (own != null) {
-            if (own && !SubSettings.hasOwn(name)) {
-                SubSettings.makeOwn(name, null);
-            } else if (!own) {
-                SubSettings.removeOwn(name);
+        for (Sub sub : subs) {
+            if (own != null) {
+                if (own && !SubSettings.hasOwn(sub.name)) {
+                    SubSettings.makeOwn(sub.name, null);
+                } else if (!own) {
+                    SubSettings.removeOwn(sub.name);
+                }
             }
+            msg(c, SubSettings.hasOwn(sub.name)
+                ? sub.name + " has its own Solsmod settings. Change them with /solsmod-setting while you're in " + sub.name + " (from the console or elsewhere, /solsmod-setting changes the server's)."
+                : sub.name + " uses the server's Solsmod settings. /solsmod-sub settings " + sub.name + " own gives it its own copy.", ChatFormatting.GREEN);
         }
-        msg(c, SubSettings.hasOwn(name)
-            ? name + " has its own Solsmod settings. Change them with /solsmod-setting while you're in " + name + " (from the console or elsewhere, /solsmod-setting changes the server's)."
-            : name + " uses the server's Solsmod settings. /solsmod-sub settings " + name + " own gives it its own copy.", ChatFormatting.GREEN);
+        return 1;
+    }
+
+    /** /solsmod-sub copy <from> <to>: gives `to` the same settings as `from` (not its spawn, homes or bans). */
+    private static int copyCmd(CommandContext<CommandSourceStack> c) {
+        String from = StringArgumentType.getString(c, "from");
+        String to = StringArgumentType.getString(c, "to");
+        Sub src = SUBS.get(from);
+        if (src == null) {
+            c.getSource().sendFailure(Component.literal("There's no sub server called " + from));
+            return 0;
+        }
+        List<Sub> targets = targets(c, to);
+        if (targets == null) {
+            return 0;
+        }
+        List<Sub> dsts = targets.stream().filter(d -> d != src).toList();
+        if (dsts.isEmpty()) {
+            c.getSource().sendFailure(Component.literal(to.equals(ALL) ? "There's no other sub server to copy " + from + " to" : "Pick a different sub server to copy " + from + " to"));
+            return 0;
+        }
+        for (Sub dst : dsts) {
+            dst.protect = src.protect;
+            dst.locatorBar = src.locatorBar;
+            dst.rtp = src.rtp;
+            dst.rtpRadius = src.rtpRadius;
+            dst.rtpFirstJoin = src.rtpFirstJoin;
+            dst.returnSpot = src.returnSpot;
+            dst.homesOn = src.homesOn;
+            dst.locks.clear();
+            src.locks.forEach((k, l) -> {
+                if (l.on()) {
+                    dst.locks.put(k, SubLock.load(l.save()));
+                }
+            });
+            setGamemode(dst, src.gamemode, src.gamemodeAlways);
+            setDifficulty(dst, src.difficulty);
+            SubSettings.copy(from, dst.name);
+            msg(c, "Copied " + from + "'s settings to " + dst.name + ". Its spawn, homes and bans stay as they are.", ChatFormatting.GREEN);
+        }
+        save();
         return 1;
     }
 
@@ -1693,135 +1795,152 @@ public final class SubServers {
         p.connection.send(new net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket(data.getDifficulty(), data.isDifficultyLocked()));
     }
 
+    /** Sets a sub server's own difficulty (null = the same as the main world's) and applies it to its worlds and the people in it. */
+    private static void setDifficulty(Sub sub, net.minecraft.world.Difficulty d) {
+        sub.difficulty = d;
+        for (RuntimeLevelConfig cfg : sub.configs) {
+            cfg.setMirrorOverworldDifficulty(d == null);
+            if (d != null) {
+                cfg.setDifficulty(d);
+            }
+        }
+        save();
+        spawnFlags(sub);
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (groupOf(p.level()).equals(sub.name)) {
+                sendDifficulty(p);
+            }
+        }
+    }
+
     private static int difficultyCmd(CommandContext<CommandSourceStack> c, String level) {
         String name = StringArgumentType.getString(c, "name");
-        Sub sub = SUBS.get(name);
-        if (sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, name);
+        if (subs == null) {
             return 0;
         }
+        net.minecraft.world.Difficulty d = null;
         if (level != null) {
-            net.minecraft.world.Difficulty d = level.equals("default") ? null : net.minecraft.world.Difficulty.byName(level);
+            d = level.equals("default") ? null : net.minecraft.world.Difficulty.byName(level);
             if (d == null && !level.equals("default")) {
                 c.getSource().sendFailure(Component.literal("Difficulties: peaceful, easy, normal, hard, default"));
                 return 0;
             }
-            sub.difficulty = d;
-            for (RuntimeLevelConfig cfg : sub.configs) {
-                cfg.setMirrorOverworldDifficulty(d == null);
-                if (d != null) {
-                    cfg.setDifficulty(d);
-                }
-            }
-            save();
-            spawnFlags(sub);
-            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-                if (groupOf(p.level()).equals(name)) {
-                    sendDifficulty(p);
-                }
-            }
         }
-        net.minecraft.world.Difficulty now = sub.over != null ? sub.over.asLevel().getDifficulty() : server.getWorldData().getDifficulty();
-        msg(c, name + " difficulty: " + now.getSerializedName() + (sub.difficulty == null ? " (same as the main world)" : ""), ChatFormatting.GREEN);
+        for (Sub sub : subs) {
+            if (level != null) {
+                setDifficulty(sub, d);
+            }
+            net.minecraft.world.Difficulty now = sub.over != null ? sub.over.asLevel().getDifficulty() : server.getWorldData().getDifficulty();
+            msg(c, sub.name + " difficulty: " + now.getSerializedName() + (sub.difficulty == null ? " (same as the main world)" : ""), ChatFormatting.GREEN);
+        }
         return 1;
     }
 
     private static int homeCmd(CommandContext<CommandSourceStack> c, Boolean on) {
-        String name = StringArgumentType.getString(c, "name");
-        Sub sub = SUBS.get(name);
-        if (sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, StringArgumentType.getString(c, "name"));
+        if (subs == null) {
             return 0;
         }
+        for (Sub sub : subs) {
+            if (on != null) {
+                sub.homesOn = on;
+            }
+            msg(c, sub.name + " homes: " + (sub.homesOn ? "on (players use /home, up to " + Homes.MAX + " each)" : "off"), sub.homesOn ? ChatFormatting.GREEN : ChatFormatting.GRAY);
+        }
         if (on != null) {
-            sub.homesOn = on;
             save();
         }
-        msg(c, name + " homes: " + (sub.homesOn ? "on (players use /home, up to " + Homes.MAX + " each)" : "off") , sub.homesOn ? ChatFormatting.GREEN : ChatFormatting.GRAY);
         return 1;
     }
 
     private static int rtpCmd(CommandContext<CommandSourceStack> c, Boolean on, Integer radius, Boolean firstJoin) {
-        String name = StringArgumentType.getString(c, "name");
-        Sub sub = SUBS.get(name);
-        if (sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, StringArgumentType.getString(c, "name"));
+        if (subs == null) {
             return 0;
         }
-        if (on != null) {
-            sub.rtp = on;
-        }
-        if (radius != null) {
-            sub.rtpRadius = radius;
-        }
-        if (firstJoin != null) {
-            sub.rtpFirstJoin = firstJoin;
+        for (Sub sub : subs) {
+            if (on != null) {
+                sub.rtp = on;
+            }
+            if (radius != null) {
+                sub.rtpRadius = radius;
+            }
+            if (firstJoin != null) {
+                sub.rtpFirstJoin = firstJoin;
+            }
+            msg(c, sub.name + " RTP: /rtp " + (sub.rtp ? "on" : "off") + ", up to " + sub.rtpRadius + " blocks from spawn, first join RTP "
+                + (sub.rtpFirstJoin ? "on (it becomes their spawn)" : "off") + (sub.type.equals("void") ? ". Void worlds have no ground to RTP to." : ""), ChatFormatting.GREEN);
         }
         save();
-        msg(c, name + " RTP: /rtp " + (sub.rtp ? "on" : "off") + ", up to " + sub.rtpRadius + " blocks from spawn, first join RTP "
-            + (sub.rtpFirstJoin ? "on (it becomes their spawn)" : "off") + (sub.type.equals("void") ? ". Void worlds have no ground to RTP to." : ""), ChatFormatting.GREEN);
         return 1;
     }
 
     private static int returnCmd(CommandContext<CommandSourceStack> c, Boolean on) {
-        String name = StringArgumentType.getString(c, "name");
-        Sub sub = SUBS.get(name);
-        if (sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, StringArgumentType.getString(c, "name"));
+        if (subs == null) {
             return 0;
         }
+        for (Sub sub : subs) {
+            if (on != null) {
+                sub.returnSpot = on;
+            }
+            msg(c, sub.returnSpot ? sub.name + ": joining again puts you back where you left" : sub.name + ": joining again puts you at your spawn there",
+                ChatFormatting.GREEN);
+        }
         if (on != null) {
-            sub.returnSpot = on;
             save();
         }
-        msg(c, sub.returnSpot ? name + ": joining again puts you back where you left" : name + ": joining again puts you at your spawn there",
-            ChatFormatting.GREEN);
         return 1;
     }
 
     private static int locatorCmd(CommandContext<CommandSourceStack> c, Boolean on) {
-        String name = StringArgumentType.getString(c, "name");
-        Sub sub = SUBS.get(name);
-        if (sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, StringArgumentType.getString(c, "name"));
+        if (subs == null) {
             return 0;
         }
+        for (Sub sub : subs) {
+            if (on != null) {
+                sub.locatorBar = on;
+            }
+            msg(c, sub.name + " locator bar: " + (sub.locatorBar ? "on" : "off"), sub.locatorBar ? ChatFormatting.GREEN : ChatFormatting.GRAY);
+        }
         if (on != null) {
-            sub.locatorBar = on;
             save();
         }
-        msg(c, name + " locator bar: " + (sub.locatorBar ? "on" : "off"), sub.locatorBar ? ChatFormatting.GREEN : ChatFormatting.GRAY);
         return 1;
     }
 
     private static int spawnProtect(CommandContext<CommandSourceStack> c, int radius) {
-        String name = StringArgumentType.getString(c, "name");
-        Sub sub = SUBS.get(name);
-        if (sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, StringArgumentType.getString(c, "name"));
+        if (subs == null) {
             return 0;
         }
+        for (Sub sub : subs) {
+            if (radius >= 0) {
+                sub.protect = radius;
+            }
+            msg(c, sub.protect <= 0 ? sub.name + " has no spawn protection"
+                : sub.name + " spawn protection: a circle " + sub.protect + " blocks around " + sub.spawn.getX() + ", " + sub.spawn.getZ()
+                    + " (ops and Builders can still build; /spawnzone shows it)", sub.protect > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY);
+        }
         if (radius >= 0) {
-            sub.protect = radius;
             save();
         }
-        msg(c, sub.protect <= 0 ? name + " has no spawn protection"
-            : name + " spawn protection: a circle " + sub.protect + " blocks around " + sub.spawn.getX() + ", " + sub.spawn.getZ()
-                + " (ops and Builders can still build; /spawnzone shows it)", sub.protect > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY);
         return 1;
     }
 
     private static int showLocks(CommandContext<CommandSourceStack> c) {
-        String name = StringArgumentType.getString(c, "name");
-        Sub sub = SUBS.get(name);
-        if (sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, StringArgumentType.getString(c, "name"));
+        if (subs == null) {
             return 0;
         }
-        for (String what : List.of("join", "build", "pvp")) {
-            SubLock l = sub.lock(what);
-            msg(c, what + ": " + l.describe() + (l.names.isEmpty() ? "" : " (" + String.join(", ", l.names) + ")"),
-                l.on() ? ChatFormatting.GOLD : ChatFormatting.GRAY);
+        for (Sub sub : subs) {
+            for (String what : List.of("join", "build", "pvp")) {
+                SubLock l = sub.lock(what);
+                msg(c, sub.name + " " + what + ": " + l.describe() + (l.names.isEmpty() ? "" : " (" + String.join(", ", l.names) + ")"),
+                    l.on() ? ChatFormatting.GOLD : ChatFormatting.GRAY);
+            }
         }
         return 1;
     }
@@ -1829,41 +1948,43 @@ public final class SubServers {
     private static int editLock(CommandContext<CommandSourceStack> c, String action) {
         String name = StringArgumentType.getString(c, "name");
         String what = StringArgumentType.getString(c, "what").toLowerCase(java.util.Locale.ROOT);
-        Sub sub = SUBS.get(name);
-        if (sub == null) {
-            c.getSource().sendFailure(Component.literal("There's no sub server called " + name));
+        List<Sub> subs = targets(c, name);
+        if (subs == null) {
             return 0;
         }
         if (!List.of("join", "build", "pvp").contains(what)) {
             c.getSource().sendFailure(Component.literal("Lock join, build or pvp"));
             return 0;
         }
-        SubLock l = sub.lock(what);
-        switch (action) {
-            case "rank" -> {
-                String r = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
-                l.minRank = switch (r) {
-                    case "builder" -> Ranks.Rank.BUILDER;
-                    case "op" -> Ranks.Rank.OP;
-                    case "owner" -> Ranks.Rank.OWNER;
-                    case "none" -> Ranks.Rank.NONE;
-                    default -> null;
-                };
-                if (l.minRank == null) {
-                    l.minRank = Ranks.Rank.NONE;
-                    c.getSource().sendFailure(Component.literal("Rank must be builder, op, owner or none"));
-                    return 0;
-                }
-            }
-            case "add" -> l.names.add(StringArgumentType.getString(c, "player").toLowerCase(java.util.Locale.ROOT));
-            case "remove" -> l.names.remove(StringArgumentType.getString(c, "player").toLowerCase(java.util.Locale.ROOT));
-            default -> {
-                l.minRank = Ranks.Rank.NONE;
-                l.names.clear();
+        Ranks.Rank rank = null;
+        if (action.equals("rank")) {
+            rank = switch (StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT)) {
+                case "builder" -> Ranks.Rank.BUILDER;
+                case "op" -> Ranks.Rank.OP;
+                case "owner" -> Ranks.Rank.OWNER;
+                case "none" -> Ranks.Rank.NONE;
+                default -> null;
+            };
+            if (rank == null) {
+                c.getSource().sendFailure(Component.literal("Rank must be builder, op, owner or none"));
+                return 0;
             }
         }
+        String player = action.equals("add") || action.equals("remove") ? StringArgumentType.getString(c, "player").toLowerCase(java.util.Locale.ROOT) : null;
+        for (Sub sub : subs) {
+            SubLock l = sub.lock(what);
+            switch (action) {
+                case "rank" -> l.minRank = rank;
+                case "add" -> l.names.add(player);
+                case "remove" -> l.names.remove(player);
+                default -> {
+                    l.minRank = Ranks.Rank.NONE;
+                    l.names.clear();
+                }
+            }
+            msg(c, sub.name + " " + what + ": " + l.describe() + (l.names.isEmpty() ? "" : " (" + String.join(", ", l.names) + ")"), ChatFormatting.GREEN);
+        }
         save();
-        msg(c, name + " " + what + ": " + l.describe() + (l.names.isEmpty() ? "" : " (" + String.join(", ", l.names) + ")"), ChatFormatting.GREEN);
         return 1;
     }
 
