@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin({HopperBlockEntity.class})
 public abstract class HopperPassMixin implements ItemPassMemory {
@@ -44,6 +45,16 @@ public abstract class HopperPassMixin implements ItemPassMemory {
     )
     private static void solsmod$before(Level level, BlockPos pos, BlockState state, HopperBlockEntity be, CallbackInfo ci) {
         ItemPassMemory.tick(level, pos, state, be, (ItemPassMemory)be);
+    }
+
+    @Inject(
+        method = {"ejectItems"},
+        at = {@At("RETURN")}
+    )
+    private static void solsmod$pushed(Level level, BlockPos pos, HopperBlockEntity be, CallbackInfoReturnable<Boolean> cir) {
+        if (cir.getReturnValueZ()) {
+            ItemPassMemory.afterPush(level, pos, be, (ItemPassMemory)be);
+        }
     }
 
     @Inject(

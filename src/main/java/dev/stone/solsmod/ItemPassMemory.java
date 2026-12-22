@@ -52,6 +52,17 @@ public interface ItemPassMemory {
         }
     }
 
+    /**
+     * After a hopper passed an item on: if it still holds items and blinks for its comparator, the comparator reads 0
+     * for {@link #BLINK} ticks, so each item that goes through is its own pulse.
+     */
+    static void afterPush(Level level, BlockPos pos, Container c, ItemPassMemory mem) {
+        if (!c.isEmpty() && FastHoppers.blinksForComparator(level, pos)) {
+            mem.solsmod$setBlinkUntil(level.getGameTime() + BLINK);
+            level.updateNeighbourForOutputSignal(pos, level.getBlockState(pos).getBlock());
+        }
+    }
+
     static void afterMove(Level level, Container c, ItemPassMemory mem) {
         if (!c.isEmpty() && mem.solsmod$lastHad() <= level.getGameTime()) {
             mem.solsmod$setLastHad(level.getGameTime());
@@ -77,7 +88,8 @@ public interface ItemPassMemory {
         if (be instanceof ItemPassMemory m
             && m.solsmod$blinkUntil() >= 0L
             && level.getGameTime() < m.solsmod$blinkUntil()
-            && be instanceof net.minecraft.world.level.block.entity.BlockEntity b && FastHoppers.isFast(level, b.getBlockPos())) {
+            && be instanceof net.minecraft.world.level.block.entity.BlockEntity b
+            && (FastHoppers.isFast(level, b.getBlockPos()) || FastHoppers.blinksForComparator(level, b.getBlockPos()))) {
             return 0;
         } else {
             return real == 0

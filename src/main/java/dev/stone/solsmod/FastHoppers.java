@@ -6,6 +6,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ComparatorBlock;
+import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -13,23 +14,58 @@ import net.minecraft.world.level.block.state.BlockState;
  * part of redstone keeps vanilla speed, so dropper/hopper loops, comparator clocks and sorters work like vanilla.
  * A hopper counts as redstone when a dropper, dispenser, crafter or comparator touches it, or a comparator reads it
  * through one solid block.
+ * <p>
+ * With hopper-blink on, a hopper that is slow only because a comparator reads it, and that passes items on to a
+ * fast hopper or a chest (a hopper in an item line, not a hopper clock), turns its comparator off for a moment after
+ * each item it passes on, so every item is a new pulse instead of one long signal while items queue up in it.
  */
 public final class FastHoppers {
     public static boolean isFast(Level level, BlockPos pos) {
         if (level == null || pos == null || !OrbitalStrikeWemmbuMod.getConfig().isFastHoppers()) {
             return false;
         }
-        return !partOfRedstone(level, pos);
+        return !touchesMachine(level, pos) && !nearComparator(level, pos);
     }
 
-    private static boolean partOfRedstone(Level level, BlockPos pos) {
+    /** Whether the hopper at pos should blink its comparator after passing an item on (see the class comment). */
+    public static boolean blinksForComparator(Level level, BlockPos pos) {
+        if (level == null || pos == null) {
+            return false;
+        }
+        var config = OrbitalStrikeWemmbuMod.getConfig();
+        if (!config.isFastHoppers() || !config.isHopperBlink() || touchesMachine(level, pos) || !nearComparator(level, pos)) {
+            return false;
+        }
+        BlockState state = level.getBlockState(pos);
+        if (!state.hasProperty(HopperBlock.FACING)) {
+            return false;
+        }
+        // passing into another slow hopper (a hopper clock, two hoppers both read by comparators) stays vanilla
+        BlockPos target = pos.relative(state.getValue(HopperBlock.FACING));
+        return !level.isLoaded(target) || !(level.getBlockState(target).getBlock() instanceof HopperBlock) || isFast(level, target);
+    }
+
+    private static boolean touchesMachine(Level level, BlockPos pos) {
+        for (Direction d : Direction.values()) {
+            BlockPos n = pos.relative(d);
+            if (level.isLoaded(n)) {
+                BlockState s = level.getBlockState(n);
+                if (s.is(Blocks.DROPPER) || s.is(Blocks.DISPENSER) || s.is(Blocks.CRAFTER)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean nearComparator(Level level, BlockPos pos) {
         for (Direction d : Direction.values()) {
             BlockPos n = pos.relative(d);
             if (!level.isLoaded(n)) {
                 continue;
             }
             BlockState s = level.getBlockState(n);
-            if (s.is(Blocks.DROPPER) || s.is(Blocks.DISPENSER) || s.is(Blocks.CRAFTER) || s.getBlock() instanceof ComparatorBlock) {
+            if (s.getBlock() instanceof ComparatorBlock) {
                 return true;
             }
             // a comparator reading the hopper through a solid block
