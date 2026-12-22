@@ -48,8 +48,10 @@ public class SorterHopperBlockEntity extends RandomizableContainerBlockEntity im
     private final List<ItemStack> filter = new ArrayList<>();
     private int match;
     private int cooldown = -1;
+    /** Whether it was empty after its last tick. */
+    private boolean wasEmpty;
     private long lastHad = -1L;
-    private long blinkUntil = -1L;
+    private long blinkUntil = 0L;
     private static final Set<DataComponentType<?>> NEVER = Set.of(DataComponents.DAMAGE, DataComponents.REPAIR_COST);
     private static final int[] SLOTS = new int[]{0, 1, 2, 3, 4};
 
@@ -209,6 +211,9 @@ public class SorterHopperBlockEntity extends RandomizableContainerBlockEntity im
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, SorterHopperBlockEntity be) {
         ItemPassMemory.tick(level, pos, state, be, be);
+        if (be.wasEmpty && !be.isEmpty() && !dev.stone.solsmod.FastHoppers.isFast(level, pos)) {
+            be.cooldown = 8; // like plain hoppers: the first item to come in waits, or it's gone before a comparator sees it
+        }
         be.cooldown--;
         if (be.cooldown <= 0 && state.getValue(HopperBlock.ENABLED)) {
             be.cooldown = 0;
@@ -216,7 +221,7 @@ public class SorterHopperBlockEntity extends RandomizableContainerBlockEntity im
             if (!be.isEmpty()) {
                 moved = be.eject(level, pos);
                 if (moved) {
-                    ItemPassMemory.afterPush(level, pos, be, be);
+                    ItemPassMemory.afterPush(level, pos, be);
                 }
             }
 
@@ -231,6 +236,7 @@ public class SorterHopperBlockEntity extends RandomizableContainerBlockEntity im
                 be.setChanged();
             }
         }
+        be.wasEmpty = be.isEmpty();
     }
 
     private boolean isFull() {

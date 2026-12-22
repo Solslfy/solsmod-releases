@@ -14,6 +14,7 @@ public interface ItemPassMemory {
 
     void solsmod$setLastHad(long var1);
 
+    /** When the blink ends, or -1. Starts at 0, so a comparator that was off for a blink when the server stopped looks again. */
     long solsmod$blinkUntil();
 
     void solsmod$setBlinkUntil(long var1);
@@ -53,11 +54,12 @@ public interface ItemPassMemory {
     }
 
     /**
-     * After a hopper passed an item on: if it still holds items and blinks for its comparator, the comparator reads 0
-     * for {@link #BLINK} ticks, so each item that goes through is its own pulse.
+     * After a hopper passed an item on: if it blinks for its comparator, the comparator reads 0 for {@link #BLINK}
+     * ticks, so each item that goes through is its own pulse. Also when that was its last item: the next one often
+     * comes in within the same tick, before the comparator has seen the hopper empty.
      */
-    static void afterPush(Level level, BlockPos pos, Container c, ItemPassMemory mem) {
-        if (!c.isEmpty() && FastHoppers.blinksForComparator(level, pos)) {
+    static void afterPush(Level level, BlockPos pos, ItemPassMemory mem) {
+        if (FastHoppers.blinksForComparator(level, pos)) {
             mem.solsmod$setBlinkUntil(level.getGameTime() + BLINK);
             level.updateNeighbourForOutputSignal(pos, level.getBlockState(pos).getBlock());
         }
