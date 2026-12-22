@@ -414,7 +414,7 @@ public class SolsMod implements ModInitializer {
         ),
         new SolsMod.HelpEntry(
             "Pearl Drop block",
-            "Click it to link/unlink yourself. Ops: click with a fishing rod to link the rod, with a totem to add NPCs (rename the totem to set their name and skin), or with a goat horn to set the gear NPCs spawn with. Pull the linked rod in to drop everyone's pearls where you aim; NPCs spawn where their pearls land",
+            "Click it to link/unlink yourself. Ops: click with a fishing rod to link the rod, with a totem to add NPCs (rename the totem to set their name and skin), with red concrete to remove NPCs (rename it to only remove the ones with that name), or with a goat horn to set the gear NPCs spawn with. Pull the linked rod in to drop everyone's pearls where you aim; NPCs spawn where their pearls land",
             s -> true
         ),
         new SolsMod.HelpEntry("/recommended-settings", "Freeze time and weather, clear weather, set day, Peaceful difficulty, keep inventory", SolsMod::isOp),
