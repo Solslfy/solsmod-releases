@@ -31,6 +31,7 @@ public final class ServerTests implements ModInitializer {
         DropTest.register(TESTS);
         SpawnMapTest.register(TESTS);
         PearlDropLandTest.register(TESTS);
+        SubSettingsTest.register(TESTS);
     }
 
     public final MinecraftServer server;

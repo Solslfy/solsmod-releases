@@ -141,6 +141,19 @@ public final class SubSettings {
         }
     }
 
+    /** Gives `to` the same Solsmod settings as `from`: its own copy if `from` has one, else the server's. */
+    static void copy(String from, String to) {
+        if (!hasOwn(from)) {
+            removeOwn(to);
+            return;
+        }
+        try {
+            makeOwn(to, JsonParser.parseString(Files.readString(file(server, from))).getAsJsonObject());
+        } catch (Exception e) {
+            SolsMod.LOGGER.warn("[sub settings] Couldn't copy {}'s settings to {}: {}", from, to, e.toString());
+        }
+    }
+
     static void removeOwn(String name) {
         OWN.remove(name);
         try {
