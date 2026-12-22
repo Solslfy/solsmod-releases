@@ -328,7 +328,7 @@ public final class PearlDrop {
                     if (base.isEmpty()) {
                         base.add(new PearlDropBlockEntity.NpcSlot(UUID.nameUUIDFromBytes((blockPos.toShortString() + "#extra").getBytes()), ""));
                     }
-                    int want = Math.min(be.getSpots().size(), 1000);
+                    int want = be.getSpots().size();
                     for (int k = 0; targets.size() < want; k++) {
                         PearlDropBlockEntity.NpcSlot from = base.get(k % base.size());
                         targets.add(new PearlDrop.Target(null, new PearlDropBlockEntity.NpcSlot(UUID.nameUUIDFromBytes((from.id() + "#" + k).getBytes()), from.name())));
@@ -366,15 +366,11 @@ public final class PearlDrop {
                     List<Long> spots = be.getSpots();
                     ServerLevel dropLevel = spots.isEmpty() ? puller.level() : blockLevel;
                     BlockPos aim = spots.isEmpty() ? blockHit.getBlockPos() : centre(blockLevel, spots);
-                    if (be.isPortalDrop()) {
-                        PortalDrop.start(dropLevel, aim, targets, be.getNpcs(), blockTag, puller.getUUID(), fresh, spots);
-                    } else {
-                        drop(dropLevel, aim, targets, be.getNpcs(), blockTag + "\u0000" + puller.getUUID(), fresh, spots);
-                    }
+                    drop(dropLevel, aim, targets, be.getNpcs(), blockTag + "\u0000" + puller.getUUID(), fresh, spots);
                     String extra = (offline > 0 ? ", " + offline + " offline" : "")
                         + (banned > 0 ? ", " + banned + " NPC" + (banned == 1 ? "" : "s") + " death-banned" : "");
                     puller.sendOverlayMessage(
-                        Component.literal((be.isPortalDrop() ? "Portal drop: " + targets.size() + (targets.size() == 1 ? " coming" : " coming") : "Dropped " + targets.size() + (targets.size() == 1 ? " pearl" : " pearls")) + extra)
+                        Component.literal("Dropped " + targets.size() + (targets.size() == 1 ? " pearl" : " pearls") + extra)
                             .withStyle(ChatFormatting.LIGHT_PURPLE)
                     );
                 }

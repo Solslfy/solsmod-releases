@@ -180,9 +180,6 @@ public class SpawnGridMenu extends ChestMenu {
                 blocks.forEach(this.spots::remove);
             } else {
                 for (long b : blocks) {
-                    if (this.spots.size() >= SpawnMap.MAX_SPOTS) {
-                        break;
-                    }
                     this.spots.add(b);
                 }
             }
