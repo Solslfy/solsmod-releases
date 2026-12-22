@@ -1,0 +1,165 @@
+package dev.stone.solsmod.servertest;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+
+/**
+ * Runs the server tests on a started server (./gradlew runServerTest) and closes it, with exit code 1 when any failed.
+ * Tests run one after another on their own thread, in the order they're listed, on the same world.
+ */
+public final class ServerTests implements ModInitializer {
+    public interface Test {
+        void run(ServerTests t) throws Exception;
+    }
+
+    private static final Map<String, Test> TESTS = new LinkedHashMap<>();
+
+    static {
+        // add new tests here
+        DropTest.register(TESTS);
+    }
+
+    public final MinecraftServer server;
+    private final List<TestClient> clients = new CopyOnWriteArrayList<>();
+
+    private ServerTests(MinecraftServer server) {
+        this.server = server;
+    }
+
+    public ServerTests() {
+        this(null);
+    }
+
+    @Override
+    public void onInitialize() {
+        ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+            Thread t = new Thread(() -> new ServerTests(s).runAll(), "Solsmod server tests");
+            t.setDaemon(true);
+            t.start();
+        });
+    }
+
+    private void runAll() {
+        Thread limit = new Thread(() -> {
+            sleep(15 * 60 * 1000);
+            System.out.println("SOLSTEST STOPPED: the tests took over 15 minutes");
+            System.out.flush();
+            Runtime.getRuntime().halt(1); // never stays running when something hangs
+        }, "Server test time limit");
+        limit.setDaemon(true);
+        limit.start();
+
+        Thread ticker = new Thread(() -> {
+            while (true) {
+                this.clients.forEach(TestClient::tick);
+                sleep(50);
+            }
+        }, "Test client ticks");
+        ticker.setDaemon(true);
+        ticker.start();
+
+        String only = System.getProperty("solstest.only", "");
+        int ran = 0;
+        List<String> failed = new ArrayList<>();
+        for (var test : TESTS.entrySet()) {
+            if (!test.getKey().contains(only)) {
+                continue;
+            }
+            ran++;
+            try {
+                test.getValue().run(this);
+                System.out.println("SOLSTEST PASS " + test.getKey());
+            } catch (Throwable e) {
+                failed.add(test.getKey());
+                System.out.println("SOLSTEST FAIL " + test.getKey() + ": " + (e instanceof AssertionError ? e.getMessage() : e));
+                if (!(e instanceof AssertionError)) {
+                    e.printStackTrace(System.out);
+                }
+            } finally {
+                this.clients.forEach(TestClient::leave);
+                sleep(500);
+                this.clients.clear();
+            }
+        }
+        System.out.println("SOLSTEST DONE " + (ran - failed.size()) + " of " + ran + " passed" + (failed.isEmpty() ? "" : ", failed: " + failed));
+        System.out.flush();
+        if (failed.isEmpty() && ran > 0) {
+            try {
+                Files.createFile(Path.of("passed")); // the Gradle task looks for it
+            } catch (IOException e) {
+                e.printStackTrace(System.out);
+            }
+        }
+        this.server.halt(true);
+        Runtime.getRuntime().halt(failed.isEmpty() && ran > 0 ? 0 : 1);
+    }
+
+    /** A new player joins; back once they're in the world. */
+    public TestClient join(String name) {
+        TestClient c = new TestClient(this.server, name);
+        this.clients.add(c);
+        waitFor(name + " to join", () -> {
+            check(c.disconnected() == null, name + " couldn't join: " + c.disconnected());
+            return c.inGame() && player(c) != null;
+        });
+        return c;
+    }
+
+    public void leave(TestClient c) {
+        c.leave();
+        waitFor(c.name + " to leave", () -> player(c) == null);
+        this.clients.remove(c);
+    }
+
+    /** The server's side of a test client. A new object after every death, so don't keep it. */
+    public ServerPlayer player(TestClient c) {
+        return this.server.getPlayerList().getPlayer(c.uuid());
+    }
+
+    /** Runs a command from the console. */
+    public void command(String command) {
+        onServer(() -> this.server.getCommands().performPrefixedCommand(this.server.createCommandSourceStack(), command));
+    }
+
+    public void onServer(Runnable r) {
+        this.server.executeBlocking(r);
+    }
+
+    public <T> T fromServer(Supplier<T> s) {
+        return this.server.submit(s).join();
+    }
+
+    public void waitFor(String what, BooleanSupplier done) {
+        long until = System.currentTimeMillis() + 60000;
+        while (!fromServer(done::getAsBoolean)) {
+            check(System.currentTimeMillis() < until, "waited a minute for " + what);
+            sleep(50);
+        }
+    }
+
+    public static void check(boolean ok, String otherwise) {
+        if (!ok) {
+            throw new AssertionError(otherwise);
+        }
+    }
+
+    public static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
