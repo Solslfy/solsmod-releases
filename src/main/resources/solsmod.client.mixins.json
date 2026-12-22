@@ -3,7 +3,7 @@
   "package": "dev.stone.solsmod.client.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "PlayerInfoCacheMixin", "OwnNameTagMixin", "OwnDisguiseNameMixin",
+    "PlayerInfoCacheMixin", "OwnNameTagMixin", "OwnShownNameMixin",
     "ClearLavaFogMixin", "ClearLavaScreenMixin",
     "ClientPlayerInfoAccessor",
     "CreativeStandInFilterMixin"
