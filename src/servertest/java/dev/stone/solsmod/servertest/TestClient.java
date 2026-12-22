@@ -1,0 +1,330 @@
+package dev.stone.solsmod.servertest;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.Connection;
+import net.minecraft.network.DisconnectionDetails;
+import net.minecraft.network.HashedStack;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
+import net.minecraft.network.protocol.common.ClientboundPingPacket;
+import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
+import net.minecraft.network.protocol.common.ServerboundKeepAlivePacket;
+import net.minecraft.network.protocol.common.ServerboundPongPacket;
+import net.minecraft.network.protocol.common.ServerboundResourcePackPacket;
+import net.minecraft.network.protocol.configuration.ClientConfigurationPacketListener;
+import net.minecraft.network.protocol.configuration.ClientboundFinishConfigurationPacket;
+import net.minecraft.network.protocol.configuration.ClientboundSelectKnownPacks;
+import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
+import net.minecraft.network.protocol.configuration.ServerboundFinishConfigurationPacket;
+import net.minecraft.network.protocol.configuration.ServerboundSelectKnownPacks;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket;
+import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
+import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
+import net.minecraft.network.protocol.game.ClientboundLoginPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
+import net.minecraft.network.protocol.game.GameProtocols;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundChunkBatchReceivedPacket;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
+import net.minecraft.network.protocol.login.ClientLoginPacketListener;
+import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
+import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
+import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
+import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
+import net.minecraft.network.protocol.login.ServerboundHelloPacket;
+import net.minecraft.network.protocol.login.ServerboundLoginAcknowledgedPacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.EventLoopGroupHolder;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
+
+/**
+ * A vanilla player without the game around it, connected over TCP, so everything goes through the real encoder (and
+ * Polymer). It only knows what the server told it: its own hotbar, selected slot and the dropped items it can see.
+ * Actions do what the real client does with that, so a client and server that disagree show up as a failing test.
+ */
+public final class TestClient {
+    /** Where the hotbar starts in the player's own inventory screen. */
+    private static final int HOTBAR = 36;
+
+    public final String name;
+    private final Connection conn;
+    private final ItemStack[] hotbar = new ItemStack[9];
+    private final Set<Integer> itemEntities = new HashSet<>();
+    private final Map<Integer, ItemStack> droppedItems = new HashMap<>();
+    private int slot;
+    /** The slot the server was last told about: like the real client, it's only told again when this changes. */
+    private int sentSlot;
+    /**
+     * Between a respawn (or world change) and being told the slot again. A real client only sometimes ticks in between
+     * and then tells the server its slot, which hides a wrong one, so this client never does.
+     */
+    private boolean waitingForSlot;
+    private int stateId;
+    private volatile boolean creative;
+    private volatile boolean inGame;
+    private volatile String disconnected;
+
+    public TestClient(MinecraftServer server, String name) {
+        this.name = name;
+        Arrays.fill(this.hotbar, ItemStack.EMPTY);
+        int port = server.getPort();
+        var buffers = RegistryFriendlyByteBuf.decorator(server.registryAccess());
+        this.conn = Connection.connectToServer(new InetSocketAddress("127.0.0.1", port), EventLoopGroupHolder.remote(false), null);
+
+        ClientGamePacketListener game = listener(ClientGamePacketListener.class, this::onGame);
+        ClientConfigurationPacketListener config = listener(ClientConfigurationPacketListener.class, packet -> {
+            switch (packet) {
+                case ClientboundSelectKnownPacks k -> this.conn.send(new ServerboundSelectKnownPacks(k.knownPacks()));
+                case ClientboundFinishConfigurationPacket f -> {
+                    this.conn.setupInboundProtocol(GameProtocols.CLIENTBOUND_TEMPLATE.bind(buffers), game);
+                    this.conn.send(ServerboundFinishConfigurationPacket.INSTANCE);
+                    this.conn.setupOutboundProtocol(GameProtocols.SERVERBOUND_TEMPLATE.bind(buffers, () -> this.creative));
+                }
+                default -> onCommon(packet);
+            }
+        });
+        ClientLoginPacketListener login = listener(ClientLoginPacketListener.class, packet -> {
+            switch (packet) {
+                case ClientboundLoginCompressionPacket c -> this.conn.setupCompression(c.getCompressionThreshold(), false);
+                case ClientboundCustomQueryPacket q -> this.conn.send(new ServerboundCustomQueryAnswerPacket(q.transactionId(), null));
+                case ClientboundLoginFinishedPacket f -> {
+                    this.conn.setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, config);
+                    this.conn.send(ServerboundLoginAcknowledgedPacket.INSTANCE);
+                    this.conn.setupOutboundProtocol(ConfigurationProtocols.SERVERBOUND);
+                }
+                default -> {
+                }
+            }
+        });
+        this.conn.initiateServerboundPlayConnection("127.0.0.1", port, login);
+        this.conn.send(new ServerboundHelloPacket(name, uuid()));
+    }
+
+    public UUID uuid() {
+        return UUIDUtil.createOfflinePlayerUUID(this.name);
+    }
+
+    public boolean inGame() {
+        return this.inGame && this.disconnected == null;
+    }
+
+    /** Why the server (or an error) ended the connection, or null while it's up. */
+    public String disconnected() {
+        return this.disconnected;
+    }
+
+    // what the player sees
+
+    public synchronized int slot() {
+        return this.slot;
+    }
+
+    public synchronized ItemStack held() {
+        return this.hotbar[this.slot].copy();
+    }
+
+    /** How many of this item lie on the ground in view. */
+    public synchronized int seesDropped(ItemStack like) {
+        return this.droppedItems.values().stream().filter(s -> ItemStack.isSameItem(s, like)).mapToInt(ItemStack::getCount).sum();
+    }
+
+    // what the player does
+
+    public synchronized void selectSlot(int slot) {
+        this.slot = slot;
+        sendSlot();
+    }
+
+    /** Q (or ctrl+Q for the whole stack): the client takes the item out of the hand itself, the server isn't told which. */
+    public synchronized ItemStack pressDrop(boolean all) {
+        ItemStack held = this.hotbar[this.slot];
+        ItemStack dropped = held.split(all ? held.getCount() : 1);
+        this.conn.send(new ServerboundPlayerActionPacket(
+            all ? ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS : ServerboundPlayerActionPacket.Action.DROP_ITEM, BlockPos.ZERO, Direction.DOWN));
+        return dropped;
+    }
+
+    /** Q over the held item in the open inventory. */
+    public synchronized ItemStack dropFromInventory() {
+        ItemStack dropped = this.hotbar[this.slot].split(1);
+        this.conn.send(new ServerboundContainerClickPacket(0, this.stateId, (short)(HOTBAR + this.slot), (byte)0, ContainerInput.THROW,
+            new Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
+        return dropped;
+    }
+
+    /** Dragging the held item out of the creative inventory. */
+    public synchronized ItemStack tossFromCreative() {
+        ItemStack dropped = this.hotbar[this.slot];
+        this.hotbar[this.slot] = ItemStack.EMPTY;
+        this.conn.send(new ServerboundSetCreativeModeSlotPacket(HOTBAR + this.slot, ItemStack.EMPTY));
+        this.conn.send(new ServerboundSetCreativeModeSlotPacket(-1, dropped));
+        return dropped.copy();
+    }
+
+    public void respawn() {
+        this.conn.send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+    }
+
+    public void leave() {
+        this.conn.disconnect(Component.literal("Test client left"));
+    }
+
+    /** Called all the time by the test runner, like the client's own tick. */
+    void tick() {
+        if (this.conn.isConnected()) {
+            this.conn.tick();
+            if (inGame()) {
+                sendSlot();
+            }
+        } else if (this.disconnected == null) {
+            this.conn.handleDisconnection();
+        }
+    }
+
+    private synchronized void sendSlot() {
+        if (this.slot != this.sentSlot && !this.waitingForSlot) {
+            this.sentSlot = this.slot;
+            this.conn.send(new ServerboundSetCarriedItemPacket(this.slot));
+        }
+    }
+
+    private void onCommon(Packet<?> packet) {
+        switch (packet) {
+            case ClientboundKeepAlivePacket k -> this.conn.send(new ServerboundKeepAlivePacket(k.getId()));
+            case ClientboundPingPacket p -> this.conn.send(new ServerboundPongPacket(p.getId()));
+            case ClientboundResourcePackPushPacket r -> {
+                // the server waits for the pack before it lets anyone in
+                for (var answer : List.of(ServerboundResourcePackPacket.Action.ACCEPTED, ServerboundResourcePackPacket.Action.DOWNLOADED,
+                    ServerboundResourcePackPacket.Action.SUCCESSFULLY_LOADED)) {
+                    this.conn.send(new ServerboundResourcePackPacket(r.id(), answer));
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    private synchronized void onGame(Packet<?> packet) {
+        switch (packet) {
+            case ClientboundBundlePacket b -> b.subPackets().forEach(this::onGame);
+            // the server sends no more chunks (or anything in them) until the last ones are confirmed
+            case ClientboundChunkBatchFinishedPacket c -> this.conn.send(new ServerboundChunkBatchReceivedPacket(64.0F));
+            case ClientboundPlayerPositionPacket p -> this.conn.send(new ServerboundAcceptTeleportationPacket(p.id()));
+            case ClientboundGameEventPacket e when e.getEvent() == ClientboundGameEventPacket.CHANGE_GAME_MODE ->
+                this.creative = GameType.byId((int)e.getParam()) == GameType.CREATIVE;
+            case ClientboundLoginPacket l -> {
+                this.creative = l.commonPlayerSpawnInfo().gameType() == GameType.CREATIVE;
+                this.conn.send(new ServerboundPlayerLoadedPacket());
+                this.inGame = true;
+            }
+            case ClientboundRespawnPacket r -> {
+                this.creative = r.commonPlayerSpawnInfo().gameType() == GameType.CREATIVE;
+                // the real client makes a new player here: empty, with the first slot selected
+                Arrays.fill(this.hotbar, ItemStack.EMPTY);
+                this.slot = 0;
+                this.waitingForSlot = true;
+                this.itemEntities.clear();
+                this.droppedItems.clear();
+                this.conn.send(new ServerboundPlayerLoadedPacket());
+            }
+            case ClientboundSetHeldSlotPacket h -> {
+                this.slot = h.slot();
+                this.waitingForSlot = false;
+            }
+            case ClientboundContainerSetContentPacket c when c.containerId() == 0 -> {
+                this.stateId = c.stateId();
+                for (int i = 0; i < 9; i++) {
+                    this.hotbar[i] = c.items().get(HOTBAR + i).copy();
+                }
+            }
+            case ClientboundContainerSetSlotPacket s when s.getContainerId() == 0 -> {
+                this.stateId = s.getStateId();
+                if (s.getSlot() >= HOTBAR && s.getSlot() < HOTBAR + 9) {
+                    this.hotbar[s.getSlot() - HOTBAR] = s.getItem().copy();
+                }
+            }
+            case ClientboundSetPlayerInventoryPacket s when s.slot() >= 0 && s.slot() < 9 -> this.hotbar[s.slot()] = s.contents().copy();
+            case ClientboundAddEntityPacket a when BuiltInRegistries.ENTITY_TYPE.getKey(a.getType()).getPath().equals("item") -> this.itemEntities.add(a.getId());
+            case ClientboundSetEntityDataPacket d when this.itemEntities.contains(d.id()) -> d.packedItems().forEach(v -> {
+                if (v.value() instanceof ItemStack s) {
+                    this.droppedItems.put(d.id(), s.copy());
+                }
+            });
+            case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
+                this.itemEntities.remove(id);
+                this.droppedItems.remove(id);
+            });
+            default -> onCommon(packet);
+        }
+    }
+
+    private interface OnPacket {
+        void on(Packet<?> packet);
+    }
+
+    /** The listener interfaces have a method per packet; this sends them all to one place. */
+    private <T> T listener(Class<T> type, OnPacket onPacket) {
+        InvocationHandler handler = (proxy, m, args) -> {
+            switch (m.getName()) {
+                case "onDisconnect" -> {
+                    this.disconnected = ((DisconnectionDetails)args[0]).reason().getString();
+                    return null;
+                }
+                case "isAcceptingMessages", "shouldHandleMessage" -> {
+                    return true;
+                }
+                case "toString" -> {
+                    return "TestClient " + this.name + " " + type.getSimpleName();
+                }
+                case "hashCode" -> {
+                    return System.identityHashCode(proxy);
+                }
+                case "equals" -> {
+                    return proxy == args[0];
+                }
+                default -> {
+                }
+            }
+            if (m.isDefault()) {
+                return InvocationHandler.invokeDefault(proxy, m, args);
+            }
+            if (args != null && args.length == 1 && args[0] instanceof Packet<?> packet) {
+                onPacket.on(packet);
+            }
+            return null;
+        };
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler));
+    }
+}

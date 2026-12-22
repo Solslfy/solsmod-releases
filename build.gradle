@@ -6,13 +6,36 @@ base {
 	archivesName = project.name
 }
 
+// the server tests: real clients (over TCP) on a real server, see Testing in CLAUDE.md. Never part of the released jar.
+sourceSets {
+	servertest {
+		compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+		runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+	}
+}
+
 loom {
 	splitEnvironmentSourceSets()
+
+	runs {
+		serverTest {
+			server()
+			name "Server tests"
+			source sourceSets.servertest
+			runDir "run/servertest"
+			programArgs "nogui"
+			vmArgs "-Xmx1024m"
+			ideConfigGenerated false
+		}
+	}
 
 	mods {
 		"solsmod" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
+		}
+		"solsmod-servertest" {
+			sourceSet sourceSets.servertest
 		}
 	}
 }
@@ -42,6 +65,26 @@ processResources {
 	filesMatching("fabric.mod.json") {
 		expand "version": version
 	}
+}
+
+// every run starts on a new flat world with new settings; -Ponly=drop runs only the tests with "drop" in their name
+tasks.named("runServerTest") {
+	def dir = file("run/servertest")
+	doFirst {
+		delete dir
+		dir.mkdirs()
+		new File(dir, "eula.txt").text = "eula=true\n"
+		def port = new ServerSocket(0).withCloseable { it.localPort } // a free one: the last run's can still be taken
+		new File(dir, "server.properties").text = "online-mode=false\nlevel-type=minecraft\\:flat\nspawn-protection=0\n" +
+			"server-ip=127.0.0.1\nserver-port=${port}\nview-distance=3\nsimulation-distance=3\nmax-tick-time=-1\n"
+	}
+	doLast {
+		// a server that crashes while starting closes with exit code 0
+		if (!new File(dir, "passed").exists()) {
+			throw new GradleException("The server closed before the tests were done, see run/servertest/logs/latest.log")
+		}
+	}
+	systemProperty "solstest.only", findProperty("only") ?: ""
 }
 
 tasks.withType(JavaCompile).configureEach {

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "solsmod-servertest",
+  "version": "1.0.0",
+  "name": "Solsmod server tests",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.stone.solsmod.servertest.ServerTests"]
+  },
+  "depends": { "solsmod": "*" }
+}

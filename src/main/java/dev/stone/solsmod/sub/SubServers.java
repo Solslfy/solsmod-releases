@@ -42,6 +42,7 @@ import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -537,6 +538,8 @@ public final class SubServers {
         p.setRemainingFireTicks(in.getIntOr("fire", 0));
         p.getEnderChestInventory().fromSlots(in.listOrEmpty("ender", ItemStackWithSlot.CODEC));
         p.getInventory().setSelectedSlot(in.getIntOr("slot", 0));
+        // without this the player keeps seeing their old slot selected: Q then drops from another slot, so nothing shows up
+        p.connection.send(new ClientboundSetHeldSlotPacket(p.getInventory().getSelectedSlot()));
         p.experienceProgress = in.getFloatOr("xp_progress", 0.0F);
         p.totalExperience = in.getIntOr("xp_total", 0);
         p.setExperienceLevels(in.getIntOr("xp_level", 0));

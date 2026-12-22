@@ -27,6 +27,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   every server setting (`config/carpetfix.json`; field, `ConfigData` key, `load`, `save`,
   `loadDefaults`, getter/setter). `OrbitalStrikeCommands.applyOsSetting` changes them.
 - Mixins: `src/main/resources/solsmod.mixins.json`, `solsmod.client.mixins.json`.
+- `src/servertest/`: the server tests (see Testing).
 
 ## How it works (things that bite)
 
@@ -74,27 +75,37 @@ The jar is `build/libs/Solsmod-26.2-fabric-<version>.jar`.
 
 ## Testing
 
-Add a throwaway `src/main/java/dev/stone/solsmod/SolsTest.java` with `public static void register()` that
-starts a thread on `ServerLifecycleEvents.SERVER_STARTED`, sets things up with `server.execute(...)`, runs
-commands with `server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "...")`,
-adds fake players with `AssistantPlayer` + `AssistantPlayer.FakeConnection`, and logs results with a
-unique prefix. Hook it in temporarily (`FoxCannon.register();` → `FoxCannon.register(); SolsTest.register();`
-in `SolsMod`), then:
+`src/servertest/` holds the server tests: a real server on a new flat world, with players that connect over TCP and
+only know what the server sent them (`TestClient`). It's its own mod and is never in the released jar. Run all of them
+before every PR (2 to 5 minutes), or only the ones with a word in their name:
 
 ```
-P_SERVER_UUID=t timeout 400 ./gradlew runServer --args="nogui" -q > test.log 2>&1; grep MYTEST test.log
+./gradlew runServerTest --no-daemon > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
+./gradlew runServerTest --no-daemon -Ponly=drop > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
 ```
 
-(`run/eula.txt` needs `eula=true`, `run/server.properties` `online-mode=false`.) Remove `SolsTest` and its
-hook before committing. Client-side changes can only be checked by compiling (`compileClientJava`) and
-checking mixin targets against the 26.2 client: say that they weren't tested in game.
+Give it at least 10 minutes (the VPS can be busy), and run it in the background when that's longer than your shell
+allows. It exits with 0 only when every test passed. It stops itself after 15 minutes.
+
+- **Every bug gets a test that fails first**, every feature gets one too: add a class like `DropTest` and list it in
+  `ServerTests`. Look at both sides: what the server has (`t.player(c)`) and what the player sees (`TestClient`: slot,
+  held item, dropped items; teach it more packets when a test needs them).
+- Test it where people play, not only in the main world: a sub server, its nether, the lobby, and right after
+  switching between them, dying and rejoining. `applyState` replaces most of a player there, and everything it sets on
+  the server the client must be told too.
+- "It works sometimes" means the order of things matters. Don't call a bug gone because it passed once.
+- Do in the test what a real client does (it confirms chunks, says when it's loaded, and predicts drops itself). When
+  a test fails, first rule out the test: a chunk that's still being made holds back every entity in it, in vanilla too.
+
+`TestClient` joins like a vanilla player (Polymer stand-ins). Client-side changes (`src/client`) can only be checked by
+compiling (`compileClientJava`) and checking mixin targets against the 26.2 client: say that they weren't tested in game.
 
 ## Publishing (after your PR is merged into `source`)
 
 The merge doesn't publish anything. In the turn that tells you it's merged:
 
 1. Check out the merged `source`, build it (`./gradlew build -q`).
-2. Check the jar: unzip it and make sure `grep -rl sk-or-v1` finds nothing, there's no `SolsTest`
+2. Check the jar: unzip it and make sure `grep -rl sk-or-v1` finds nothing, there's no `servertest`
    class, and `fabric.mod.json` has the new version.
 3. On `main`: add the jar to `jars/`, write `latest.json` with the version, `jars/<file>` and its
    sha256 (`sha256sum`), commit "<version>: <what changed>" and push to `main`.
