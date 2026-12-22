@@ -53,7 +53,6 @@ public final class SpawnMap {
     public static final int TILE = 64;
     /** How far from the Pearl Drop block the map can be looked at / picked. */
     public static final int RANGE = 1024;
-    public static final int MAX_SPOTS = 4096;
     /** Tiles read for one player at once; more wait in line, so other chunk loading isn't held up. */
     private static final int READS = 4;
     /** Tiles one player can have waiting: the whole range is about 1100, so this only stops a broken client. */
@@ -177,7 +176,7 @@ public final class SpawnMap {
             }
             List<Long> ok = new ArrayList<>();
             for (long s : p.spots()) {
-                if (ok.size() < MAX_SPOTS && Math.abs(x(s) - p.block().getX()) <= RANGE && Math.abs(z(s) - p.block().getZ()) <= RANGE) {
+                if (Math.abs(x(s) - p.block().getX()) <= RANGE && Math.abs(z(s) - p.block().getZ()) <= RANGE) {
                     ok.add(s);
                 }
             }

@@ -594,7 +594,6 @@ public class SolsMod implements ModInitializer {
             });
         NpcInventory.init();
         NpcBrain.register();
-        dev.stone.solsmod.pearl.PortalDrop.register();
         dev.stone.solsmod.pearl.NpcTabList.register();
         SoundRange.register();
         dev.stone.solsmod.sub.SubServers.register();

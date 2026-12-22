@@ -323,7 +323,7 @@ public class SpawnMapScreen extends Screen {
         }
         boolean changed;
         if (add) {
-            changed = this.spots.size() < SpawnMap.MAX_SPOTS && this.spots.add(SpawnMap.pack(x, z));
+            changed = this.spots.add(SpawnMap.pack(x, z));
         } else {
             changed = this.spots.remove(SpawnMap.pack(x, z));
         }
