@@ -56,7 +56,9 @@ import net.minecraft.world.level.levelgen.Heightmap.Types;
 import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.HitResult.Type;
 
@@ -75,11 +77,12 @@ public final class PearlDrop {
     public static final String NPC_OWNER_PREFIX = "solsmod_pd_owner:";
     /** On a pearl still in the beam: when to break out and which spot to go for (saved with it, so restarts keep it). */
     private static final String AIM_PREFIX = "solsmod_pd_aim:";
-    /** Where the pearl stream starts: this high above the drop and this far towards the thrower. */
-    private static final double HEIGHT = 80.0;
-    private static final double BACK = 45.0;
-    /** How far along the way (0 to 1) the tight beam fans out. */
-    private static final double SPLIT = 0.7;
+    /** The beam starts this high above and this far towards the thrower from where it fans out... */
+    private static final double BEAM_RISE = 56.0;
+    private static final double BEAM_RUN = 31.5;
+    /** ...which is this far to the thrower's side of the drop, at least this high (higher for wide drops). */
+    private static final double FAN_RUN = 13.5;
+    private static final double FAN_RISE = 24.0;
     /** The stream leaves over this long, so the drop lands as a wave. */
     private static final int STREAM_TICKS = 40;
     private static final int BEAM_TICKS = 30;
@@ -429,11 +432,20 @@ public final class PearlDrop {
         }
 
         Vec3 from = towardsThrower(level, ownerId, cx, cz);
-        Vec3 start = new Vec3(cx + from.x * BACK, Math.min(highest + HEIGHT, level.getMaxY() - 1.0), cz + from.z * BACK);
-        Vec3 split = start.lerp(new Vec3(cx, highest, cz), SPLIT);
+        // a wide drop fans out higher up, so the outer pearls don't skim in almost flat
+        double splitY = Math.min(highest + Math.max(FAN_RISE, radius), level.getMaxY() - 1.0);
+        double startY = Math.min(splitY + BEAM_RISE, level.getMaxY() - 1.0);
+        Vec3 split = new Vec3(cx + from.x * FAN_RUN, splitY, cz + from.z * FAN_RUN);
+        Vec3 start = split.add(from.x * BEAM_RUN, startY - splitY, from.z * BEAM_RUN);
         // the pearls have nobody's own chunk loading, so the whole way in stays loaded while they fly
-        for (double f = 0.0; f < 1.0; f += 0.25) {
-            WitherCannon.keepLoaded(level, (int) Math.floor(cx + from.x * BACK * (1 - f)), (int) Math.floor(cz + from.z * BACK * (1 - f)), 16.0, 300);
+        for (double f = 0.0; f <= 1.0; f += 0.25) {
+            Vec3 along = start.lerp(new Vec3(cx, splitY, cz), f);
+            WitherCannon.keepLoaded(level, (int) Math.floor(along.x), (int) Math.floor(along.z), 16.0, 300);
+        }
+        if (!clear(level, start, split)) {
+            // a cliff or tower is in the way: come in from straight above instead
+            split = new Vec3(cx, splitY, cz);
+            start = new Vec3(cx, startY, cz);
         }
         java.util.Random random = new java.util.Random();
         List<ThrownEnderpearl> pearls = new ArrayList<>();
@@ -494,6 +506,37 @@ public final class PearlDrop {
             }
         }
         return new Vec3(0.0, 0.0, -1.0);
+    }
+
+    /** Whether the beam (a few blocks thick) gets from one point to the other without hitting anything. */
+    private static boolean clear(ServerLevel level, Vec3 from, Vec3 to) {
+        // the pearls arc a little above and below the straight line, so the rays cover that too
+        for (Vec3 off : new Vec3[] {Vec3.ZERO, new Vec3(2, 0, 0), new Vec3(-2, 0, 0), new Vec3(0, 0, 2), new Vec3(0, 0, -2), new Vec3(0, -2, 0)}) {
+            for (double sag : new double[] {0.0, 1.0}) {
+                Vec3 last = from.add(off);
+                for (int k = 1; k <= 6; k++) {
+                    double f = k / 6.0;
+                    Vec3 next = from.lerp(to, f).add(off).add(0.0, sag * beamArc(from, to, f), 0.0);
+                    if (level.clip(new ClipContext(last, next, ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, CollisionContext.empty())).getType() != Type.MISS) {
+                        return false;
+                    }
+                    last = next;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** How far a pearl on the beam is above the straight line, this far (0 to 1) along it. */
+    private static double beamArc(Vec3 from, Vec3 to, double f) {
+        Vec3 v = velocity(from, to, BEAM_TICKS);
+        double sink = v.y;
+        double y = from.y;
+        for (int t = 0; t < Math.round(f * BEAM_TICKS); t++) {
+            sink = (sink - GRAVITY) * DRAG;
+            y += sink;
+        }
+        return y - (from.y + (to.y - from.y) * f);
     }
 
     /** The speed that takes a thrown pearl from one point to another in this many ticks (with its gravity and drag). */
