@@ -91,7 +91,7 @@ public final class PearlDrop {
     /** With more than this part of the pearls blocked, the stream comes from straight above. */
     private static final double MAX_BLOCKED = 0.1;
     /** A pearl that stops this near its spot (a step, a slope) counts as there. */
-    private static final double CLOSE_ENOUGH = 3.0;
+    private static final double CLOSE_ENOUGH = 4.0;
     /** The stream leaves over this long, so the drop lands as a wave. */
     private static final int STREAM_TICKS = 40;
     private static final int BEAM_TICKS = 30;
@@ -554,7 +554,7 @@ public final class PearlDrop {
             Vec3 next = pos.add(speed);
             HitResult hit = level.clip(new PastLeaves(pos, next));
             if (hit.getType() != Type.MISS) {
-                return Math.hypot(hit.getLocation().x - aim.x, hit.getLocation().z - aim.z) <= CLOSE_ENOUGH;
+                return hit.getLocation().distanceTo(aim) <= CLOSE_ENOUGH;
             }
             pos = next;
         }
