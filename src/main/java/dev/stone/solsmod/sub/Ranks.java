@@ -138,7 +138,18 @@ public final class Ranks {
     }
     private static MinecraftServer server;
 
+    /**
+     * True for the server a Flashback replay is played on. It shows ranks the way they were recorded, so ours must stay
+     * out of it: everyone there would count as unranked, and that replaced the recorded tab list names.
+     */
+    private static boolean isReplay(MinecraftServer s) {
+        return s != null && s.getClass().getName().startsWith("com.moulberry.flashback.");
+    }
+
     public static Rank of(ServerPlayer p) {
+        if (isReplay(p.level().getServer())) {
+            return Rank.NONE;
+        }
         Rank set = SET.getOrDefault(p.getUUID(), Rank.NONE);
         if (set == Rank.OWNER) {
             return set;
@@ -404,7 +415,7 @@ public final class Ranks {
             SHOWN.clear();
         });
         ServerTickEvents.END_SERVER_TICK.register(s -> {
-            if (s.getTickCount() % 20 == 0 && server != null) {
+            if (s.getTickCount() % 20 == 0 && server != null && !isReplay(s)) {
                 refresh(); // also picks up /op and /deop
             }
         });
