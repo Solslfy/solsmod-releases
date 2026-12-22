@@ -1,7 +1,6 @@
 package dev.stone.solsmod.sorter;
 
 import com.mojang.serialization.Codec;
-import com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod;
 import dev.stone.solsmod.ItemPassMemory;
 import dev.stone.solsmod.SolsMod;
 import java.util.ArrayList;
@@ -216,6 +215,9 @@ public class SorterHopperBlockEntity extends RandomizableContainerBlockEntity im
             boolean moved = false;
             if (!be.isEmpty()) {
                 moved = be.eject(level, pos);
+                if (moved) {
+                    ItemPassMemory.afterPush(level, pos, be, be);
+                }
             }
 
             if (!be.isFull()) {
@@ -224,7 +226,8 @@ public class SorterHopperBlockEntity extends RandomizableContainerBlockEntity im
 
             ItemPassMemory.afterMove(level, be, be);
             if (moved) {
-                be.cooldown = OrbitalStrikeWemmbuMod.getConfig().isFastHoppers() ? 1 : 8;
+                // like plain hoppers: fast unless it's part of redstone (e.g. a comparator reads it), so the comparator sees items
+                be.cooldown = dev.stone.solsmod.FastHoppers.isFast(level, pos) ? 1 : 8;
                 be.setChanged();
             }
         }
