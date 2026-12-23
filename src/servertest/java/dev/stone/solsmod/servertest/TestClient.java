@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -20,12 +21,15 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.HashedStack;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
+import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
+import net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ServerboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ServerboundPongPacket;
@@ -56,6 +60,7 @@ import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
@@ -82,6 +87,7 @@ import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundLoginAcknowledgedPacket;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.dialog.Dialog;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.PositionMoveRotation;
@@ -139,6 +145,8 @@ public final class TestClient {
     private volatile String disconnected;
     private volatile int menu;
     private volatile int menuState;
+    private final List<Component> chat = new CopyOnWriteArrayList<>();
+    private volatile Dialog dialog;
 
     public TestClient(MinecraftServer server, String name) {
         this.name = name;
@@ -248,7 +256,23 @@ public final class TestClient {
         return this.blockDisplays.values().stream().filter(d -> BlockPos.containing(d.pos()).equals(pos)).toList();
     }
 
+    /** The messages the server put in the chat, oldest first. */
+    public List<Component> chat() {
+        return this.chat;
+    }
+
+    /** The window (dialog) the server opened last, or null. */
+    public Dialog dialog() {
+        return this.dialog;
+    }
+
     // what the player does
+
+    /** Clicks a button of a window or in chat that tells the server something. */
+    public void click(ClickEvent.Custom event) {
+        this.dialog = null; // it closes by itself
+        this.conn.send(new ServerboundCustomClickActionPacket(event.id(), event.payload()));
+    }
 
     /** Asks for a tile of the spawn map, with either of its packets. */
     public synchronized void askMapTile(int x0, int z0, CustomPacketPayload ask) {
@@ -387,6 +411,7 @@ public final class TestClient {
     private void onCommon(Packet<?> packet) {
         switch (packet) {
             case ClientboundKeepAlivePacket k -> this.conn.send(new ServerboundKeepAlivePacket(k.getId()));
+            case ClientboundShowDialogPacket d -> this.dialog = d.dialog().value();
             case ClientboundPingPacket p -> this.conn.send(new ServerboundPongPacket(p.getId()));
             case ClientboundResourcePackPushPacket r -> {
                 // the server waits for the pack before it lets anyone in
@@ -436,6 +461,7 @@ public final class TestClient {
                 this.slot = h.slot();
                 this.waitingForSlot = false;
             }
+            case ClientboundSystemChatPacket m when !m.overlay() -> this.chat.add(m.content());
             case ClientboundOpenScreenPacket o -> this.menu = o.getContainerId();
             case ClientboundContainerClosePacket c -> this.menu = 0;
             case ClientboundContainerSetContentPacket c when c.containerId() != 0 -> this.menuState = c.stateId();

@@ -1,5 +1,6 @@
 package dev.stone.solsmod.servertest;
 
+import dev.stone.solsmod.agent.CodeAgentTest;
 import dev.stone.solsmod.galaxy.GalaxyTest;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -42,6 +43,7 @@ public final class ServerTests implements ModInitializer {
         RestartDetectorTest.register(TESTS);
         CopycatLookTest.register(TESTS);
         GalaxyTest.register(TESTS);
+        CodeAgentTest.register(TESTS);
     }
 
     public final MinecraftServer server;
