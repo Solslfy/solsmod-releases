@@ -60,6 +60,7 @@ import net.minecraft.network.protocol.game.ServerboundChunkBatchReceivedPacket;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
@@ -76,6 +77,7 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -119,6 +121,9 @@ public final class TestClient {
     private int sequence;
     private volatile boolean creative;
     private volatile boolean inGame;
+    /** Where the server last put this player. */
+    private volatile PositionMoveRotation at = new PositionMoveRotation(Vec3.ZERO, Vec3.ZERO, 0.0F, 0.0F);
+    private long saidWhere = Long.MAX_VALUE / 2;
     private volatile String disconnected;
 
     public TestClient(MinecraftServer server, String name) {
@@ -289,12 +294,21 @@ public final class TestClient {
             this.conn.tick();
             if (inGame()) {
                 sendSlot();
+                if (System.currentTimeMillis() - this.saidWhere > 1000L) {
+                    sendPosition();
+                }
                 // Polymer ignores a second click until the client says its tick is over
                 this.conn.send(ServerboundClientTickEndPacket.INSTANCE);
             }
         } else if (this.disconnected == null) {
             this.conn.handleDisconnection();
         }
+    }
+
+    /** Also once a second while standing still, like the real client: the server doesn't listen while it moves a player. */
+    private synchronized void sendPosition() {
+        this.saidWhere = System.currentTimeMillis();
+        this.conn.send(new ServerboundMovePlayerPacket.PosRot(this.at.position(), this.at.yRot(), this.at.xRot(), false, false));
     }
 
     private synchronized void sendSlot() {
@@ -325,7 +339,12 @@ public final class TestClient {
             case ClientboundBundlePacket b -> b.subPackets().forEach(this::onGame);
             // the server sends no more chunks (or anything in them) until the last ones are confirmed
             case ClientboundChunkBatchFinishedPacket c -> this.conn.send(new ServerboundChunkBatchReceivedPacket(64.0F));
-            case ClientboundPlayerPositionPacket p -> this.conn.send(new ServerboundAcceptTeleportationPacket(p.id()));
+            case ClientboundPlayerPositionPacket p -> {
+                // the server only moves its chunks along with a player who says where they are now
+                this.at = PositionMoveRotation.calculateAbsolute(this.at, p.change(), p.relatives());
+                this.conn.send(new ServerboundAcceptTeleportationPacket(p.id()));
+                sendPosition();
+            }
             case ClientboundGameEventPacket e when e.getEvent() == ClientboundGameEventPacket.CHANGE_GAME_MODE ->
                 this.creative = GameType.byId((int)e.getParam()) == GameType.CREATIVE;
             case ClientboundLoginPacket l -> {

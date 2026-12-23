@@ -42,6 +42,12 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   the settings of the sub server in context: wrap code that runs outside a level tick or packet in
   `SubSettings.enter(level)` / `restore(before)`. The lobby is protected (no break/place/damage/hunger
   for non-builders).
+- **Big crowds** (`pearl/NpcCrowd`, `pearl/BigDrop`): a drop of over 1,000 throws 600 pearls and lands everyone else a
+  few at a time (saved in `world/solsmod/pearl_drops/` until it's done). With over 500 NPCs loaded, the ones that only
+  stand there rest: they're out of the world's tick list and entity tracker until something happens to them. Anything
+  new that changes an NPC without `hurtServer`, a push, a move, new gear, an effect or synced data must call
+  `NpcCrowd.Member.solsmod$happened()`, or it only shows about a minute later. Players are sent the nearest
+  `npc-view-limit` NPCs. Test pearl drops with a big one too.
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved

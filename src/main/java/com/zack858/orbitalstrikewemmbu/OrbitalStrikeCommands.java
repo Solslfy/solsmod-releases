@@ -1460,6 +1460,28 @@ public class OrbitalStrikeCommands {
                 source.sendFailure(Component.literal("Use 0 to 600 seconds (0 = off)"));
                 return 0;
             }
+        } else if (setting.equalsIgnoreCase("npc-view-limit")) {
+            int n;
+            try {
+                n = Integer.parseInt(value.trim());
+            } catch (NumberFormatException e) {
+                n = 0;
+            }
+
+            if (n >= 100 && n <= 20000) {
+                config.setNpcViewLimit(n);
+                config.save();
+                int limit = n;
+                source.sendSuccess(
+                    () -> Component.literal("In a big crowd, each player now sees the " + limit + " NPCs nearest to them (more = lower FPS)")
+                        .withStyle(ChatFormatting.GREEN),
+                    true
+                );
+                return 1;
+            } else {
+                source.sendFailure(Component.literal("Use a number of NPCs, 100 to 20000"));
+                return 0;
+            }
         } else if (setting.equalsIgnoreCase("npc-guard-radius")) {
             double r;
             try {

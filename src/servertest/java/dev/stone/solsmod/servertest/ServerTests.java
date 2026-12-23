@@ -14,6 +14,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.GameType;
 
 /**
  * Runs the server tests on a started server (./gradlew runServerTest) and closes it, with exit code 1 when any failed.
@@ -33,6 +34,7 @@ public final class ServerTests implements ModInitializer {
         PearlDropLandTest.register(TESTS);
         SubSettingsTest.register(TESTS);
         PearlDropTest.register(TESTS);
+        PearlDropBigTest.register(TESTS);
         DeathBanTest.register(TESTS);
         PearlDropRemoveTest.register(TESTS);
         HopperBlinkTest.register(TESTS);
@@ -126,6 +128,11 @@ public final class ServerTests implements ModInitializer {
         int loaded = fromServer(this.server::getTickCount);
         waitFor(name + " to be moved to the lobby", () -> this.server.getTickCount() > loaded + 1);
         return c;
+    }
+
+    /** Nothing in the world can kill them (a slime did once, and whoever dies in a sub server is still dead there in the next test). */
+    public void safe(TestClient c) {
+        onServer(() -> player(c).setGameMode(GameType.CREATIVE));
     }
 
     public void leave(TestClient c) {

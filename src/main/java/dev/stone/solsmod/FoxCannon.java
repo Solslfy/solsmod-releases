@@ -1,5 +1,6 @@
 package dev.stone.solsmod;
 
+import dev.stone.solsmod.pearl.NpcCrowd;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -140,7 +141,7 @@ public final class FoxCannon {
             return;
         }
         java.util.Map<UUID, java.util.Optional<Mob>> attackers = new java.util.HashMap<>();
-        for (Fox fox : level.getEntities(EntityTypes.FOX, f -> f.isAlive() && f.entityTags().contains(TAG))) { // by type: no scan of every entity
+        for (Fox fox : NpcCrowd.mobs(level, EntityTypes.FOX, f -> f.isAlive() && f.entityTags().contains(TAG))) {
             UUID id = ownerOf(fox);
             ServerPlayer owner = id == null ? null : level.getServer().getPlayerList().getPlayer(id);
             LivingEntity target = fox.getTarget();
@@ -215,8 +216,8 @@ public final class FoxCannon {
     private static void spread(ServerLevel level) {
         // only the cannon animals, bucketed into 1x1 cells, so finding neighbours doesn't query the world per animal
         List<Mob> pack = new ArrayList<>();
-        pack.addAll(level.getEntities(EntityTypes.FOX, f -> f.isAlive() && f.entityTags().contains(TAG) && !f.isPassenger()));
-        pack.addAll(level.getEntities(EntityTypes.WOLF, w -> w.isAlive() && w.entityTags().contains(WOLF_TAG) && !w.isPassenger()));
+        pack.addAll(NpcCrowd.mobs(level, EntityTypes.FOX, f -> f.isAlive() && f.entityTags().contains(TAG) && !f.isPassenger()));
+        pack.addAll(NpcCrowd.mobs(level, EntityTypes.WOLF, w -> w.isAlive() && w.entityTags().contains(WOLF_TAG) && !w.isPassenger()));
         if (pack.size() < 3) {
             return;
         }

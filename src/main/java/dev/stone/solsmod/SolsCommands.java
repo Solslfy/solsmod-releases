@@ -112,6 +112,7 @@ public final class SolsCommands {
             case "npc-dig" -> c.getNpcDig();
             case "assistant-model" -> c.getAssistantModel();
             case "assistant-build-model" -> c.getAssistantBuildModel();
+            case "npc-view-limit" -> String.valueOf(c.getNpcViewLimit());
             case "npc-guard-radius" -> String.valueOf((int)c.getNpcGuardRadius());
             case "proximity-range" -> c.getProximityRange() + " blocks";
             case "arrow-velocity" -> String.valueOf(c.getArrowVelocity());
@@ -530,6 +531,7 @@ public final class SolsCommands {
         OS_SETTINGS.put("clear-lava", bool);
         OS_SETTINGS.put("fox-keep-swords", bool);
         OS_SETTINGS.put("npc-behavior", List.of("idle", "walk", "fight", "chungie", "wedge", "life"));
+        OS_SETTINGS.put("npc-view-limit", List.of("1000", "2000", "4000"));
         OS_SETTINGS.put("npc-guard-radius", List.of("8", "16", "24", "32"));
         OS_SETTINGS.put("npc-smart-shield", bool);
         OS_SETTINGS.put("npc-attack-all", bool);
