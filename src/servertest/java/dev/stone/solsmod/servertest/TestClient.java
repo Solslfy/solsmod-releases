@@ -115,6 +115,7 @@ public final class TestClient {
     private final Map<Integer, ItemStack> droppedItems = new HashMap<>();
     private final Map<Long, List<Integer>> mapTiles = new HashMap<>();
     private final Map<Integer, String> entities = new HashMap<>();
+    private final Map<Integer, Byte> flags = new HashMap<>();
     private final Map<BlockPos, BlockState> changedBlocks = new HashMap<>();
     private final Map<Integer, BlockDisplay> blockDisplays = new HashMap<>();
     /** How fast each pearl in view flew when the server last said so: the client flies it on from there by itself. */
@@ -226,6 +227,14 @@ public final class TestClient {
     /** The most (in blocks a tick) a pearl's speed changed in mid-air from how it was flying: they swerve on the screen. */
     public synchronized double pearlTurn() {
         return this.pearlTurn;
+    }
+
+    /**
+     * Is this entity sneaking to this player? A name tag of a sneaking one is hidden behind blocks, any other name shows
+     * through walls and floors.
+     */
+    public synchronized boolean seesSneaking(int entity) {
+        return (this.flags.getOrDefault(entity, (byte)0) & 2) != 0;
     }
 
     /** What a block that changed while the player was near it looks like to them, or null if they weren't told of any change. */
@@ -515,11 +524,17 @@ public final class TestClient {
                 }
                 this.pearlTurn = Math.max(this.pearlTurn, off);
             }
+            case ClientboundSetEntityDataPacket d -> d.packedItems().forEach(v -> {
+                if (v.id() == 0 && v.value() instanceof Byte b) {
+                    this.flags.put(d.id(), b);
+                }
+            });
             case ClientboundCustomPayloadPacket p when p.payload() instanceof SpawnMap.Tile t -> this.mapTiles.put(SpawnMap.pack(t.x0(), t.z0()), t.colors());
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);
                 this.entities.remove(id);
+                this.flags.remove(id);
                 this.blockDisplays.remove(id);
                 this.pearls.remove(id);
             });

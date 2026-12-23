@@ -42,6 +42,7 @@ public final class ServerTests implements ModInitializer {
         RestartDetectorTest.register(TESTS);
         CopycatLookTest.register(TESTS);
         CopycatPanelTest.register(TESTS);
+        NpcNameTagTest.register(TESTS);
         GalaxyTest.register(TESTS);
     }
 
