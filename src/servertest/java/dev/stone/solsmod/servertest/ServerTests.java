@@ -76,6 +76,9 @@ public final class ServerTests implements ModInitializer {
         limit.setDaemon(true);
         limit.start();
 
+        // Gradle was killed: nobody reads the result any more, and a server left behind holds a gigabyte the next run waits for
+        ProcessHandle.current().parent().ifPresent(gradle -> gradle.onExit().thenRun(() -> Runtime.getRuntime().halt(1)));
+
         Thread ticker = new Thread(() -> {
             while (true) {
                 this.clients.forEach(TestClient::tick);
