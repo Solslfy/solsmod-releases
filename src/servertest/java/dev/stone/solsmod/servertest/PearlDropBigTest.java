@@ -52,7 +52,11 @@ final class PearlDropBigTest {
                 check(names.size() == ALL && names.contains("NPC 1") && names.contains("NPC " + ALL), "every NPC should have its own number, there are " + names.size() + " names");
                 t.waitFor("nearly everyone to rest", () -> b.resting() >= ALL * 0.95);
                 int limit = SEEN;
-                t.waitFor("PearlB to see only the nearest NPCs", () -> b.watcher.sees("mannequin") <= limit && b.watcher.sees("mannequin") > limit * 0.8);
+                try {
+                    t.waitFor("PearlB to see only the nearest NPCs", () -> b.watcher.sees("mannequin") <= limit && b.watcher.sees("mannequin") > limit * 0.8);
+                } catch (AssertionError e) {
+                    throw new AssertionError(e.getMessage() + ": they see " + b.watcher.sees("mannequin") + ", " + t.fromServer(() -> b.sent()));
+                }
                 // somewhere else in the crowd: the ones that rest there come into view
                 t.command("tp PearlB " + (MIDDLE.getX() - 18) + " " + b.ground + " " + (MIDDLE.getZ() - 18));
                 sleep(1500);
@@ -408,6 +412,15 @@ final class PearlDropBigTest {
                 }
             }
             return found;
+        }
+
+        /** What the server sends PearlB. */
+        String sent() {
+            int[] n = {0, 0};
+            var map = this.level.getChunkSource().chunkMap;
+            map.forEachEntityTrackedBy(this.t.player(this.watcher), e -> n[0] += e instanceof Mannequin ? 1 : 0);
+            this.npcs().forEach(m -> n[1] += map.isChunkTracked(this.t.player(this.watcher), m.chunkPosition().x(), m.chunkPosition().z()) ? 1 : 0);
+            return n[0] + " are sent to them, " + n[1] + " are in chunks they have, they're at " + this.t.player(this.watcher).position();
         }
 
         long resting() {

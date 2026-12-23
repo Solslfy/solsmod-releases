@@ -122,7 +122,8 @@ public final class TestClient {
     private volatile boolean creative;
     private volatile boolean inGame;
     /** Where the server last put this player. */
-    private PositionMoveRotation at = new PositionMoveRotation(Vec3.ZERO, Vec3.ZERO, 0.0F, 0.0F);
+    private volatile PositionMoveRotation at = new PositionMoveRotation(Vec3.ZERO, Vec3.ZERO, 0.0F, 0.0F);
+    private long saidWhere = Long.MAX_VALUE / 2;
     private volatile String disconnected;
 
     public TestClient(MinecraftServer server, String name) {
@@ -293,12 +294,21 @@ public final class TestClient {
             this.conn.tick();
             if (inGame()) {
                 sendSlot();
+                if (System.currentTimeMillis() - this.saidWhere > 1000L) {
+                    sendPosition();
+                }
                 // Polymer ignores a second click until the client says its tick is over
                 this.conn.send(ServerboundClientTickEndPacket.INSTANCE);
             }
         } else if (this.disconnected == null) {
             this.conn.handleDisconnection();
         }
+    }
+
+    /** Also once a second while standing still, like the real client: the server doesn't listen while it moves a player. */
+    private synchronized void sendPosition() {
+        this.saidWhere = System.currentTimeMillis();
+        this.conn.send(new ServerboundMovePlayerPacket.PosRot(this.at.position(), this.at.yRot(), this.at.xRot(), false, false));
     }
 
     private synchronized void sendSlot() {
@@ -333,7 +343,7 @@ public final class TestClient {
                 // the server only moves its chunks along with a player who says where they are now
                 this.at = PositionMoveRotation.calculateAbsolute(this.at, p.change(), p.relatives());
                 this.conn.send(new ServerboundAcceptTeleportationPacket(p.id()));
-                this.conn.send(new ServerboundMovePlayerPacket.PosRot(this.at.position(), this.at.yRot(), this.at.xRot(), false, false));
+                sendPosition();
             }
             case ClientboundGameEventPacket e when e.getEvent() == ClientboundGameEventPacket.CHANGE_GAME_MODE ->
                 this.creative = GameType.byId((int)e.getParam()) == GameType.CREATIVE;
