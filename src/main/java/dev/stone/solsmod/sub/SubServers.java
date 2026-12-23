@@ -480,12 +480,18 @@ public final class SubServers {
             out.putFloat("yaw", at.yRot());
             out.putFloat("pitch", at.xRot());
         }
+        writeState(p.getUUID(), group, out.buildResult());
+    }
+
+    private static void writeState(UUID id, String group, CompoundTag state) {
+        Path f = stateFile(id, group);
+        Path part = f.resolveSibling(f.getFileName() + ".part");
         try {
-            Path f = stateFile(p.getUUID(), group);
             Files.createDirectories(f.getParent());
-            NbtIo.writeCompressed(out.buildResult(), f);
+            NbtIo.writeCompressed(state, part);
+            Files.move(part, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING); // a crash never leaves half a file
         } catch (IOException e) {
-            SolsMod.LOGGER.error("Couldn't save {}'s state for sub server '{}'", p.getName().getString(), group, e);
+            SolsMod.LOGGER.error("Couldn't save {}'s state for sub server '{}'", id, group, e);
         }
     }
 
@@ -597,6 +603,11 @@ public final class SubServers {
             saveState(p, from, here(p));
         }
         CompoundTag saved = readState(p.getUUID(), target);
+        if (saved != null && saved.getBooleanOr("saved_on_leave", false)) {
+            // used up: after a crash, what the game saved about them later is newer than this
+            saved.remove("saved_on_leave");
+            writeState(p.getUUID(), target, saved);
+        }
         Spot spot = spawnOf(target);
         // the lobby always starts you at world spawn
         if (useSaved && !(lobbyMode && target.equals(LOBBY)) && saved != null && saved.contains("dim")) {
@@ -612,7 +623,15 @@ public final class SubServers {
         sendDifficulty(p);
         CURRENT.put(p.getUUID(), target);
         save();
+        // their own file still says the world they came from: after a crash they'd be there with the wrong things
+        savePlayer(p);
     }
+
+    /** Saves this player's own file now. */
+    public static void savePlayer(ServerPlayer p) {
+        ((dev.stone.solsmod.mixin.PlayerListInvoker) server.getPlayerList()).solsmod$save(p);
+    }
+
 
     public static boolean join(ServerPlayer p, String name) {
         Sub sub = SUBS.get(name);
@@ -1083,11 +1102,12 @@ public final class SubServers {
             SAVED_ON_LEAVE.add(p.getUUID());
         }
         if (recorded != null && !recorded.equals(actual)) {
-            // the world they were in is gone (deleted sub server): their items belong to that group
-            if (SUBS.containsKey(recorded) || recorded.equals(LOBBY)) {
-                saveState(p, recorded, null);
+            // The world they were in is gone (deleted sub server), or the server crashed between them moving and their own
+            // file being saved. Either way what they carry now isn't from `recorded`, whose saved state is newer: keep that.
+            applyState(p, left, actual);
+            if (lobbyMode && left != null && !actual.equals(LOBBY)) {
+                SAVED_ON_LEAVE.add(p.getUUID()); // and what was saved about them here is right too, with their spot
             }
-            applyState(p, readState(p.getUUID(), actual), actual);
             CURRENT.put(p.getUUID(), actual);
         }
         if (lobbyMode) {
@@ -1141,6 +1161,8 @@ public final class SubServers {
             saveState(p, from, last != null && groupOf(last.dim()).equals(from) ? last : null);
             applyState(p, readState(p.getUUID(), to), to);
             CURRENT.put(p.getUUID(), to);
+            save();
+            savePlayer(p);
         });
 
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
