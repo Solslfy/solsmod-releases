@@ -36,6 +36,7 @@ public final class ServerTests implements ModInitializer {
         DeathBanTest.register(TESTS);
         PearlDropRemoveTest.register(TESTS);
         HopperBlinkTest.register(TESTS);
+        RestartDetectorTest.register(TESTS);
     }
 
     public final MinecraftServer server;

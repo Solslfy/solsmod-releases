@@ -280,6 +280,8 @@ public final class SolsPolymer {
         }
         return switch (path) {
             case "event_detector" -> st -> Blocks.TARGET.defaultBlockState();
+            case "restart_detector" -> st -> st.getValue(BlockStateProperties.POWERED)
+                ? Blocks.REDSTONE_BLOCK.defaultBlockState() : Blocks.TARGET.defaultBlockState();
             case "fake_tnt" -> st -> Blocks.TNT.defaultBlockState();
             case "wireless_redstone_block" -> st -> Blocks.REDSTONE_LAMP.defaultBlockState();
             case "block_sensor" -> st -> Blocks.OBSERVER.defaultBlockState()

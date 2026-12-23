@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "redstone",
+  "ingredients": ["minecraft:target", "minecraft:clock"],
+  "result": {"id": "solsmod:restart_detector", "count": 1}
+}

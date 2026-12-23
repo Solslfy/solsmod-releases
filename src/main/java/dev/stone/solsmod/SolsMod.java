@@ -294,6 +294,26 @@ public class SolsMod implements ModInitializer {
         BuiltInRegistries.ITEM, FAKE_TNT_ITEM_KEY,
         new BlockItem(FAKE_TNT, new net.minecraft.world.item.Item.Properties().setId(FAKE_TNT_ITEM_KEY).useBlockDescriptionPrefix())
     );
+    public static final ResourceKey<Block> RESTART_DETECTOR_KEY = ResourceKey.create(
+        Registries.BLOCK, Identifier.fromNamespaceAndPath("solsmod", "restart_detector")
+    );
+    public static final ResourceKey<Item> RESTART_DETECTOR_ITEM_KEY = ResourceKey.create(
+        Registries.ITEM, Identifier.fromNamespaceAndPath("solsmod", "restart_detector")
+    );
+    /** A target block that turns into a redstone block 1 minute before the server restarts. */
+    public static final Block RESTART_DETECTOR = Registry.register(
+        BuiltInRegistries.BLOCK,
+        RESTART_DETECTOR_KEY,
+        new dev.stone.solsmod.restart.RestartDetectorBlock(
+            // not a conductor (like a redstone block), so the wiring around it is the same on and off
+            Properties.ofFullCopy(Blocks.TARGET).setId(RESTART_DETECTOR_KEY).isRedstoneConductor((st, l, p) -> false).randomTicks()
+        )
+    );
+    public static final Item RESTART_DETECTOR_ITEM = Registry.register(
+        BuiltInRegistries.ITEM,
+        RESTART_DETECTOR_ITEM_KEY,
+        new BlockItem(RESTART_DETECTOR, new net.minecraft.world.item.Item.Properties().setId(RESTART_DETECTOR_ITEM_KEY).useBlockDescriptionPrefix())
+    );
     public static final ResourceKey<Item> KILL_STICK_KEY = ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("solsmod", "kill_stick"));
     public static final Item KILL_STICK = Registry.register(
         BuiltInRegistries.ITEM,
@@ -381,7 +401,7 @@ public class SolsMod implements ModInitializer {
         new SolsMod.HelpEntry("/withercannon stop", "Stop all wither cannons", SolsMod::canStrike),
         new SolsMod.HelpEntry(
             "/solsmod-give <item>",
-            "stab, nuke, withernuke, witherstab, minecart, portal, wolf, fox, railgun, stasis [rods] [...]; mob <mob> [mobs]; event-detector, wireless-redstone, copycat-panel, copycat-trapdoor, copycat-stairs, pearl-drop [amount]",
+            "stab, nuke, withernuke, witherstab, minecart, portal, wolf, fox, railgun, stasis [rods] [...]; mob <mob> [mobs]; event-detector, wireless-redstone, copycat-panel, copycat-trapdoor, copycat-stairs, restart-detector, pearl-drop [amount]",
             SolsMod::isOp
         ),
         new SolsMod.HelpEntry(
@@ -415,6 +435,11 @@ public class SolsMod implements ModInitializer {
         new SolsMod.HelpEntry(
             "Pearl Drop block",
             "Click it to link/unlink yourself. Ops: click with a fishing rod to link the rod, with a totem to add NPCs (rename the totem to set their name and skin), with red concrete to remove NPCs (rename it to only remove the ones with that name), or with a goat horn to set the gear NPCs spawn with. Pull the linked rod in to drop everyone's pearls where you aim; NPCs spawn where their pearls land",
+            s -> true
+        ),
+        new SolsMod.HelpEntry(
+            "Restart Detector",
+            "Looks like a target block. 1 minute before the server restarts it turns into a redstone block and powers what's next to it (right away if the restart is sooner). It turns back when the restart is cancelled or done. /solsmod-give restart-detector",
             s -> true
         ),
         new SolsMod.HelpEntry("/recommended-settings", "Freeze time and weather, clear weather, set day, Peaceful difficulty, keep inventory", SolsMod::isOp),
@@ -585,6 +610,7 @@ public class SolsMod implements ModInitializer {
         CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("redstone_blocks")))
             .register(out -> {
                 out.accept(BLOCK_SENSOR_ITEM);
+                out.accept(RESTART_DETECTOR_ITEM);
                 out.accept(PULSE_CONVERTER_ITEM);
                 out.accept(PULSE_SHORTENER_ITEM);
                 out.accept(FAKE_TNT_ITEM);

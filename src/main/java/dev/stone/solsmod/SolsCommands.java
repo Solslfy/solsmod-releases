@@ -235,6 +235,7 @@ public final class SolsCommands {
         give.then(block("copycat-trapdoor", SolsMod.COPYCAT_TRAPDOOR_ITEM));
         give.then(block("copycat-stairs", SolsMod.COPYCAT_STAIRS_ITEM));
         give.then(block("block-sensor", SolsMod.BLOCK_SENSOR_ITEM));
+        give.then(block("restart-detector", SolsMod.RESTART_DETECTOR_ITEM));
         give.then(block("sorter-hopper", SolsMod.SORTER_HOPPER_ITEM));
         give.then(block("auto-dropper", SolsMod.AUTO_DROPPER_ITEM));
         give.then(block("elder-guardian-block", SolsMod.ELDER_GUARDIAN_ITEM));
