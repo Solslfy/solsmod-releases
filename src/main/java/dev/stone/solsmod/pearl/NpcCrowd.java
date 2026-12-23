@@ -168,6 +168,7 @@ public final class NpcCrowd {
             while (!LEAVING.isEmpty() && System.nanoTime() < until) {
                 LEAVING.poll().discard();
             }
+            PearlRain.tick(server.getTickCount());
             BigDrop.tick(server, until);
             look(server);
         });
@@ -182,6 +183,7 @@ public final class NpcCrowd {
             SIGHTS.clear();
             LEFT.clear();
             BUSY.clear();
+            PearlRain.clear();
             AWAKE.clear();
             RESTED.clear();
             SETTLING.clear();
@@ -523,6 +525,11 @@ public final class NpcCrowd {
             }
         }
         return Double.MAX_VALUE;
+    }
+
+    /** How far away this player still sees NPCs (everything the game sends them, without a crowd). */
+    static double view(ServerPlayer player) {
+        return on && SIGHTS.get(player.getUUID()) instanceof Sight s && s.level == player.level() ? s.view : Double.MAX_VALUE;
     }
 
     /** As far as the game could send this player anything. */

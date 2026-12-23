@@ -53,6 +53,7 @@ import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
@@ -116,6 +117,10 @@ public final class TestClient {
     private final Map<Integer, String> entities = new HashMap<>();
     private final Map<BlockPos, BlockState> changedBlocks = new HashMap<>();
     private final Map<Integer, BlockDisplay> blockDisplays = new HashMap<>();
+    /** How fast each pearl in view flew when the server last said so: the client flies it on from there by itself. */
+    private final Map<Integer, Vec3> pearls = new HashMap<>();
+    private int pearlsSeen;
+    private double pearlTurn;
     private int slot;
     /** The slot the server was last told about: like the real client, it's only told again when this changes. */
     private int sentSlot;
@@ -207,6 +212,16 @@ public final class TestClient {
     /** How many entities of this type (like "mannequin") are in view. */
     public synchronized int sees(String type) {
         return (int)this.entities.values().stream().filter(type::equals).count();
+    }
+
+    /** How many pearls came into view so far. */
+    public synchronized int pearlsSeen() {
+        return this.pearlsSeen;
+    }
+
+    /** The most (in blocks a tick) a pearl's speed changed in mid-air from how it was flying: they swerve on the screen. */
+    public synchronized double pearlTurn() {
+        return this.pearlTurn;
     }
 
     /** What a block that changed while the player was near it looks like to them, or null if they weren't told of any change. */
@@ -414,6 +429,7 @@ public final class TestClient {
                 this.entities.clear();
                 this.changedBlocks.clear();
                 this.blockDisplays.clear();
+                this.pearls.clear();
                 this.conn.send(new ServerboundPlayerLoadedPacket());
             }
             case ClientboundSetHeldSlotPacket h -> {
@@ -443,6 +459,9 @@ public final class TestClient {
                 this.entities.put(a.getId(), type);
                 if (type.equals("item")) {
                     this.itemEntities.add(a.getId());
+                } else if (type.equals("ender_pearl")) {
+                    this.pearls.put(a.getId(), a.getMovement());
+                    this.pearlsSeen++;
                 } else if (type.equals("block_display")) {
                     this.blockDisplays.put(a.getId(), new BlockDisplay(new Vec3(a.getX(), a.getY(), a.getZ()),
                         Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F)));
@@ -455,12 +474,23 @@ public final class TestClient {
             });
             case ClientboundSetEntityDataPacket d when this.blockDisplays.containsKey(d.id()) ->
                 d.packedItems().forEach(v -> this.blockDisplays.computeIfPresent(d.id(), (id, display) -> display.with(v)));
+            case ClientboundSetEntityMotionPacket m when this.pearls.containsKey(m.id()) -> {
+                // the client flies it with gravity and drag: somewhere along that the new speed should be the same
+                Vec3 flying = this.pearls.put(m.id(), m.movement());
+                double off = Double.MAX_VALUE;
+                for (int tick = 0; tick <= 20; tick++) {
+                    off = Math.min(off, flying.distanceTo(m.movement()));
+                    flying = flying.add(0.0, -0.03, 0.0).scale(0.99F);
+                }
+                this.pearlTurn = Math.max(this.pearlTurn, off);
+            }
             case ClientboundCustomPayloadPacket p when p.payload() instanceof SpawnMap.Tile t -> this.mapTiles.put(SpawnMap.pack(t.x0(), t.z0()), t.colors());
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);
                 this.entities.remove(id);
                 this.blockDisplays.remove(id);
+                this.pearls.remove(id);
             });
             default -> onCommon(packet);
         }
