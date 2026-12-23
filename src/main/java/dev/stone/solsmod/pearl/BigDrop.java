@@ -16,6 +16,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.WeakHashMap;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Registry;
@@ -36,6 +38,7 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Util;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.level.ChunkPos;
@@ -72,15 +75,23 @@ final class BigDrop {
     /** Loads chunks (nothing ticks), isn't saved, and ends by itself even if something goes wrong. */
     private static final TicketType TICKET = Registry.register(
         BuiltInRegistries.TICKET_TYPE, Identifier.fromNamespaceAndPath("solsmod", "pearl_drop"), new TicketType(6000L, TicketType.FLAG_LOADING));
+    /** Ticks after which a chunk that still isn't there is asked for again. */
+    private static final int ASK_AGAIN = 100;
     private static final List<BigDrop> LANDING = new ArrayList<>();
+    /** How many drops need each chunk: they share one ticket. */
+    private static final Map<ServerLevel, Map<Long, Integer>> HELD = new WeakHashMap<>();
     /** Pearls waiting for the terrain they come down on. */
     private static final List<Runnable> THROWING = new ArrayList<>();
     /** Saving and deleting the files, one after another, away from the server's ticks. */
     private static CompletableFuture<Void> files = CompletableFuture.completedFuture(null);
 
-    /** Everything about the drop that stays the same, and who still has to land where (sorted by chunk). */
+    /**
+     * Everything about the drop that stays the same, and who still has to land where (sorted by chunk): the number of an
+     * NPC, or -1, -2, ... for the first, second, ... of the players.
+     */
     private record Plan(
-        ResourceKey<net.minecraft.world.level.Level> world, String blockTag, String owner, boolean fresh, long drop, Slots slots, double[] xs, double[] zs, int[] who
+        ResourceKey<net.minecraft.world.level.Level> world, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players,
+        double[] xs, double[] zs, int[] who
     ) {
     }
 
@@ -110,6 +121,10 @@ final class BigDrop {
     /** It was cut off by a restart or crash: some of the next ones may be there already. */
     private final boolean resumed;
     private final int total;
+    /** Its world, once it's there: a sub server that's deleted and made again is another one. */
+    private ServerLevel level;
+    /** After a restart or crash: this drop's NPCs that are there already (slot to entity), wherever they walked. */
+    private final Map<UUID, UUID> seen = new HashMap<>();
     private int next;
     /** The chunks being loaded, in the order they're needed: where each one's NPCs end, and when it was asked for. */
     private final ArrayDeque<Part> loading = new ArrayDeque<>();
@@ -122,7 +137,7 @@ final class BigDrop {
         final ChunkPos chunk;
         final int end;
         final int since;
-        Set<UUID> there;
+        boolean looked;
 
         Part(ChunkPos chunk, int end, int since) {
             this.chunk = chunk;
@@ -148,16 +163,18 @@ final class BigDrop {
 
     /** Lands these (places and NPC numbers in the same order) once the pearls are down. */
     static void start(
-        ServerLevel level, String blockTag, String owner, boolean fresh, long drop, Slots slots, double[] xs, double[] zs, int[] who, double cx, double cz, int total
+        ServerLevel level, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players, double[] xs, double[] zs, int[] who,
+        double cx, double cz, int total
     ) {
         int n = xs.length;
-        // by chunk, the nearest to the middle first
+        // by chunk: the ones with players, then the nearest to the middle first
         Map<Long, List<Integer>> chunks = new HashMap<>();
         for (int i = 0; i < n; i++) {
             chunks.computeIfAbsent(ChunkPos.pack((int) Math.floor(xs[i]) >> 4, (int) Math.floor(zs[i]) >> 4), c -> new ArrayList<>()).add(i);
         }
         int[] order = chunks.entrySet().stream()
-            .sorted(Comparator.comparingDouble(c -> Math.hypot(ChunkPos.getX(c.getKey()) * 16.0 + 8.0 - cx, ChunkPos.getZ(c.getKey()) * 16.0 + 8.0 - cz)))
+            .sorted(Comparator.<Map.Entry<Long, List<Integer>>>comparingInt(c -> c.getValue().stream().anyMatch(i -> who[i] < 0) ? 0 : 1)
+                .thenComparingDouble(c -> Math.hypot(ChunkPos.getX(c.getKey()) * 16.0 + 8.0 - cx, ChunkPos.getZ(c.getKey()) * 16.0 + 8.0 - cz)))
             .flatMapToInt(c -> c.getValue().stream().mapToInt(i -> i)).toArray();
         double[] x = new double[n];
         double[] z = new double[n];
@@ -167,7 +184,7 @@ final class BigDrop {
             z[i] = zs[order[i]];
             w[i] = who[order[i]];
         }
-        BigDrop big = new BigDrop(new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, x, z, w), level.getServer().getTickCount() + WAIT, false, total);
+        BigDrop big = new BigDrop(new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, x, z, w), level.getServer().getTickCount() + WAIT, false, total);
         LANDING.add(big);
         big.save(level.getServer(), 0);
     }
@@ -217,10 +234,7 @@ final class BigDrop {
                 done = true;
             }
             if (done) {
-                ServerLevel level = server.getLevel(d.plan.world);
-                if (level != null) {
-                    d.letGo(level);
-                }
+                d.letGo();
                 d.delete(server);
             }
             return done;
@@ -232,9 +246,13 @@ final class BigDrop {
             return false;
         }
         ServerLevel level = server.getLevel(this.plan.world);
-        if (level == null) {
-            return ++this.waitedForWorld > WORLD_TIMEOUT; // its sub server was deleted
+        if (this.level != null && level != this.level) {
+            return true; // its sub server was deleted (and maybe made again)
         }
+        if (level == null) {
+            return ++this.waitedForWorld > WORLD_TIMEOUT;
+        }
+        this.level = level;
         String before = SubSettings.enter(level);
         try {
             PearlDropBlockEntity block = null;
@@ -249,12 +267,16 @@ final class BigDrop {
                 }
                 LevelChunk chunk = level.getChunkSource().getChunkNow(part.chunk.x(), part.chunk.z());
                 if (chunk == null || this.resumed && !level.areEntitiesLoaded(part.chunk.pack())) {
-                    if (server.getTickCount() - part.since > CHUNK_TIMEOUT) {
+                    int waited = server.getTickCount() - part.since;
+                    if (waited > CHUNK_TIMEOUT) {
                         SolsMod.LOGGER.warn("Pearl drop: chunk {} didn't load, {} NPCs skipped", part.chunk, part.end - this.next);
                         this.missed += part.end - this.next;
                         this.next = part.end;
                         this.finish(level, part);
                         continue;
+                    }
+                    if (waited > 0 && waited % ASK_AGAIN == 0) {
+                        level.getChunkSource().addTicketWithRadius(TICKET, part.chunk, 0);
                     }
                     break; // still loading: carry on next tick
                 }
@@ -262,15 +284,16 @@ final class BigDrop {
                     block = PearlDrop.blockFromTag(level, this.plan.blockTag) instanceof PearlDropBlockEntity be ? be : null;
                     looked = true;
                 }
-                if (this.resumed && part.there == null) {
-                    part.there = this.alreadyThere(level, part.chunk);
+                if (this.resumed && !part.looked) {
+                    part.looked = true;
+                    this.alreadyThere(level, part.chunk);
                 }
                 while (this.next < part.end) {
                     if (System.nanoTime() >= until) {
                         this.tell(server, false);
                         return false;
                     }
-                    this.landOne(level, block, part, this.next++);
+                    this.landOne(level, block, this.next++);
                 }
                 this.finish(level, part);
             }
@@ -291,7 +314,7 @@ final class BigDrop {
                 end++;
             }
             ChunkPos chunk = new ChunkPos(cx, cz);
-            level.getChunkSource().addTicketWithRadius(TICKET, chunk, 0);
+            hold(level, chunk);
             this.loading.add(new Part(chunk, end, tick));
             this.asked = end;
         }
@@ -299,25 +322,42 @@ final class BigDrop {
 
     private void finish(ServerLevel level, Part part) {
         this.loading.remove(part);
-        level.getChunkSource().removeTicketWithRadius(TICKET, part.chunk, 0);
+        release(level, part.chunk);
     }
 
-    private void letGo(ServerLevel level) {
+    private void letGo() {
         for (Part part : this.loading) {
-            level.getChunkSource().removeTicketWithRadius(TICKET, part.chunk, 0);
+            release(this.level, part.chunk);
         }
         this.loading.clear();
     }
 
-    private void landOne(ServerLevel level, PearlDropBlockEntity block, Part part, int i) {
+    private static void hold(ServerLevel level, ChunkPos chunk) {
+        HELD.computeIfAbsent(level, l -> new HashMap<>()).merge(chunk.pack(), 1, Integer::sum);
+        level.getChunkSource().addTicketWithRadius(TICKET, chunk, 0);
+    }
+
+    /** The chunk may unload, once no other drop needs it. */
+    private static void release(ServerLevel level, ChunkPos chunk) {
+        Map<Long, Integer> held = HELD.get(level);
+        if (held == null || held.computeIfPresent(chunk.pack(), (c, n) -> n == 1 ? null : n - 1) == null) {
+            level.getChunkSource().removeTicketWithRadius(TICKET, chunk, 0);
+        }
+    }
+
+    private void landOne(ServerLevel level, PearlDropBlockEntity block, int i) {
         int who = this.plan.who[i];
-        UUID id = this.plan.slots.get(who).id();
-        if (part.there != null && part.there.contains(id)) {
+        UUID id = who < 0 ? null : this.plan.slots.get(who).id();
+        if (id != null && this.seen.containsKey(id)) {
             return;
         }
         net.minecraft.world.phys.Vec3 at = PearlDrop.landingFrom(level, this.plan.xs[i], this.plan.zs[i]);
         if (at == null) {
             this.missed++; // nothing to land on (the void)
+            return;
+        }
+        if (id == null) {
+            PearlDrop.landPlayer(level, this.plan.players.get(-1 - who), at);
             return;
         }
         Mannequin npc = PearlDrop.spawnNpc(
@@ -330,21 +370,38 @@ final class BigDrop {
         }
     }
 
-    /** The NPCs of this drop that landed in this chunk before the restart. */
-    private Set<UUID> alreadyThere(ServerLevel level, ChunkPos chunk) {
-        Set<UUID> there = new HashSet<>();
-        String mine = NpcDrops.DROP_PREFIX + this.plan.drop;
+    /** Finds the NPCs of this drop that landed in this chunk before the restart. */
+    private void alreadyThere(ServerLevel level, ChunkPos chunk) {
         AABB box = new AABB(chunk.getMinBlockX(), level.getMinY() - 64.0, chunk.getMinBlockZ(), chunk.getMaxBlockX() + 1.0, level.getMaxY() + 64.0, chunk.getMaxBlockZ() + 1.0);
         for (Mannequin m : level.getEntities(EntityTypes.MANNEQUIN, box, m -> true)) {
-            if (m.entityTags().contains(mine)) {
-                for (String t : m.entityTags()) {
-                    if (t.startsWith(PearlDrop.NPC_PREFIX)) {
-                        there.add(UUID.fromString(t.substring(PearlDrop.NPC_PREFIX.length())));
-                    }
+            this.isThere(m);
+        }
+    }
+
+    /** Remembers this NPC if it's one of this drop (its pearls have the same tags). False if it's there twice. */
+    private boolean isThere(Entity npc) {
+        if (npc instanceof Mannequin && npc.entityTags().contains(NpcDrops.DROP_PREFIX + this.plan.drop)) {
+            for (String t : npc.entityTags()) {
+                if (t.startsWith(PearlDrop.NPC_PREFIX)) {
+                    UUID was = this.seen.putIfAbsent(UUID.fromString(t.substring(PearlDrop.NPC_PREFIX.length())), npc.getUUID());
+                    return was == null || was.equals(npc.getUUID());
                 }
             }
         }
-        return there;
+        return true;
+    }
+
+    /**
+     * An NPC of this throw loaded: false if the drop landed it once more after a crash, because it had walked into a
+     * chunk that wasn't loaded yet.
+     */
+    static boolean loaded(long drop, Entity npc) {
+        for (BigDrop d : LANDING) {
+            if (d.resumed && d.plan.drop == drop) {
+                return d.isThere(npc);
+            }
+        }
+        return true;
     }
 
     /** Keeps whoever threw it up to date, above their hotbar. */
@@ -434,6 +491,7 @@ final class BigDrop {
         tag.putIntArray("npc_numbers", p.slots.numbers);
         tag.putInt("npcs", p.slots.size);
         tag.putInt("linked", p.slots.linked);
+        tag.putLongArray("players", p.players.stream().flatMapToLong(id -> LongStream.of(id.getMostSignificantBits(), id.getLeastSignificantBits())).toArray());
         return tag;
     }
 
@@ -447,9 +505,14 @@ final class BigDrop {
             own.add(new PearlDropBlockEntity.NpcSlot(new UUID(ids[i * 2], ids[i * 2 + 1]), names.getStringOr(i, "")));
         }
         Slots slots = new Slots(own, tag.getIntArray("npc_numbers").orElseThrow(), tag.getIntOr("npcs", 0), tag.getIntOr("linked", 0));
+        long[] ps = tag.getLongArray("players").orElse(new long[0]);
+        List<UUID> players = new ArrayList<>();
+        for (int i = 0; i < ps.length; i += 2) {
+            players.add(new UUID(ps[i], ps[i + 1]));
+        }
         Plan plan = new Plan(
             ResourceKey.create(Registries.DIMENSION, Identifier.parse(tag.getStringOr("world", ""))), tag.getStringOr("block", ""), tag.getStringOr("owner", ""),
-            tag.getBooleanOr("fresh", false), tag.getLongOr("drop", 0L), slots, Arrays.stream(xs).mapToDouble(v -> v / 100.0 + 0.005).toArray(),
+            tag.getBooleanOr("fresh", false), tag.getLongOr("drop", 0L), slots, players, Arrays.stream(xs).mapToDouble(v -> v / 100.0 + 0.005).toArray(),
             Arrays.stream(zs).mapToDouble(v -> v / 100.0 + 0.005).toArray(), tag.getIntArray("who").orElseThrow()
         );
         BigDrop big = new BigDrop(plan, 0, true, tag.getIntOr("total", xs.length));
@@ -465,7 +528,11 @@ final class BigDrop {
         try (Stream<Path> saved = Files.list(folder(server))) {
             for (Path file : saved.filter(f -> f.toString().endsWith(".dat")).sorted().toList()) {
                 try {
-                    LANDING.add(read(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap())));
+                    BigDrop d = read(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()));
+                    for (ServerLevel level : server.getAllLevels()) {
+                        level.getAllEntities().forEach(d::isThere); // loaded before this
+                    }
+                    LANDING.add(d);
                 } catch (IOException | RuntimeException e) {
                     SolsMod.LOGGER.error("Couldn't read the pearl drop {}, it's left out", file, e);
                     Files.move(file, file.resolveSibling(file.getFileName() + ".broken"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -479,10 +546,7 @@ final class BigDrop {
     /** The server stops: writes down what's left, and waits for it. */
     static void stop(MinecraftServer server) {
         for (BigDrop d : LANDING) {
-            ServerLevel level = server.getLevel(d.plan.world);
-            if (level != null) {
-                d.letGo(level);
-            }
+            d.letGo();
             if (d.cancelled) {
                 d.delete(server);
             } else {

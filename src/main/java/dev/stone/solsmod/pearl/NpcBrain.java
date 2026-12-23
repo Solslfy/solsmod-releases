@@ -350,7 +350,7 @@ public final class NpcBrain {
                 s.idleTicks = level.getRandom().nextInt(60);
                 s.owner = ownerOf(m);
                 NPCS.put(m, s);
-                NpcDrops.loaded(level.getServer(), m);
+                NpcDrops.loaded(level, m);
             }
         });
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {

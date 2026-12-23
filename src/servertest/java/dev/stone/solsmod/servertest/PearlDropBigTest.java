@@ -68,6 +68,9 @@ final class PearlDropBigTest {
                     long near = b.npcs().stream().filter(m -> Math.hypot(m.getX() - t.player(b.watcher).getX(), m.getZ() - t.player(b.watcher).getZ()) <= far[0]).count();
                     check(n[0] > limit * 0.8 && n[0] <= limit && near == n[0], "PearlB should be sent all " + near + " NPCs within " + far[0] + " blocks, not " + n[0]);
                 });
+                // far away: the resting ones they left behind have to go too
+                t.command("tp PearlB 400 " + b.ground + " 400");
+                t.waitFor("PearlB to see no NPC from far away", () -> b.watcher.sees("mannequin") == 0);
             } finally {
                 b.clear();
             }
@@ -78,7 +81,7 @@ final class PearlDropBigTest {
                 b.pull();
                 b.landed(ALL);
                 t.waitFor("everyone to rest", () -> b.resting() >= ALL * 0.95);
-                List<Mannequin> r = t.fromServer(() -> b.npcs().stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).limit(4).toList());
+                List<Mannequin> r = t.fromServer(() -> b.npcs().stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).limit(6).toList());
                 float health = r.get(1).getHealth();
                 Vec3 at = r.get(2).position();
                 double y = r.get(0).getY();
@@ -88,6 +91,7 @@ final class PearlDropBigTest {
                     r.get(1).hurtServer(b.level, b.level.damageSources().generic(), 4.0F);
                     r.get(2).push(0.0, 0.8, 0.0);
                     r.get(3).setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+                    check(r.get(4).startRiding(r.get(5)), "an NPC should be able to ride another");
                 });
                 double[] top = {at.y};
                 t.waitFor("the NPC without ground to fall", () -> {
@@ -100,6 +104,7 @@ final class PearlDropBigTest {
                 });
                 check(r.get(1).getHealth() < health, "the hit NPC should be hurt");
                 t.waitFor("the dressed NPC to tick", () -> r.get(3).tickCount > ticks);
+                t.waitFor("the riding NPC to sit on the other", () -> r.get(4).getVehicle() == r.get(5) && r.get(4).getY() > r.get(5).getY() + 0.5);
                 // few enough again: everyone ticks as they always did
                 t.onServer(() -> b.npcs().stream().skip(100).forEach(Entity::discard));
                 t.waitFor("everyone left to get up", () -> b.resting() == 0);
@@ -167,6 +172,92 @@ final class PearlDropBigTest {
                 b.clear();
             }
         });
+        tests.put("big pearl drop: two throws at once onto ground nobody is near", t -> {
+            Big b = new Big(t);
+            BlockPos far = new BlockPos(1000, b.ground, 1000);
+            String area = (far.getX() - 24) + " " + (far.getZ() - 24) + " " + (far.getX() + 24) + " " + (far.getZ() + 24);
+            int view = t.server.getPlayerList().getViewDistance();
+            int ticking = t.server.getPlayerList().getSimulationDistance();
+            try {
+                b.spotsAround(far);
+                b.pull();
+                b.pull();
+                t.waitFor("both to land", () -> !landing());
+                t.command("forceload add " + area);
+                b.landed(2 * ALL);
+                sleep(1000);
+                int now = t.fromServer(() -> b.npcs().size());
+                check(now == 2 * ALL, "there should be " + 2 * ALL + " NPCs, not " + now);
+
+                // seen from so far away that they don't tick: they rest too, and catch up once someone comes near
+                t.onServer(() -> {
+                    t.server.getPlayerList().setViewDistance(8);
+                    t.server.getPlayerList().setSimulationDistance(2);
+                });
+                t.command("tp PearlB " + (far.getX() - 85) + " " + b.ground + " " + far.getZ());
+                t.command("forceload remove " + area);
+                t.waitFor("NPCs PearlB sees but that don't tick", () -> b.farAway().size() > 500);
+                t.waitFor("those to rest", () -> b.farAway().stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).count() >= b.farAway().size() * 0.95);
+                Mannequin one = t.fromServer(() -> b.farAway().getFirst());
+                double y = one.getY();
+                t.onServer(() -> b.level.setBlockAndUpdate(one.blockPosition().below(), Blocks.AIR.defaultBlockState()));
+                sleep(4000);
+                check(one.getY() == y, "an NPC this far away shouldn't tick");
+                t.command("tp PearlB " + one.getBlockX() + " " + b.ground + " " + (one.getBlockZ() - 3));
+                t.waitFor("the NPC without ground to fall once PearlB is near", () -> one.getY() <= y - 0.9);
+
+                // removed while they're not loaded
+                t.command("tp PearlB 8.5 " + b.ground + " 14.5");
+                t.waitFor("the NPCs to unload", () -> b.npcs().isEmpty());
+                t.command("npc-kill");
+                t.command("forceload add " + area);
+                t.waitFor("the chunks", () -> b.level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(far)));
+                sleep(2000);
+                int left = t.fromServer(() -> b.npcs().size());
+                check(left == 0, left + " NPCs came back after npc-kill");
+            } finally {
+                t.onServer(() -> {
+                    t.server.getPlayerList().setViewDistance(view);
+                    t.server.getPlayerList().setSimulationDistance(ticking);
+                });
+                t.command("forceload remove " + area);
+                b.clear();
+            }
+        });
+        tests.put("big pearl drop: linked players land on spots far from each other", t -> {
+            Big b = new Big(t);
+            try {
+                List<Vec3> spots = List.of(new Vec3(600.5, 0, 0.5), new Vec3(-600.5, 0, 0.5));
+                t.onServer(() -> {
+                    PearlDropBlockEntity be = (PearlDropBlockEntity)b.level.getBlockEntity(b.block);
+                    be.getMembers().add(t.player(b.thrower).getUUID());
+                    be.getMembers().add(t.player(b.watcher).getUUID());
+                    be.setFillSpots(false);
+                    be.setNpcCount(0, "");
+                    be.setSpots(new ArrayList<>(spots.stream().map(s -> SpawnMap.pack((int)Math.floor(s.x), (int)Math.floor(s.z))).toList()));
+                });
+                int before = t.fromServer(() -> b.level.getChunkSource().getLoadedChunksCount());
+                b.pull();
+                int[] most = {0};
+                t.waitFor("both players to land on their own spot", () -> {
+                    most[0] = Math.max(most[0], b.level.getChunkSource().getLoadedChunksCount());
+                    return spots.stream().allMatch(s -> List.of(b.thrower, b.watcher).stream().anyMatch(c -> Math.hypot(t.player(c).getX() - s.x, t.player(c).getZ() - s.z) < 3.0));
+                });
+                check(most[0] < before + 2500, "the drop loaded " + (most[0] - before) + " chunks");
+            } finally {
+                b.clear();
+            }
+        });
+    }
+
+    private static boolean landing() {
+        try {
+            var landing = big().getDeclaredField("LANDING");
+            landing.setAccessible(true);
+            return !((List<?>)landing.get(null)).isEmpty();
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static Class<?> big() throws ReflectiveOperationException {
@@ -234,11 +325,28 @@ final class PearlDropBigTest {
             });
         }
 
+        /** The same picked spots, around another place. */
+        void spotsAround(BlockPos middle) {
+            this.t.onServer(() -> ((PearlDropBlockEntity)this.level.getBlockEntity(this.block)).setSpots(new ArrayList<>(this.spots.stream()
+                .map(s -> SpawnMap.pack(SpawnMap.x(s) - MIDDLE.getX() + middle.getX(), SpawnMap.z(s) - MIDDLE.getZ() + middle.getZ())).toList())));
+        }
+
+        /** NPCs that are loaded, in chunks that don't tick. */
+        List<Mannequin> farAway() {
+            return this.npcs().stream().filter(m -> !this.level.isPositionEntityTicking(m.blockPosition())).toList();
+        }
+
         void landed(int count) {
-            this.t.waitFor("all " + count + " NPCs to land", () -> {
-                this.mostPearls = Math.max(this.mostPearls, this.pearls());
-                return this.pearls() == 0 && this.npcs().size() >= count;
-            });
+            int[] now = {0};
+            try {
+                this.t.waitFor("all " + count + " NPCs to land", () -> {
+                    this.mostPearls = Math.max(this.mostPearls, this.pearls());
+                    now[0] = this.npcs().size();
+                    return this.pearls() == 0 && now[0] >= count;
+                });
+            } catch (AssertionError e) {
+                throw new AssertionError(e.getMessage() + ": there are " + now[0] + ", and " + this.pearls() + " pearls, " + (landing() ? "still landing" : "done"));
+            }
         }
 
         void oneOnEachSpot() {

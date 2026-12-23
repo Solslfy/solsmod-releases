@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -12,7 +13,8 @@ import net.minecraft.world.level.saveddata.SavedDataType;
 
 /**
  * Which throws' NPCs are gone. A big drop's NPCs can be in chunks that aren't loaded when they're replaced
- * (pearl-drop-replace-npcs) or removed (/npc-kill): those are removed when their chunk loads.
+ * (pearl-drop-replace-npcs) or removed (/npc-kill): those are removed when their chunk loads. Every world keeps this
+ * with its own files, so a world restored from a backup (or imported) has the NPCs it had then.
  */
 public class NpcDrops extends SavedData {
     /** On a drop's pearls and NPCs: when it was thrown (milliseconds), which is also its name. */
@@ -33,21 +35,32 @@ public class NpcDrops extends SavedData {
         this.gone.putAll(loaded);
     }
 
-    /** A new throw's id: later throws always have a higher one. */
-    static synchronized long next() {
+    /** A new throw's id: later throws always have a higher one, even if the server's clock went back. */
+    static long next(MinecraftServer server) {
         last = Math.max(last + 1L, System.currentTimeMillis());
+        for (ServerLevel level : server.getAllLevels()) {
+            NpcDrops d = level.getDataStorage().get(TYPE);
+            if (d != null) {
+                for (long id : d.gone.values()) {
+                    last = Math.max(last, id + 1L);
+                }
+            }
+        }
         return last;
     }
 
     /** The NPCs of every throw so far of this block (null: of every block) are gone. */
-    static void goneBefore(MinecraftServer server, String blockTag, long id) {
-        NpcDrops d = server.overworld().getDataStorage().computeIfAbsent(TYPE);
-        d.gone.put(blockTag == null ? ALL : blockTag, id);
-        d.setDirty();
+    static void allGone(MinecraftServer server, String blockTag) {
+        long id = next(server);
+        for (ServerLevel level : server.getAllLevels()) {
+            NpcDrops d = level.getDataStorage().computeIfAbsent(TYPE);
+            d.gone.put(blockTag == null ? ALL : blockTag, id);
+            d.setDirty();
+        }
     }
 
     /** An NPC's chunk loaded: removes it if its throw's NPCs are gone. */
-    static void loaded(MinecraftServer server, Entity npc) {
+    static void loaded(ServerLevel level, Entity npc) {
         long drop = 0L;
         String block = null;
         for (String t : npc.entityTags()) {
@@ -64,8 +77,9 @@ public class NpcDrops extends SavedData {
         if (drop == 0L) {
             return;
         }
-        NpcDrops d = server.overworld().getDataStorage().computeIfAbsent(TYPE);
-        if (drop < Math.max(d.gone.getOrDefault(ALL, 0L), block == null ? 0L : d.gone.getOrDefault(block, 0L))) {
+        NpcDrops d = level.getDataStorage().get(TYPE);
+        boolean gone = d != null && drop < Math.max(d.gone.getOrDefault(ALL, 0L), block == null ? 0L : d.gone.getOrDefault(block, 0L));
+        if (gone || !BigDrop.loaded(drop, npc)) {
             NpcCrowd.removeSoon(npc);
         }
     }

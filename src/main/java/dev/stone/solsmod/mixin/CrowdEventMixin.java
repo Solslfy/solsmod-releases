@@ -56,5 +56,8 @@ public abstract class CrowdEventMixin {
         if (this instanceof NpcCrowd.Member npc) {
             npc.solsmod$happened();
         }
+        if (passenger instanceof NpcCrowd.Member npc) {
+            npc.solsmod$happened();
+        }
     }
 }

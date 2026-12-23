@@ -22,6 +22,9 @@ public abstract class CrowdNpcMixin implements NpcCrowd.Member {
     /** Something happened to it while its chunk didn't tick: it gets up when that does. */
     @Unique
     private boolean solsmod$due;
+    /** Something happened to it since its last tick: it ticks again before it rests, however long that takes. */
+    @Unique
+    private boolean solsmod$owed;
     /** When it may rest (again). */
     @Unique
     private long solsmod$until;
@@ -49,6 +52,7 @@ public abstract class CrowdNpcMixin implements NpcCrowd.Member {
 
     @Override
     public void solsmod$happened() {
+        this.solsmod$owed = this.solsmod$resting || this.solsmod$npc;
         if (this.solsmod$resting) {
             this.solsmod$wake(AWAKE);
         } else if (this.solsmod$npc) {
@@ -68,8 +72,8 @@ public abstract class CrowdNpcMixin implements NpcCrowd.Member {
     }
 
     @Override
-    public boolean solsmod$rest(long now) {
-        if (!this.solsmod$isNpc()) {
+    public boolean solsmod$rest(long now, boolean ticks) {
+        if (!this.solsmod$isNpc() || !ticks && this.solsmod$owed) {
             return false;
         }
         Mannequin self = (Mannequin) (Object) this;
@@ -78,12 +82,16 @@ public abstract class CrowdNpcMixin implements NpcCrowd.Member {
             if (!this.solsmod$due) {
                 return true;
             }
+            if (!ticks) {
+                return false;
+            }
             this.solsmod$due = false;
             this.solsmod$resting = false;
             this.solsmod$until = now + AWAKE;
             NpcCrowd.heard((ServerLevel) self.level(), self);
         }
-        if (now < this.solsmod$until || !this.solsmod$calm(self) || NpcCrowd.needed(self)) {
+        if (ticks && self.tickCount < 1 || now < this.solsmod$until || !this.solsmod$calm(self) || NpcCrowd.needed(self)) {
+            this.solsmod$owed &= !ticks;
             return false;
         }
         this.solsmod$resting = true;
@@ -95,8 +103,7 @@ public abstract class CrowdNpcMixin implements NpcCrowd.Member {
     @Unique
     private boolean solsmod$calm(Mannequin self) {
         Vec3 v = self.getDeltaMovement();
-        return self.tickCount >= 1
-            && self.onGround()
+        return self.onGround()
             && Math.abs(v.x) < 0.003
             && Math.abs(v.z) < 0.003
             && Math.abs(v.y) < 0.1

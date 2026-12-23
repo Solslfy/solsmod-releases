@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -23,8 +24,10 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.level.block.state.BlockState;
@@ -75,13 +78,16 @@ public final class NpcCrowd {
         /** Gets it up for this many ticks. */
         void solsmod$wake(int ticks);
 
-        /** When its tick comes: true when it rests from now on. */
-        boolean solsmod$rest(long now);
+        /** When its tick comes (or it's too far from everyone to tick): true when it rests from now on. */
+        boolean solsmod$rest(long now, boolean ticks);
     }
 
     /** A world's list of what ticks. */
     public interface World {
         EntityTickList solsmod$ticking();
+
+        /** Whether what's here is in that list. */
+        boolean solsmod$ticks(BlockPos pos);
     }
 
     /** A world's list of who sees what. */
@@ -107,6 +113,8 @@ public final class NpcCrowd {
     }
 
     private static final Map<UUID, Sight> SIGHTS = new HashMap<>();
+    /** Where players teleported away from: they can still see the resting NPCs there until the next look. */
+    private static final Map<UUID, List<Sight>> LEFT = new HashMap<>();
     /** Worlds whose NPCs do things by themselves (behavior, shields) right now. */
     private static final Set<ServerLevel> BUSY = java.util.Collections.newSetFromMap(new WeakHashMap<>());
     /** The NPCs that ticked this tick, by world: with a crowd, the only ones NpcBrain looks at. */
@@ -149,6 +157,9 @@ public final class NpcCrowd {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             settle(server.getTickCount());
             glance();
+            if (on && server.getTickCount() % 20 == 10) {
+                server.getAllLevels().forEach(NpcCrowd::restFar);
+            }
             saveSome();
             long until = Math.max(tickStart + TICK_NANOS, System.nanoTime() + LEAST_NANOS);
             while (!LEAVING.isEmpty() && System.nanoTime() < until) {
@@ -166,6 +177,7 @@ public final class NpcCrowd {
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             SIGHTS.clear();
+            LEFT.clear();
             BUSY.clear();
             AWAKE.clear();
             RESTED.clear();
@@ -195,6 +207,7 @@ public final class NpcCrowd {
             }
         }
         SIGHTS.clear();
+        LEFT.clear();
     }
 
     /** Removes these entities as fast as the server can without lagging, a few at once, before any more NPCs land. */
@@ -216,6 +229,18 @@ public final class NpcCrowd {
         return MOBS.getOrDefault(level, Set.of());
     }
 
+    /** The mobs of this type, without going over every NPC and item of the world to find them. */
+    public static <T extends Mob> List<T> mobs(ServerLevel level, EntityType<T> type, Predicate<T> which) {
+        List<T> found = new ArrayList<>();
+        for (Entity e : mobs(level)) {
+            T mob = type.tryCast(e);
+            if (mob != null && which.test(mob)) {
+                found.add(mob);
+            }
+        }
+        return found;
+    }
+
     /** The autosave of this world's entities: with a crowd it's spread over the next ticks (true). */
     public static boolean saveSlowly(ServerLevel level, Saver entities) {
         if (!on) {
@@ -227,14 +252,25 @@ public final class NpcCrowd {
         return true;
     }
 
+    /** All of this world is written down right now (a backup, a restart). */
+    public static void savesAll(ServerLevel level) {
+        SAVING.remove(level);
+    }
+
     private static void saveSome() {
         long until = System.nanoTime() + SAVE_NANOS;
-        while (!SAVING.isEmpty() && System.nanoTime() < until) {
-            var next = SAVING.entrySet().iterator().next();
-            if (next.getKey().getServer().getLevel(next.getKey().dimension()) != next.getKey() || !next.getValue().solsmod$saveNext()) {
-                SAVING.remove(next.getKey());
+        SAVING.entrySet().removeIf(e -> {
+            ServerLevel level = e.getKey();
+            if (level.getServer().getLevel(level.dimension()) != level) {
+                return true;
             }
-        }
+            while (!level.noSave && System.nanoTime() < until) { // (its files stay as they are while it's backed up)
+                if (!e.getValue().solsmod$saveNext()) {
+                    return true;
+                }
+            }
+            return false;
+        });
     }
 
     // ------------------------------------------------------------------ resting
@@ -245,11 +281,8 @@ public final class NpcCrowd {
             return false;
         }
         if (entity instanceof Member m) {
-            if (m.solsmod$rest(level.getGameTime())) {
-                Mannequin npc = (Mannequin) entity;
-                ((World) level).solsmod$ticking().remove(npc);
-                RESTED.add(npc);
-                SETTLING.add(new Settling(npc, m.solsmod$restNumber(), level.getServer().getTickCount() + SETTLE));
+            if (m.solsmod$rest(level.getGameTime(), true)) {
+                leaveOut(level, (Mannequin) entity);
                 return true;
             }
             awake(level, entity);
@@ -262,9 +295,27 @@ public final class NpcCrowd {
         return false;
     }
 
+    private static void leaveOut(ServerLevel level, Mannequin npc) {
+        ((World) level).solsmod$ticking().remove(npc);
+        RESTED.add(npc);
+        SETTLING.add(new Settling(npc, ((Member) npc).solsmod$restNumber(), level.getServer().getTickCount() + SETTLE));
+    }
+
+    /** NPCs in sight but too far from every player to tick (simulation distance) rest as well. */
+    private static void restFar(ServerLevel level) {
+        var ticking = level.getChunkSource().chunkMap.getDistanceManager();
+        List<Mannequin> far = new ArrayList<>();
+        ((World) level).solsmod$ticking().forEach(e -> {
+            if (e instanceof Mannequin npc && !ticking.inEntityTickingRange(npc.chunkPosition().pack()) && ((Member) npc).solsmod$rest(level.getGameTime(), false)) {
+                far.add(npc);
+            }
+        });
+        far.forEach(npc -> leaveOut(level, npc));
+    }
+
     /** A resting NPC gets up. False if it can't yet: its chunk doesn't tick (once it does it's asked again). */
     public static boolean up(ServerLevel level, Mannequin npc) {
-        if (npc.isRemoved() || !level.isPositionEntityTicking(npc.blockPosition())) {
+        if (npc.isRemoved() || !((World) level).solsmod$ticks(npc.blockPosition())) {
             return false;
         }
         ((World) level).solsmod$ticking().add(npc);
@@ -357,6 +408,9 @@ public final class NpcCrowd {
         double dz = sight == null ? 0.0 : player.getZ() - sight.z;
         if (sight == null || sight.level != player.level() || dx * dx + dz * dz > FRESH * FRESH) {
             // they just joined or teleported: not the whole crowd until the next look
+            if (sight != null) {
+                LEFT.computeIfAbsent(player.getUUID(), id -> new ArrayList<>()).add(sight);
+            }
             sight = sight(player);
             SIGHTS.put(player.getUUID(), sight);
         }
@@ -375,6 +429,7 @@ public final class NpcCrowd {
             float tick = server.getCurrentSmoothedTickTime();
             thinkers = tick > 45.0F ? Math.max(LEAST_THINKERS, thinkers * 4 / 5) : tick < 35.0F ? Math.min(MOST_THINKERS, thinkers + 25) : thinkers;
             SIGHTS.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
+            LEFT.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
         }
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             Sight sight = SIGHTS.get(p.getUUID());
@@ -393,6 +448,13 @@ public final class NpcCrowd {
         double moved = old == null || old.level != now.level ? Double.MAX_VALUE : Math.hypot(now.x - old.x, now.z - old.z);
         List<Mannequin> npcs = around(player, Math.min(reach(player), Math.max(now.view, moved == Double.MAX_VALUE ? moved : old.view + moved) + 1.0));
         refresh(player, npcs);
+        if (LEFT.remove(player.getUUID()) instanceof List<Sight> left) {
+            for (Sight s : left) {
+                if (s.level == now.level) {
+                    refresh(player, around(s.level, s.x, s.z, Math.min(reach(player), s.view) + FRESH + 1.0));
+                }
+            }
+        }
         if (BUSY.contains(now.level)) {
             for (Mannequin m : npcs) {
                 if (((Member) m).solsmod$resting() && flat(m, player) <= now.think * now.think) {
@@ -458,9 +520,12 @@ public final class NpcCrowd {
     }
 
     private static List<Mannequin> around(ServerPlayer player, double r) {
-        ServerLevel level = player.level();
+        return around(player.level(), player.getX(), player.getZ(), r);
+    }
+
+    private static List<Mannequin> around(ServerLevel level, double x, double z, double r) {
         List<Mannequin> found = new ArrayList<>();
-        AABB box = new AABB(player.getX() - r, level.getMinY() - 64.0, player.getZ() - r, player.getX() + r, level.getMaxY() + 64.0, player.getZ() + r);
+        AABB box = new AABB(x - r, level.getMinY() - 64.0, z - r, x + r, level.getMaxY() + 64.0, z + r);
         level.getEntities(EntityTypes.MANNEQUIN, box, m -> ((Member) m).solsmod$isNpc()).forEach(found::add);
         return found;
     }

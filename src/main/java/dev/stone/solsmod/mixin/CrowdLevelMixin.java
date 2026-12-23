@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.stone.solsmod.pearl.NpcCrowd;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProgressListener;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.entity.EntityTickList;
@@ -23,9 +24,25 @@ public abstract class CrowdLevelMixin implements NpcCrowd.World {
     @Final
     private EntityTickList entityTickList;
 
+    @Shadow
+    @Final
+    private PersistentEntitySectionManager<Entity> entityManager;
+
     @Override
     public EntityTickList solsmod$ticking() {
         return this.entityTickList;
+    }
+
+    @Override
+    public boolean solsmod$ticks(BlockPos pos) {
+        return this.entityManager.canPositionTick(pos);
+    }
+
+    @Inject(method = "save", at = @At("HEAD"))
+    private void solsmod$savesAll(ProgressListener progress, boolean flush, boolean noSave, CallbackInfo ci) {
+        if (flush && !noSave) {
+            NpcCrowd.savesAll((ServerLevel) (Object) this);
+        }
     }
 
     @Inject(method = "tickNonPassenger", at = @At("HEAD"), cancellable = true)

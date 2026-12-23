@@ -199,7 +199,7 @@ public final class PearlDrop {
                                 MinecraftServer all = ((CommandSourceStack)c.getSource()).getServer();
                                 // the ones still landing don't come, and the ones in chunks that aren't loaded go when they load
                                 int removed = BigDrop.cancel(all, null);
-                                NpcDrops.goneBefore(all, null, NpcDrops.next());
+                                NpcDrops.allGone(all, null);
                                 List<Entity> npcs = new ArrayList<>();
 
                                 for (ServerLevel level : ((CommandSourceStack)c.getSource()).getServer().getAllLevels()) {
@@ -366,7 +366,7 @@ public final class PearlDrop {
                     if (OrbitalStrikeWemmbuMod.getConfig().isPearlDropReplaceNpcs()) {
                         List<Entity> old = new ArrayList<>();
                         BigDrop.cancel(server, blockTag);
-                        NpcDrops.goneBefore(server, blockTag, NpcDrops.next());
+                        NpcDrops.allGone(server, blockTag);
                         for (ServerLevel level : server.getAllLevels()) {
 
                             for (Entity e : level.getAllEntities()) {
@@ -408,12 +408,13 @@ public final class PearlDrop {
 
     /**
      * Drops these players and NPCs. Up to BigDrop.PEARLS get a pearl each; of more than that (or a drop too wide to
-     * reach from one stream) the pearls take the middle, players first, and everyone else lands around them right after.
+     * reach from one stream) the pearls take the middle, players first, and everyone else lands around them right after
+     * (also players, when there are fewer places in the middle than players).
      */
     private static void drop(
         ServerLevel level, BlockPos target, List<PearlDrop.Target> players, BigDrop.Slots slots, String blockTag, String ownerId, boolean fresh, List<Long> spots
     ) {
-        long drop = NpcDrops.next();
+        long drop = NpcDrops.next(level.getServer());
         int all = players.size() + slots.size();
         int n = all;
         double cx = target.getX() + 0.5;
@@ -462,15 +463,12 @@ public final class PearlDrop {
             }
             java.util.Collections.shuffle(near, new java.util.Random(drop));
             int pearls = Math.min(near.size(), Math.max(BigDrop.PEARLS, players.size()));
-            if (pearls < players.size()) {
-                // more players than places in the middle: the nearest ones after that
+            int withPearl = Math.min(pearls, players.size());
+            if (withPearl < players.size()) {
+                // more players than places in the middle: they get the nearest ones after that
                 double nx = cx;
                 double nz = cz;
                 rest.sort(java.util.Comparator.comparingDouble(i -> Math.hypot(txs[i] - nx, tzs[i] - nz)));
-                while (near.size() < players.size()) {
-                    near.add(rest.removeFirst());
-                }
-                pearls = near.size();
             }
             rest.addAll(near.subList(pearls, near.size()));
             double[] px = new double[pearls];
@@ -483,18 +481,19 @@ public final class PearlDrop {
             }
             double[] rx = new double[rest.size()];
             double[] rz = new double[rest.size()];
-            int[] npcs = new int[rest.size()];
+            int[] who = new int[rest.size()];
+            List<UUID> without = players.subList(withPearl, players.size()).stream().map(p -> p.player().getUUID()).toList();
             for (int i = 0; i < rx.length; i++) {
                 rx[i] = txs[rest.get(i)];
                 rz[i] = tzs[rest.get(i)];
-                npcs[i] = pearls + i - players.size();
+                who[i] = i < without.size() ? -1 - i : pearls + i - players.size();
             }
-            BigDrop.start(level, blockTag, ownerId, fresh, drop, slots, rx, rz, npcs, cx, cz, all);
+            BigDrop.start(level, blockTag, ownerId, fresh, drop, slots, without, rx, rz, who, cx, cz, all);
             // the terrain they come down on loads first, without the server waiting for it
             double mx = cx;
             double mz = cz;
             double wide = radius;
-            Runnable go = () -> throwPearls(level, target.getY(), mx, mz, wide, px, pz, players, slots, blockTag, ownerId, fresh, drop);
+            Runnable go = () -> throwPearls(level, target.getY(), mx, mz, wide, px, pz, players.subList(0, withPearl), slots, blockTag, ownerId, fresh, drop);
             BigDrop.whenLoaded(level, cx, cz, wide, go);
         } else {
             throwPearls(level, target.getY(), cx, cz, radius, txs, tzs, players, slots, blockTag, ownerId, fresh, drop);
@@ -729,14 +728,18 @@ public final class PearlDrop {
                 spawnNpc(level, at, id, name, block, from, fresh, kept);
                 level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
             } else if (var13 != null) {
-                ServerPlayer member = level.getServer().getPlayerList().getPlayer(var13);
-                if (member != null && member.isAlive()) {
-                    member.stopRiding();
-                    member.teleport(new TeleportTransition(level, at, Vec3.ZERO, member.getYRot(), member.getXRot(), Set.of(), TeleportTransition.DO_NOTHING));
-                    member.resetFallDistance();
-                    level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
-                }
+                landPlayer(level, var13, at);
             }
+        }
+    }
+
+    static void landPlayer(ServerLevel level, UUID id, Vec3 at) {
+        ServerPlayer member = level.getServer().getPlayerList().getPlayer(id);
+        if (member != null && member.isAlive()) {
+            member.stopRiding();
+            member.teleport(new TeleportTransition(level, at, Vec3.ZERO, member.getYRot(), member.getXRot(), Set.of(), TeleportTransition.DO_NOTHING));
+            member.resetFallDistance();
+            level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
         }
     }
 
