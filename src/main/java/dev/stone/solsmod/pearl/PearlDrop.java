@@ -82,23 +82,21 @@ public final class PearlDrop {
     public static final String FRESH_TAG = "solsmod_pd_fresh";
     public static final String BLOCK_PREFIX = "solsmod_pd_block:";
     public static final String NPC_OWNER_PREFIX = "solsmod_pd_owner:";
-    /** On a pearl still in the beam: when to break out and which spot to go for (saved with it, so restarts keep it). */
-    public static final String AIM_PREFIX = "solsmod_pd_aim:";
-    /** The beam starts this high above and this far towards the thrower from where it fans out... */
-    private static final double BEAM_RISE = 56.0;
-    private static final double BEAM_RUN = 31.5;
-    /** ...which is this far to the thrower's side of the drop, at least this high (higher for wide drops). */
-    private static final double FAN_RUN = 13.5;
-    private static final double FAN_RISE = 24.0;
-    /** With more than this part of the pearls blocked, the stream comes from straight above. */
-    private static final double MAX_BLOCKED = 0.1;
+    /** The pearls are shot from one place this high above the drop (higher for wide drops) and this far to the thrower's side. */
+    private static final double RISE = 80.0;
+    private static final double RUN = 45.0;
+    /** With more than this part of the pearls blocked, they come from straight above (one tower keeps up to a fifth from their spots). */
+    private static final double MAX_BLOCKED = 0.25;
     /** A pearl that stops this near its spot (a step, a slope) counts as there: this far across and this far up or down. */
     private static final double CLOSE_ENOUGH = 4.0;
     private static final double CLOSE_ENOUGH_DOWN = 1.5;
-    /** The stream leaves over this long, so the drop lands as a wave. */
-    private static final int STREAM_TICKS = 40;
-    public static final int BEAM_TICKS = 30;
-    private static final int FAN_TICKS = 20;
+    /** They all leave within this long, */
+    private static final int BURST_TICKS = 10;
+    /** the ones to the thrower's side fly this long, and the farthest ones this much longer: the drop lands as a wave. */
+    private static final int FLIGHT_TICKS = 44;
+    private static final int WAVE_TICKS = 30;
+    /** A drop that reaches less far than this from its middle has a shorter wave. */
+    private static final double WAVE_RADIUS = 16.0;
     private static final double GRAVITY = 0.03;
     private static final double DRAG = 0.99F;
     private static final Map<String, Integer> COUNTS = new HashMap<>();
@@ -233,7 +231,7 @@ public final class PearlDrop {
                     if (l.level().getGameTime() < l.at()) {
                         return false;
                     }
-                    launch(l.level(), l.pearl(), l.aim());
+                    l.level().addFreshEntity(l.pearl());
                     return true;
                 });
             }
@@ -242,7 +240,7 @@ public final class PearlDrop {
             // nothing gets lost on a restart: waiting pearls are let go now (they're saved and land after it)
             BigDrop.throwWaiting();
             for (Later l : LATER) {
-                launch(l.level(), l.pearl(), l.aim());
+                l.level().addFreshEntity(l.pearl());
             }
             LATER.clear();
         });
@@ -409,7 +407,7 @@ public final class PearlDrop {
 
     /**
      * Drops these players and NPCs. Up to BigDrop.PEARLS get a pearl each; of more than that (or a drop too wide to
-     * reach from one stream) the pearls take the middle, players first, and everyone else lands around them right after
+     * reach from one place) the pearls take the middle, players first, and everyone else lands around them right after
      * (also players, when there are fewer places in the middle than players).
      */
     private static void drop(
@@ -512,47 +510,46 @@ public final class PearlDrop {
     ) {
         int n = txs.length;
         WitherCannon.keepLoaded(level, (int) Math.floor(cx), (int) Math.floor(cz), radius + 8.0, 200);
-        // one tight stream flies in from the thrower's side, then fans out to everyone's own spot just above the ground
-        int[] grounds = new int[n];
+        // all shot from one place on the thrower's side, each in one arc to its own spot: they spread out on the way
+        Vec3[] aims = new Vec3[n];
         int highest = floor + 1;
         for (int i = 0; i < n; i++) {
-            grounds[i] = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(txs[i]), (int)Math.floor(tzs[i]));
-            highest = Math.max(highest, grounds[i]);
+            int ground = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(txs[i]), (int)Math.floor(tzs[i]));
+            aims[i] = new Vec3(txs[i], ground, tzs[i]);
+            highest = Math.max(highest, ground);
         }
 
         Vec3 from = towardsThrower(level, ownerId, cx, cz);
-        // a wide drop fans out higher up, so the outer pearls don't skim in almost flat
-        double splitY = Math.min(highest + Math.max(FAN_RISE, radius), level.getMaxY() - 1.0);
-        double startY = Math.min(splitY + BEAM_RISE, level.getMaxY() - 1.0);
-        Vec3 split = new Vec3(cx + from.x * FAN_RUN, splitY, cz + from.z * FAN_RUN);
-        Vec3 start = split.add(from.x * BEAM_RUN, startY - splitY, from.z * BEAM_RUN);
+        double startY = Math.min(highest + Math.max(RISE, radius), level.getMaxY() - 1.0);
+        Vec3 start = new Vec3(cx + from.x * RUN, startY, cz + from.z * RUN);
         // the pearls have nobody's own chunk loading, so the whole way in stays loaded while they fly
         for (double f = 0.0; f <= 1.0; f += 0.25) {
-            Vec3 along = start.lerp(new Vec3(cx, splitY, cz), f);
+            Vec3 along = start.lerp(new Vec3(cx, startY, cz), f);
             WitherCannon.keepLoaded(level, (int) Math.floor(along.x), (int) Math.floor(along.z), 16.0, 300);
         }
         java.util.Random random = new java.util.Random();
-        Vec3[] aims = new Vec3[n];
         Vec3[] jitter = new Vec3[n];
+        int[] ticks = new int[n];
+        double wave = WAVE_TICKS * Math.min(1.0, radius / WAVE_RADIUS);
         for (int i = 0; i < n; i++) {
-            aims[i] = new Vec3(txs[i], grounds[i], tzs[i]);
             jitter[i] = new Vec3(random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5);
+            // 0 for the spot nearest to the thrower, 1 for the farthest
+            double far = radius <= 0.0 ? 0.0 : 0.5 - ((txs[i] - cx) * from.x + (tzs[i] - cz) * from.z) / (2.0 * radius);
+            ticks[i] = FLIGHT_TICKS + (int) Math.round(wave * Math.clamp(far, 0.0, 1.0));
         }
-        boolean[] reaches = reaches(level, start, split, jitter, aims);
+        boolean[] reaches = reaches(level, start, jitter, aims, ticks);
         if (blocked(reaches) > n * MAX_BLOCKED) {
-            // a cliff or tower is in the way: the stream comes in from straight above instead
-            split = new Vec3(cx, splitY, cz);
+            // a cliff or tower is in the way: they come from straight above instead
             start = new Vec3(cx, startY, cz);
-            reaches = reaches(level, start, split, jitter, aims);
+            reaches = reaches(level, start, jitter, aims, ticks);
         }
         List<ThrownEnderpearl> pearls = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             // one that would still hit something on its way falls straight down onto its own spot: nothing is above that
-            Vec3 at = reaches[i] ? start : new Vec3(txs[i], startY, tzs[i]);
-            Vec3 beam = reaches[i] ? split.add(jitter[i]) : new Vec3(txs[i], splitY, tzs[i]);
+            Vec3 at = reaches[i] ? start.add(jitter[i]) : new Vec3(txs[i], startY, tzs[i]);
             ThrownEnderpearl pearl = new ThrownEnderpearl(EntityTypes.ENDER_PEARL, level);
             pearl.setPos(at.x, at.y, at.z);
-            pearl.setDeltaMovement(velocity(at, beam, BEAM_TICKS));
+            pearl.setDeltaMovement(velocity(at, aims[i], ticks[i]));
             pearl.addTag(PEARL_TAG);
             // the players first, then the NPCs
             if (i < players.size()) {
@@ -578,11 +575,11 @@ public final class PearlDrop {
         }
         java.util.Collections.shuffle(turns, random);
         for (int i = 0; i < n; i++) {
-            int wait = turns.get(i) * STREAM_TICKS / n;
+            int wait = turns.get(i) * BURST_TICKS / n;
             if (wait == 0) {
-                launch(level, pearls.get(i), aims[i]);
+                level.addFreshEntity(pearls.get(i));
             } else {
-                LATER.add(new Later(level, level.getGameTime() + wait, pearls.get(i), aims[i]));
+                LATER.add(new Later(level, level.getGameTime() + wait, pearls.get(i)));
             }
         }
 
@@ -590,7 +587,7 @@ public final class PearlDrop {
     }
 
     /** Flat direction from the drop towards whoever threw it (north if they're right on it or elsewhere). */
-    private static Vec3 towardsThrower(ServerLevel level, String ownerId, double cx, double cz) {
+    static Vec3 towardsThrower(ServerLevel level, String ownerId, double cx, double cz) {
         ServerPlayer owner = level.getServer().getPlayerList().getPlayer(UUID.fromString(ownerId));
         if (owner != null && owner.level() == level) {
             Vec3 flat = new Vec3(owner.getX() - cx, 0.0, owner.getZ() - cz);
@@ -604,11 +601,11 @@ public final class PearlDrop {
         return new Vec3(0.0, 0.0, -1.0);
     }
 
-    /** For each pearl of a stream, whether it gets to its own spot. */
-    private static boolean[] reaches(ServerLevel level, Vec3 start, Vec3 split, Vec3[] jitter, Vec3[] aims) {
+    /** For each pearl shot from here, whether it gets to its own spot. */
+    private static boolean[] reaches(ServerLevel level, Vec3 start, Vec3[] jitter, Vec3[] aims, int[] ticks) {
         boolean[] reaches = new boolean[aims.length];
         for (int i = 0; i < aims.length; i++) {
-            reaches[i] = reaches(level, start, split.add(jitter[i]), aims[i]);
+            reaches[i] = reaches(level, start.add(jitter[i]), aims[i], ticks[i], true);
         }
         return reaches;
     }
@@ -623,17 +620,15 @@ public final class PearlDrop {
         return blocked;
     }
 
-    /** Flies a pearl's whole way (beam and fan) tick by tick, as it will really move, to see if it stops short of its spot. */
-    private static boolean reaches(ServerLevel level, Vec3 start, Vec3 split, Vec3 aim) {
+    /** Flies a pearl's whole way tick by tick, as it will really move, to see if it stops short of its spot. A drop's own pearls get past leaves. */
+    static boolean reaches(ServerLevel level, Vec3 start, Vec3 aim, int ticks, boolean pastLeaves) {
         Vec3 pos = start;
-        Vec3 speed = velocity(start, split, BEAM_TICKS);
-        for (int t = 0; t < BEAM_TICKS + FAN_TICKS; t++) {
-            if (t == BEAM_TICKS) {
-                speed = velocity(pos, aim, FAN_TICKS);
-            }
+        Vec3 speed = velocity(start, aim, ticks);
+        for (int t = 0; t < ticks; t++) {
             speed = speed.add(0.0, -GRAVITY, 0.0).scale(DRAG);
             Vec3 next = pos.add(speed);
-            HitResult hit = clip(level, pos, next);
+            HitResult hit = pastLeaves ? clip(level, pos, next)
+                : level.clipIncludingBorder(new ClipContext(pos, next, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
             if (hit.getType() != Type.MISS) {
                 // a stop on the ground near the spot counts (a step, a slope); a wall beside it doesn't
                 Vec3 at = hit.getLocation();
@@ -664,7 +659,7 @@ public final class PearlDrop {
     }
 
     /** The speed that takes a thrown pearl from one point to another in this many ticks (with its gravity and drag). */
-    private static Vec3 velocity(Vec3 from, Vec3 to, int ticks) {
+    static Vec3 velocity(Vec3 from, Vec3 to, int ticks) {
         double fall = 0.0;
         double sink = 0.0;
         double reach = 0.0;
@@ -676,28 +671,6 @@ public final class PearlDrop {
             reach += drag;
         }
         return new Vec3((to.x - from.x) / reach, (to.y - from.y - fall) / reach, (to.z - from.z) / reach);
-    }
-
-    private static void launch(ServerLevel level, ThrownEnderpearl pearl, Vec3 aim) {
-        // it's looked at before it moves, and its first move is in the next tick
-        pearl.addTag(AIM_PREFIX + (level.getGameTime() + BEAM_TICKS + 1L) + ":" + aim.x + ":" + aim.y + ":" + aim.z);
-        level.addFreshEntity(pearl);
-    }
-
-    /** Each tick of a drop's pearl: once its time in the beam is over it breaks out towards its own spot. */
-    public static void steer(ThrownEnderpearl pearl) {
-        for (String tag : pearl.entityTags()) {
-            if (tag.startsWith(AIM_PREFIX)) {
-                String[] aim = tag.substring(AIM_PREFIX.length()).split(":");
-                if (pearl.level().getGameTime() >= Long.parseLong(aim[0])) {
-                    Vec3 to = new Vec3(Double.parseDouble(aim[1]), Double.parseDouble(aim[2]), Double.parseDouble(aim[3]));
-                    pearl.setDeltaMovement(velocity(pearl.position(), to, FAN_TICKS));
-                    pearl.needsSync = true;
-                    pearl.removeTag(tag);
-                }
-                return;
-            }
-        }
     }
 
     public static void land(ThrownEnderpearl pearl, HitResult hit) {
@@ -1019,14 +992,14 @@ public final class PearlDrop {
     private PearlDrop() {
     }
 
-    /** Pearls still to leave: they go out one after another to make the stream. */
+    /** Pearls still to leave: they go out a few at a time. */
     private static final List<Later> LATER = new ArrayList<>();
 
     static boolean throwing() {
         return !LATER.isEmpty();
     }
 
-    private record Later(ServerLevel level, long at, ThrownEnderpearl pearl, Vec3 aim) {
+    private record Later(ServerLevel level, long at, ThrownEnderpearl pearl) {
     }
 
     record Target(Entity player, PearlDropBlockEntity.NpcSlot npc) {

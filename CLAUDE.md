@@ -44,7 +44,8 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `SubSettings.enter(level)` / `restore(before)`. The lobby is protected (no break/place/damage/hunger
   for non-builders).
 - **Big crowds** (`pearl/NpcCrowd`, `pearl/BigDrop`): a drop of over 1,000 throws 600 pearls and lands everyone else a
-  few at a time (saved in `world/solsmod/pearl_drops/` until it's done). With over 500 NPCs loaded, the ones that only
+  few at a time (saved in `world/solsmod/pearl_drops/` until it's done). Players near those see pearls too (`PearlRain`), which are
+  only on their screens, never in the world. With over 500 NPCs loaded, the ones that only
   stand there rest: they're out of the world's tick list and entity tracker until something happens to them. Anything
   new that changes an NPC without `hurtServer`, a push, a move, new gear, an effect or synced data must call
   `NpcCrowd.Member.solsmod$happened()`, or it only shows about a minute later. Players are sent the nearest
