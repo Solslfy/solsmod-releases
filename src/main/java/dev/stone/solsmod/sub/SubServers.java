@@ -1,5 +1,8 @@
 package dev.stone.solsmod.sub;
 
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeCommands;
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeConfig;
+import com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -1522,7 +1525,12 @@ public final class SubServers {
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES_AND_ALL)
                     .executes(c -> settingsCmd(c, null))
                     .then(Commands.literal("own").executes(c -> settingsCmd(c, true)))
-                    .then(Commands.literal("shared").executes(c -> settingsCmd(c, false)))))
+                    .then(Commands.literal("shared").executes(c -> settingsCmd(c, false)))
+                    .then(Commands.literal("deathban")
+                        .executes(c -> deathBanCmd(c, null))
+                        .then(Commands.argument("value", StringArgumentType.word())
+                            .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(List.of("on", "off", "kick", "permanent", "30m", "1h", "1d", "7d"), b))
+                            .executes(c -> deathBanCmd(c, StringArgumentType.getString(c, "value")))))))
             .then(Commands.literal("copy").requires(SubServers::op)
                 .then(Commands.argument("from", StringArgumentType.word()).suggests(NAMES)
                     .then(Commands.argument("to", StringArgumentType.word()).suggests(NAMES_AND_ALL).executes(SubServers::copyCmd))))
@@ -1750,6 +1758,64 @@ public final class SubServers {
                 : sub.name + " uses the server's Solsmod settings. /solsmod-sub settings " + sub.name + " own gives it its own copy.", ChatFormatting.GREEN);
         }
         return 1;
+    }
+
+    /**
+     * /solsmod-sub settings <name|all> deathban [on|off|kick|permanent|<length>]. "all" also changes the server's own
+     * settings, so shared sub servers follow without getting their own copy.
+     */
+    private static int deathBanCmd(CommandContext<CommandSourceStack> c, String value) {
+        String name = StringArgumentType.getString(c, "name");
+        List<Sub> subs = targets(c, name);
+        if (subs == null) {
+            return 0;
+        }
+        boolean all = name.equals(ALL);
+        if (value != null) {
+            String v = value.toLowerCase(java.util.Locale.ROOT);
+            Boolean on = v.equals("on") || v.equals("true") ? Boolean.TRUE : v.equals("off") || v.equals("false") ? Boolean.FALSE : null;
+            String length = on == null ? OrbitalStrikeCommands.banLength(v) : null;
+            if (on == null && length == null) {
+                c.getSource().sendFailure(Component.literal("Use on, off, kick, permanent, or a length like 30m, 1h or 7d"));
+                return 0;
+            }
+            List<OrbitalStrikeConfig> configs = new ArrayList<>();
+            if (all) {
+                configs.add(OrbitalStrikeWemmbuMod.mainConfig());
+            }
+            for (Sub sub : subs) {
+                if (!all && !SubSettings.hasOwn(sub.name)) {
+                    SubSettings.makeOwn(sub.name, null);
+                    msg(c, sub.name + " now has its own Solsmod settings, so this changes only " + sub.name + ".", ChatFormatting.GRAY);
+                }
+                if (SubSettings.hasOwn(sub.name)) {
+                    configs.add(SubSettings.of(sub.name));
+                }
+            }
+            for (OrbitalStrikeConfig config : configs) {
+                // picking a length (or kick) turns the death ban on
+                config.setDeathBanEnabled(on == null || on);
+                if (length != null) {
+                    config.setBanDuration(length);
+                }
+                config.save();
+            }
+        }
+        for (Sub sub : subs) {
+            msg(c, sub.name + " death ban: " + deathBanText(SubSettings.of(sub.name)), ChatFormatting.GREEN);
+        }
+        if (all) {
+            msg(c, "The server's own death ban: " + deathBanText(OrbitalStrikeWemmbuMod.mainConfig()), ChatFormatting.GREEN);
+        }
+        int back = value == null ? 0 : clearOldBans();
+        if (back > 0) {
+            msg(c, back + (back == 1 ? " death ban" : " death bans") + " lifted: they can join again", ChatFormatting.GREEN);
+        }
+        return 1;
+    }
+
+    private static String deathBanText(OrbitalStrikeConfig config) {
+        return config.isDeathBanEnabled() ? "ON, " + OrbitalStrikeCommands.describeBanDuration(config) : "OFF";
     }
 
     /** /solsmod-sub copy <from> <to>: gives `to` the same settings as `from` (not its spawn, homes or bans). */

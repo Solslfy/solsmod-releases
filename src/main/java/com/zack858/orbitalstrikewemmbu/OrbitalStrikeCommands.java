@@ -363,9 +363,22 @@ public class OrbitalStrikeCommands {
         );
     }
 
-    private static String describeBanDuration(OrbitalStrikeConfig config) {
+    public static String describeBanDuration(OrbitalStrikeConfig config) {
         String d = config.getBanDuration();
         return d.equals("-2") ? "Kick (no ban)" : config.formatBanDuration(d);
+    }
+
+    /** What's saved for a typed ban length (kick, permanent, 30m, 7d), or null when it isn't one. */
+    public static String banLength(String typed) {
+        String d = typed.toLowerCase(java.util.Locale.ROOT);
+        if (d.equals("kick") || d.equals("-2")) {
+            return "-2";
+        }
+        if (d.equals("permanent") || d.equals("-1")) {
+            return "-1";
+        }
+        // 0 or a number too big to read would end up as a permanent ban
+        return d.matches("[1-9]\\d{0,5}[smhd]") ? d : null;
     }
 
     /** Says so when a sub server's own settings are the ones shown or changed. */
@@ -409,14 +422,8 @@ public class OrbitalStrikeCommands {
                                     .executes(ctx -> {
                                         CommandSourceStack source = (CommandSourceStack)ctx.getSource();
                                         OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
-                                        String duration = StringArgumentType.getString(ctx, "value").toLowerCase();
-                                        if (duration.equals("kick")) {
-                                            duration = "-2";
-                                        } else if (duration.equals("permanent")) {
-                                            duration = "-1";
-                                        }
-
-                                        if (!duration.equals("-2") && !duration.equals("-1") && !duration.matches("\\d+[smhd]")) {
+                                        String duration = banLength(StringArgumentType.getString(ctx, "value"));
+                                        if (duration == null) {
                                             source.sendFailure(Component.literal("Invalid format! Use kick, permanent, or like 30m, 1h, 1d, 7d"));
                                             return 0;
                                         } else {
