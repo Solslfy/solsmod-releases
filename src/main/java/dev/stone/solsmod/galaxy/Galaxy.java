@@ -383,6 +383,7 @@ public final class Galaxy {
             new ItemStack(Items.WOODEN_PICKAXE), new ItemStack(Items.WOODEN_AXE))) {
             Gear.give(p, s.copy());
         }
+        SubServers.savePlayer(p); // right away too: a crash would lose these things, or bring back what they had before starting over
         title(p, "Planet " + planet.name, "It's yours, but it won't last forever", ChatFormatting.GREEN);
         say(p, "This is " + planet.name + ", your own planet. Its ore is all there is: once it runs out you'll need someone else's.", ChatFormatting.GREEN);
         say(p, "Type /galaxy (or right-click the Galaxy Guide) to advance your civilization, build machines and ships, and see every planet.", ChatFormatting.YELLOW);

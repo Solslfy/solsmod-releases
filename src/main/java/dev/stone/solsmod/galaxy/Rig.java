@@ -65,6 +65,8 @@ final class Rig {
     /** Stays the same when it's packed up, stored with its pilot or loaded again: there can only ever be one with it. */
     private String ship = UUID.randomUUID().toString();
     Vec3 velocity = Vec3.ZERO;
+    /** The planet it's on, or -1: that's how it knows later that its planet was blown up while it wasn't loaded. */
+    private int on = -1;
     /** An invasion's own beacon or cracker, which the invasion saves and makes again itself. */
     Invasion invasion;
     private final List<Display> parts = new ArrayList<>();
@@ -197,7 +199,8 @@ final class Rig {
         rig.aim = root.getYRot();
         rig.ship = t.getStringOr("ship", rig.ship);
         Galaxy g = Galaxy.of(root.level());
-        Planet on = g == null ? null : g.planet(t.getIntOr("on", -1));
+        rig.on = t.getIntOr("on", -1);
+        Planet on = g == null ? null : g.planet(rig.on);
         if (g != null && (on != null && on.destroyed || g.shipStored(rig.ship) || RIGS.values().stream().anyMatch(r -> r.ship.equals(rig.ship)))) {
             // its planet was blown up while it wasn't loaded, or it's an old copy from before a crash
             List.copyOf(root.getPassengers()).forEach(e -> {
@@ -310,8 +313,11 @@ final class Rig {
         CompoundTag t = this.state();
         t.putString("type", this.type.id());
         Galaxy g = Galaxy.of(this.root.level());
-        Planet on = g == null ? null : g.planetAt(this.position());
-        t.putInt("on", on == null ? -1 : on.id);
+        if (g != null) { // it's closed already when a stopping server saves the last chunks: then what it knew is still right
+            Planet there = g.planetAt(this.position());
+            this.on = there == null ? -1 : there.id;
+        }
+        t.putInt("on", this.on);
         if (this.owner != null) {
             t.putString("owner", this.owner.toString());
         }

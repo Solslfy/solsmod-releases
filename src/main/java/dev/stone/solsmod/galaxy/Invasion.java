@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.sub.SubServers;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -49,6 +50,10 @@ final class Invasion {
     static final int CRACK = 20 * 90;
     /** Ticks without any attacker on the planet before the invasion fails. */
     private static final int GIVE_UP = 20 * 60;
+    /** After a restart everyone gets this long to come back. */
+    private static final int COME_BACK = 20 * 60 * 5;
+    /** What's at least left of a Planet Cracker's countdown when it goes on after a restart. */
+    private static final int LAST_CHANCE = 20 * 30;
     private static final int MOST_TROOPS = 14;
     private static final int WAVES = 4;
     private static final String TROOPER = "solsmod_trooper";
@@ -64,6 +69,8 @@ final class Invasion {
     int progress;
     private int wave;
     private int absent;
+    /** Ticks a Planet Cracker's countdown still waits for the planet's owner after a restart. */
+    private int waits;
     private float health;
     private boolean over;
     /** Everyone who fought the invaders, next to the planet's owner. Troops leave other people alone. */
@@ -155,6 +162,14 @@ final class Invasion {
 
     // ------------------------------------------------------------------ saving
 
+    int waits() {
+        return this.waits;
+    }
+
+    void waitAtMost(int ticks) {
+        this.waits = Math.min(this.waits, ticks);
+    }
+
     CompoundTag save() {
         CompoundTag t = new CompoundTag();
         t.putInt("planet", this.planet.id);
@@ -182,7 +197,8 @@ final class Invasion {
         i.progress = t.getIntOr("progress", 0);
         i.wave = t.getIntOr("wave", 0);
         i.health = t.getFloatOr("health", i.health);
-        i.absent = -GIVE_UP * 4; // after a restart everyone gets 5 minutes to come back
+        i.absent = GIVE_UP - COME_BACK;
+        i.waits = i.crack ? COME_BACK : 0;
         for (String s : t.getStringOr("defenders", "").split(",")) {
             UUID id = Galaxy.uuid(s);
             if (id != null) {
@@ -236,7 +252,6 @@ final class Invasion {
     }
 
     private void tickCrack(ServerLevel level, boolean loaded) {
-        this.progress++;
         if (loaded && this.age % 4 == 0) {
             DustParticleOptions dust = new DustParticleOptions(0xFF5010, 3.0F);
             double top = this.planet.spawn().getY();
@@ -245,6 +260,18 @@ final class Invasion {
             }
             level.sendParticles(ParticleTypes.LAVA, true, true, this.at.x, top, this.at.z, 6, 1.5, 0.3, 1.5, 0);
         }
+        if (this.waits > 0) {
+            ServerPlayer owner = this.galaxy.online(this.planet.owner);
+            // logging in goes through the galaxy on the way to the lobby: that's not being back yet
+            boolean back = owner != null && !SubServers.waitsForLobby(owner) && owner.connection.hasClientLoaded();
+            this.waits = back ? 0 : this.waits - 1;
+            if (this.waits > 0) {
+                return;
+            }
+            this.progress = Math.min(this.progress, CRACK - LAST_CHANCE);
+            this.galaxy.announce("The Planet Cracker over " + this.planet.name + " goes on: " + (CRACK - this.progress) / 20 + " seconds to shoot it down!", ChatFormatting.RED);
+        }
+        this.progress++;
         int left = (CRACK - this.progress) / 20;
         if (this.progress % 20 == 0 && (left % 10 == 0 || left < 10)) {
             for (ServerPlayer p : this.there()) {
@@ -366,7 +393,7 @@ final class Invasion {
         }
         int left = ((this.crack ? CRACK : TAKE) - this.progress) / 20;
         String time = left / 60 + ":" + (left % 60 < 10 ? "0" : "") + left % 60;
-        this.bar.setName(Component.literal(this.crack ? "Planet Cracker over " + this.planet.name + ": shoot it down! " + time
+        this.bar.setName(Component.literal(this.crack ? "Planet Cracker over " + this.planet.name + ": shoot it down! " + (this.waits > 0 ? "(waiting for " + this.galaxy.ownerName(this.planet) + " after the restart)" : time)
             : this.attackerName + " is invading " + this.planet.name + ": " + (this.absent > 0 ? "no attackers left, over in " + (GIVE_UP - this.absent) / 20 + "s" : time)).withStyle(ChatFormatting.RED));
         this.bar.setProgress(Math.clamp(this.progress / (float) (this.crack ? CRACK : TAKE), 0.0F, 1.0F));
         for (ServerPlayer p : this.galaxy.server.getPlayerList().getPlayers()) {

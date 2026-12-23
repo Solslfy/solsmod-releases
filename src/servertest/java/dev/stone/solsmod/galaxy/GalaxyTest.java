@@ -42,8 +42,11 @@ public final class GalaxyTest {
         tests.put("galaxy: two in a ship", t -> new GalaxyTest(t).crew());
         tests.put("galaxy: logging in without a lobby", t -> new GalaxyTest(t).noLobby());
         tests.put("galaxy: server crash after joining", t -> new GalaxyTest(t).crash());
+        tests.put("galaxy: crash right after a new start", t -> new GalaxyTest(t).crashAfterStart());
+        tests.put("galaxy: restart with a planet cracker", t -> new GalaxyTest(t).crackerRestart());
         tests.put("galaxy: with the death ban on", t -> new GalaxyTest(t).deathBan());
         tests.put("galaxy: saved and loaded", t -> new GalaxyTest(t).saved());
+        tests.put("galaxy: machines of a planet that's gone", t -> new GalaxyTest(t).goneWithThePlanet());
         tests.put("galaxy: deleting it", t -> {
             new GalaxyTest(t);
             t.command("solsmod-sub delete " + NAME + " confirm");
@@ -611,7 +614,7 @@ public final class GalaxyTest {
         check(this.t.fromServer(() -> this.home(this.a)) == pa && this.t.fromServer(this::troopers) == 0, "GalA should keep their planet, without troops on it");
     }
 
-    private void cracker() {
+    private void cracker() throws Exception {
         this.in(this.a, this.b);
         this.clearRigs();
         Planet pa = this.t.fromServer(() -> this.home(this.a));
@@ -624,8 +627,11 @@ public final class GalaxyTest {
         });
         this.ready(this.b);
         this.hold(this.b, Gear.CRACKER);
+        this.t.onServer(() -> SubServers.savePlayer(this.p(this.b)));
+        check(this.file(this.b).contains('"' + Gear.CRACKER.id() + '"'), "the test looks for the wrong thing in the file");
         this.b.use();
         this.t.waitFor("the cracker over the planet", () -> this.rig(RigType.CRACKER) != null);
+        check(!this.file(this.b).contains('"' + Gear.CRACKER.id() + '"'), "a crash now would give the used Planet Cracker back");
         // shot down: it's safe
         this.t.onServer(() -> this.rig(RigType.CRACKER).hurt(1000, this.p(this.a)));
         this.t.waitFor("the planet to be safe", () -> this.g.invasionOf(pa) == null);
@@ -810,8 +816,123 @@ public final class GalaxyTest {
         }
     }
 
+    /** This player's own file as it's on the disk right now: what they'd have after a crash. */
+    private String file(TestClient c) throws Exception {
+        java.nio.file.Path world = this.t.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+        java.nio.file.Path own;
+        try (var files = java.nio.file.Files.walk(world)) {
+            own = files.filter(f -> f.getFileName().toString().equals(c.uuid() + ".dat")).findFirst().orElseThrow();
+        }
+        return this.t.fromServer(() -> {
+            try {
+                return net.minecraft.nbt.NbtIo.readCompressed(own, net.minecraft.nbt.NbtAccounter.unlimitedHeap()).toString();
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+    }
+
+    /** The galaxy remembers their new planet at once, so their own file has to have what came with it. */
+    private void crashAfterStart() throws Exception {
+        TestClient fresh = this.t.join("GalNew");
+        this.in(fresh);
+        check(this.file(fresh).contains("solsmod_galaxy_guide"), "a crash now would lose the things a new player starts with");
+        this.t.onServer(() -> {
+            this.p(fresh).getInventory().setItem(9, new ItemStack(Items.DIAMOND, 7));
+            SubServers.savePlayer(this.p(fresh));
+        });
+        check(this.file(fresh).contains("id:\"minecraft:diamond\""), "the test looks at the wrong file");
+        Planet was = this.t.fromServer(() -> this.home(fresh));
+        this.t.onServer(() -> this.g.conquered(was, this.a.uuid(), "GalA"));
+        this.t.waitFor("GalNew to start over", () -> this.home(fresh) != null && this.home(fresh) != was);
+        sleep(300);
+        String after = this.file(fresh);
+        check(!after.contains("id:\"minecraft:diamond\"") && after.contains("solsmod_galaxy_guide"), "a crash now would undo starting over");
+        // paying for an age: the galaxy has the age at once, so what it cost has to be gone too
+        this.t.onServer(() -> {
+            this.p(fresh).getInventory().setItem(10, new ItemStack(Items.COBBLESTONE, 64));
+            this.p(fresh).getInventory().setItem(11, new ItemStack(Items.COAL, 16));
+            this.p(fresh).getInventory().setItem(12, new ItemStack(Items.IRON_INGOT, 16));
+            SubServers.savePlayer(this.p(fresh));
+        });
+        fresh.command("galaxy");
+        this.t.waitFor("the menu", () -> this.p(fresh).containerMenu instanceof GalaxyMenu && fresh.menu() != 0);
+        fresh.clickMenu(12);
+        this.t.waitFor("the Industrial Age", () -> this.civ(fresh).age == Age.INDUSTRIAL);
+        check(!this.file(fresh).contains("id:\"minecraft:iron_ingot\""), "a crash now would give back what the age cost");
+        this.t.leave(fresh);
+    }
+
+    /** After a restart the countdown waits for the planet's owner: they were thrown out of the game too. */
+    private void crackerRestart() {
+        this.in(this.a, this.b);
+        this.clearRigs();
+        Planet pa = this.t.fromServer(() -> this.home(this.a));
+        this.t.onServer(() -> {
+            Invasion.start(this.g, this.p(this.b), pa, true, this.p(this.a).position());
+            this.g.invasionOf(pa).progress = Invasion.CRACK - 100;
+            SubServers.toLobby(this.p(this.a));
+            Invasion before = this.g.invasionOf(pa);
+            Invasion after = Invasion.load(this.g, before.save());
+            before.hide();
+            this.g.invasions.remove(before);
+            this.g.invasions.add(after);
+        });
+        int was = this.t.fromServer(() -> this.g.invasionOf(pa).progress);
+        sleep(8000); // longer than what was left of the countdown
+        check(!pa.destroyed && this.t.fromServer(() -> this.g.invasionOf(pa).progress) == was, "the countdown went on before the owner could come back");
+        this.t.onServer(() -> SubServers.join(this.p(this.a), NAME));
+        this.t.waitFor("the countdown to go on", () -> this.g.invasionOf(pa).progress > 0 && this.g.invasionOf(pa).waits() == 0);
+        check(this.t.fromServer(() -> Invasion.CRACK - this.g.invasionOf(pa).progress) > 20 * 20, "the owner has no time left to do anything");
+        // nobody comes back: it doesn't wait for ever
+        this.t.onServer(() -> {
+            SubServers.toLobby(this.p(this.a));
+            Invasion before = this.g.invasionOf(pa);
+            Invasion after = Invasion.load(this.g, before.save());
+            before.hide();
+            this.g.invasions.remove(before);
+            this.g.invasions.add(after);
+            after.waitAtMost(20);
+        });
+        int then = this.t.fromServer(() -> this.g.invasionOf(pa).progress);
+        this.t.waitFor("the countdown to go on without the owner", () -> this.g.invasionOf(pa).progress > then);
+        this.t.onServer(() -> SubServers.join(this.p(this.a), NAME));
+        this.t.waitFor("the cracker to be there again", () -> this.rig(RigType.CRACKER) != null);
+        this.t.onServer(() -> this.rig(RigType.CRACKER).hurt(1000, null));
+        this.t.waitFor("the planet to be safe", () -> this.g.invasionOf(pa) == null && !pa.destroyed);
+    }
+
+    /** A server that stops closes the galaxy before the last chunks are saved: a tank still has to know which planet it's on. */
+    private void goneWithThePlanet() {
+        this.in(this.a, this.b);
+        this.clearRigs();
+        Planet pb = this.t.fromServer(() -> this.home(this.b));
+        Rig parked = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.TANK, this.p(this.b).position().add(4, 1, 0), 0, this.b.uuid(), null));
+        sleep(500);
+        check(this.t.fromServer(() -> !parked.root.isRemoved() && this.rig(RigType.TANK) == parked), "the tank isn't there to begin with");
+        for (boolean gone : new boolean[]{false, true}) {
+            this.t.onServer(() -> {
+                Galaxy.named(NAME).save(true);
+                Galaxy.deleted(NAME);
+                Rig.unloaded(parked.root);
+                Galaxy.open(this.t.server, NAME, this.g.seed);
+                Galaxy.named(NAME).planet(pb.id).destroyed = gone;
+                Galaxy.named(NAME).planet(pb.id).blown = gone ? Integer.MAX_VALUE : pb.blown; // all over by the time the tank loads
+                Rig.loaded(parked.root, Galaxy.named(NAME).level());
+            });
+            sleep(500);
+            this.t.onServer(() -> {
+                Galaxy.named(NAME).planet(pb.id).destroyed = false;
+                Galaxy.named(NAME).planet(pb.id).blown = pb.blown;
+            });
+            check(this.t.fromServer(() -> parked.root.isRemoved() == gone && (this.rig(RigType.TANK) == null) == gone),
+                gone ? "a tank outlived its planet" : "the tank didn't come back after a restart");
+        }
+    }
+
     private void saved() throws Exception {
         this.in(this.a, this.b);
+        this.t.onServer(() -> SubServers.toLobby(this.p(this.b)));
         this.t.onServer(() -> {
             this.g.save(true);
             int planets = this.g.planets().size();

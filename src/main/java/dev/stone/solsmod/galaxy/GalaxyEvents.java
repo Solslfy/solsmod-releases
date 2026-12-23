@@ -333,6 +333,7 @@ public final class GalaxyEvents {
         if (mayAttack(p, g, planet)) {
             held.consume(1, p);
             Invasion.start(g, p, planet, true, at);
+            SubServers.savePlayer(p); // the attack is saved too: after a crash they'd have a second one
         }
     }
 
@@ -348,6 +349,7 @@ public final class GalaxyEvents {
         }
         held.consume(1, p);
         Invasion.start(g, p, planet, false, at);
+        SubServers.savePlayer(p);
     }
 
     private static void place(ServerPlayer p, Galaxy g, Gear gear, ItemStack held, BlockHitResult hit) {

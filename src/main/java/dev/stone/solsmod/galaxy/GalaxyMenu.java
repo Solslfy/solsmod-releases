@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.sub.SubServers;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -243,6 +244,9 @@ final class GalaxyMenu extends ChestMenu {
             }
             c.age = a;
             this.galaxy.changed();
+            // both right away: a crash in between would give back what it cost, or take the age away again
+            this.galaxy.save(true);
+            SubServers.savePlayer(this.player);
             Galaxy.title(this.player, a.title, a.about, ChatFormatting.GOLD);
             this.galaxy.announce(c.name + " reached the " + a.title, ChatFormatting.GOLD);
             this.player.level().playSound(null, this.player.blockPosition(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 1.0F, 1.0F);
