@@ -270,6 +270,11 @@ public final class ServerRestart {
         return Math.max(0, (restartAtMs - System.currentTimeMillis() + 999) / 1000);
     }
 
+    /** Is a restart coming up in this many seconds or less? */
+    public static boolean isWithin(int seconds) {
+        return restartAtMs >= 0 && secondsLeft() <= seconds;
+    }
+
     private static void start(MinecraftServer server, int seconds, String why) {
         reason = why.isEmpty() ? "" : " (" + why + ")";
         startSeconds = seconds;

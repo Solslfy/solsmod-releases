@@ -39,6 +39,7 @@ import net.minecraft.network.protocol.configuration.ServerboundFinishConfigurati
 import net.minecraft.network.protocol.configuration.ServerboundSelectKnownPacks;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
@@ -48,6 +49,7 @@ import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
@@ -76,6 +78,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -95,6 +98,7 @@ public final class TestClient {
     private final Map<Integer, ItemStack> droppedItems = new HashMap<>();
     private final Map<Long, List<Integer>> mapTiles = new HashMap<>();
     private final Map<Integer, String> entities = new HashMap<>();
+    private final Map<BlockPos, BlockState> changedBlocks = new HashMap<>();
     private int slot;
     /** The slot the server was last told about: like the real client, it's only told again when this changes. */
     private int sentSlot;
@@ -181,6 +185,11 @@ public final class TestClient {
     /** How many entities of this type (like "mannequin") are in view. */
     public synchronized int sees(String type) {
         return (int)this.entities.values().stream().filter(type::equals).count();
+    }
+
+    /** What a block that changed while the player was near it looks like to them, or null if they weren't told of any change. */
+    public synchronized BlockState block(BlockPos pos) {
+        return this.changedBlocks.get(pos);
     }
 
     // what the player does
@@ -306,6 +315,7 @@ public final class TestClient {
                 this.itemEntities.clear();
                 this.droppedItems.clear();
                 this.entities.clear();
+                this.changedBlocks.clear();
                 this.conn.send(new ServerboundPlayerLoadedPacket());
             }
             case ClientboundSetHeldSlotPacket h -> {
@@ -325,6 +335,8 @@ public final class TestClient {
                 }
             }
             case ClientboundSetPlayerInventoryPacket s when s.slot() >= 0 && s.slot() < 9 -> this.hotbar[s.slot()] = s.contents().copy();
+            case ClientboundBlockUpdatePacket b -> this.changedBlocks.put(b.getPos().immutable(), b.getBlockState());
+            case ClientboundSectionBlocksUpdatePacket s -> s.runUpdates((pos, state) -> this.changedBlocks.put(pos.immutable(), state));
             case ClientboundAddEntityPacket a -> {
                 String type = BuiltInRegistries.ENTITY_TYPE.getKey(a.getType()).getPath();
                 this.entities.put(a.getId(), type);
