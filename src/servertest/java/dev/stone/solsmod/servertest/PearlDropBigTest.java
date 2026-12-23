@@ -81,6 +81,17 @@ final class PearlDropBigTest {
                 b.pull();
                 b.landed(ALL);
                 t.waitFor("everyone to rest", () -> b.resting() >= ALL * 0.95);
+                // hurt while it rests, in a world where NPCs heal: rests on, and has healed when it gets up again
+                t.command("solsmod-setting npc-smart-shield true");
+                // (out of reach of both players: the nearest ones keep their shields ready)
+                Mannequin hurt = t.fromServer(() -> b.npcs().stream().max(java.util.Comparator.comparingDouble(m ->
+                    Math.min(m.distanceToSqr(t.player(b.watcher)), m.distanceToSqr(t.player(b.thrower))))).get());
+                t.onServer(() -> hurt.setHealth(10.0F));
+                t.waitFor("the hurt NPC to rest again", () -> ((NpcCrowd.Member)hurt).solsmod$resting());
+                sleep(9000);
+                t.onServer(() -> ((NpcCrowd.Member)hurt).solsmod$happened());
+                check(hurt.getHealth() >= 11.0F, "an NPC should heal while it rests, it has " + hurt.getHealth());
+                t.command("solsmod-setting npc-smart-shield false");
                 List<Mannequin> r = t.fromServer(() -> b.npcs().stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).limit(6).toList());
                 float health = r.get(1).getHealth();
                 Vec3 at = r.get(2).position();
@@ -162,11 +173,27 @@ final class PearlDropBigTest {
                 check(now == ALL, "only the second throw's " + ALL + " NPCs should be there, not " + now);
                 b.oneOnEachSpot();
                 b.pull();
-                t.waitFor("some of the third throw to land", () -> b.pearls() == 0 && b.npcs().size() > 650 && b.npcs().size() < ALL);
+                // the first ones just landed, with other pearls still in the air and most without one still to come
+                t.waitFor("the third throw to start landing", () -> landing() && b.pearls() > 0 && !b.npcs().isEmpty() && b.npcs().size() < ALL);
                 t.command("npc-kill");
                 sleep(2000);
+                t.waitFor("the last pearls to land", () -> b.pearls() == 0);
                 int left = t.fromServer(() -> b.npcs().size());
                 check(left == 0, left + " NPCs are there after npc-kill");
+
+                // a backup of another world is put back: carries on. Of this world: the rest doesn't land in it
+                b.pull();
+                t.waitFor("the fourth throw to start landing", () -> landing() && !b.npcs().isEmpty());
+                t.onServer(() -> {
+                    call("stop", t.server);
+                    PearlDrop.restored(t.server, Set.of(net.minecraft.world.level.Level.NETHER.identifier()));
+                    call("carryOn", t.server);
+                    check(landing(), "a restored nether shouldn't stop a drop in the overworld");
+                    call("stop", t.server);
+                    PearlDrop.restored(t.server, Set.of(net.minecraft.world.level.Level.OVERWORLD.identifier()));
+                    call("carryOn", t.server);
+                    check(!landing(), "a drop shouldn't carry on in a restored world");
+                });
             } finally {
                 t.command("solsmod-setting pearl-drop-replace-npcs false");
                 b.clear();

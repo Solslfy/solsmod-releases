@@ -243,7 +243,7 @@ public final class NpcCrowd {
 
     /** The autosave of this world's entities: with a crowd it's spread over the next ticks (true). */
     public static boolean saveSlowly(ServerLevel level, Saver entities) {
-        if (!on) {
+        if (!on || level.getServer().getPlayerCount() == 0) { // (nobody to lag, and an empty server can stop ticking)
             SAVING.remove(level);
             return false;
         }

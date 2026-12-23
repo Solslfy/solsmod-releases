@@ -1,5 +1,6 @@
 package dev.stone.solsmod.mixin;
 
+import dev.stone.solsmod.pearl.NpcBrain;
 import dev.stone.solsmod.pearl.NpcCrowd;
 import dev.stone.solsmod.pearl.PearlDrop;
 import net.minecraft.server.level.ServerLevel;
@@ -28,6 +29,9 @@ public abstract class CrowdNpcMixin implements NpcCrowd.Member {
     /** When it may rest (again). */
     @Unique
     private long solsmod$until;
+    /** When it began to rest. */
+    @Unique
+    private long solsmod$since;
     /** Counts its rests, so what's planned for one doesn't happen in the next. */
     @Unique
     private int solsmod$rest;
@@ -68,6 +72,7 @@ public abstract class CrowdNpcMixin implements NpcCrowd.Member {
         if (this.solsmod$resting && self.level() instanceof ServerLevel level) {
             this.solsmod$due = !NpcCrowd.up(level, self);
             this.solsmod$resting = this.solsmod$due;
+            this.solsmod$catchUp(self);
         }
     }
 
@@ -89,14 +94,27 @@ public abstract class CrowdNpcMixin implements NpcCrowd.Member {
             this.solsmod$resting = false;
             this.solsmod$until = now + AWAKE;
             NpcCrowd.heard((ServerLevel) self.level(), self);
+            this.solsmod$catchUp(self);
         }
         if (ticks && self.tickCount < 1 || now < this.solsmod$until || !this.solsmod$calm(self) || NpcCrowd.needed(self)) {
             this.solsmod$owed &= !ticks;
             return false;
         }
+        if (self.tickCount < 1) {
+            ((EquipmentUpdateInvoker) self).solsmod$detectEquipmentUpdates(); // its armor counts from the start
+        }
         this.solsmod$resting = true;
+        this.solsmod$since = now;
         this.solsmod$rest++;
         return true;
+    }
+
+    /** Heals for as long as it rested. */
+    @Unique
+    private void solsmod$catchUp(Mannequin self) {
+        long rested = self.level().getGameTime() - this.solsmod$since;
+        this.solsmod$since += rested - rested % 80L; // (first: healing gets it up, which comes here again)
+        NpcBrain.healed(self, rested);
     }
 
     /** Stands still on something solid, with nothing going on that needs its ticks. */

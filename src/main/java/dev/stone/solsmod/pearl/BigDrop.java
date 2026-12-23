@@ -126,6 +126,9 @@ final class BigDrop {
     /** After a restart or crash: this drop's NPCs that are there already (slot to entity), wherever they walked. */
     private final Map<UUID, UUID> seen = new HashMap<>();
     private int next;
+    /** Its Pearl Drop block, looked up once: it can be in a chunk nobody keeps loaded. */
+    private PearlDropBlockEntity block;
+    private boolean lookedUp;
     /** The chunks being loaded, in the order they're needed: where each one's NPCs end, and when it was asked for. */
     private final ArrayDeque<Part> loading = new ArrayDeque<>();
     private int asked;
@@ -255,8 +258,6 @@ final class BigDrop {
         this.level = level;
         String before = SubSettings.enter(level);
         try {
-            PearlDropBlockEntity block = null;
-            boolean looked = false;
             int first = this.next;
             while (this.next - first < A_TICK) {
                 this.loadAhead(level, server.getTickCount());
@@ -280,20 +281,20 @@ final class BigDrop {
                     }
                     break; // still loading: carry on next tick
                 }
-                if (!looked) {
-                    block = PearlDrop.blockFromTag(level, this.plan.blockTag) instanceof PearlDropBlockEntity be ? be : null;
-                    looked = true;
+                if (!this.lookedUp) {
+                    this.block = PearlDrop.blockFromTag(level, this.plan.blockTag) instanceof PearlDropBlockEntity be ? be : null;
+                    this.lookedUp = true;
                 }
                 if (this.resumed && !part.looked) {
                     part.looked = true;
                     this.alreadyThere(level, part.chunk);
                 }
                 while (this.next < part.end) {
-                    if (System.nanoTime() >= until) {
+                    if (this.next > first && System.nanoTime() >= until) { // (at least one a tick, however slow the server is)
                         this.tell(server, false);
                         return false;
                     }
-                    this.landOne(level, block, this.next++);
+                    this.landOne(level, this.block, this.next++);
                 }
                 this.finish(level, part);
             }
@@ -540,6 +541,22 @@ final class BigDrop {
             }
         } catch (IOException e) {
             SolsMod.LOGGER.error("Couldn't read the pearl drops that were still landing", e);
+        }
+    }
+
+    /** These worlds were put back from a backup: what was still landing in them doesn't belong there any more. */
+    static void forget(MinecraftServer server, Set<Identifier> worlds) {
+        if (!Files.isDirectory(folder(server))) {
+            return;
+        }
+        try (Stream<Path> saved = Files.list(folder(server))) {
+            for (Path file : saved.filter(f -> f.toString().endsWith(".dat")).toList()) {
+                if (worlds.contains(Identifier.tryParse(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()).getStringOr("world", "")))) {
+                    Files.delete(file);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            SolsMod.LOGGER.error("Couldn't stop the pearl drops of a restored world", e);
         }
     }
 

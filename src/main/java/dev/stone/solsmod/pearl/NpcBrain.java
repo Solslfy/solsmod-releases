@@ -95,6 +95,8 @@ public final class NpcBrain {
     /** The NPCs this tick is about: all of them, or in a crowd the ones that aren't resting. */
     private static Map<LivingEntity, NpcBrain.State> NOW = NPCS;
     /** Everyone in NPCS who isn't a Pearl Drop NPC (the assistant). */
+    /** Worlds where NPCs eat, heal and build. */
+    private static final Set<ServerLevel> LIVELY = java.util.Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<LivingEntity> TRACKED = java.util.Collections.newSetFromMap(new WeakHashMap<>());
     private static final Map<LivingEntity, Integer> ATTACKERS = new HashMap<>();
     private static final int PATH_BUDGET = 12;
@@ -372,6 +374,35 @@ public final class NpcBrain {
         return s != null && (s.job != null || s.build != null || !s.pillars.isEmpty());
     }
 
+    /** An NPC of a crowd rested this long (ticks): it healed meanwhile like one that ticks (see hunger). */
+    public static void healed(Mannequin npc, long ticks) {
+        long times = ticks / 80;
+        if (times > 0 && npc.isAlive() && npc.getHealth() < npc.getMaxHealth() && LIVELY.contains(npc.level()) && food(npc) >= 18) {
+            npc.heal(times);
+        }
+    }
+
+    /** Resting NPCs of a crowd don't join a build by themselves: takes as many as it still needs. */
+    private static void fillBuilders(ServerLevel level) {
+        for (NpcBuild.Plan plan : NpcBuild.PLANS.values()) {
+            if (plan.level != level || plan.tasks.isEmpty()) {
+                continue;
+            }
+            int missing = plan.workers <= 0 ? Integer.MAX_VALUE : plan.workers - workersOn(plan);
+            for (Entry<LivingEntity, NpcBrain.State> e : NPCS.entrySet()) {
+                if (missing <= 0) {
+                    break;
+                }
+                NpcBrain.State s = e.getValue();
+                if (e.getKey() instanceof Mannequin m && m.level() == level && m.isAlive() && s.build == null && s.job == null && plan.owner.equals(s.owner)) {
+                    s.build = plan;
+                    missing--;
+                    ((NpcCrowd.Member) m).solsmod$happened();
+                }
+            }
+        }
+    }
+
     private static void tick(ServerLevel level) {
         NpcPath.beginTick();
         try {
@@ -388,6 +419,12 @@ public final class NpcBrain {
         String mode = OrbitalStrikeWemmbuMod.getConfig().getNpcBehavior();
         boolean shields = OrbitalStrikeWemmbuMod.getConfig().isNpcSmartShield();
         NpcCrowd.setBusy(level, !mode.equals("idle") || shields);
+        boolean lively = !mode.equals("idle") || shields || Assistant.enabled();
+        if (lively) {
+            LIVELY.add(level);
+        } else {
+            LIVELY.remove(level);
+        }
         // in a crowd the resting ones are left alone: only those that ticked just now, and players' assistants
         NOW = NPCS;
         if (NpcCrowd.on()) {
@@ -417,9 +454,12 @@ public final class NpcBrain {
                 }
             }
             NOW = awake;
+            if (lively && level.getGameTime() % 40 == 0) {
+                fillBuilders(level);
+            }
         }
 
-        if (!NOW.isEmpty() && (!mode.equals("idle") || shields || Assistant.enabled())) {
+        if (!NOW.isEmpty() && lively) {
             for (NpcBrain.State st : NOW.values()) {
                 if (st.target != null && st.target.isAlive()) {
                     ATTACKERS.merge(st.target, 1, Integer::sum);

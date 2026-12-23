@@ -50,6 +50,7 @@
     "SpawnProtectFireMixin", "DetectorRecipeMixin", "DisguiseInfoMixin", "SubSettingsPacketMixin", "SubSettingsPlayerTickMixin", "SubSettingsCommandMixin", "PanelPassDispenserMixin", "SubSettingsCarryMixin",
     "DisplayInvoker",
     "BlockDisplayInvoker",
+    "EquipmentUpdateInvoker",
     "MannequinInvoker",
     "PlayerInfoPacketAccessor"
   ],
