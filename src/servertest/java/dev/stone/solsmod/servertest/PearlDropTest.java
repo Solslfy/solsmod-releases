@@ -6,6 +6,7 @@ import static dev.stone.solsmod.servertest.ServerTests.sleep;
 import dev.stone.solsmod.SolsMod;
 import dev.stone.solsmod.pearl.PearlDrop;
 import dev.stone.solsmod.pearl.PearlDropBlockEntity;
+import dev.stone.solsmod.pearl.PortalDrop;
 import dev.stone.solsmod.pearl.SpawnMap;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
+
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -27,7 +29,9 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap.Types;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * A Pearl Drop's stream comes in from the thrower's side (z 60, the spots are around z 14), or from straight above when
@@ -84,6 +88,20 @@ final class PearlDropTest {
             d.build(-5, 25, 30, 30, 0, 30, Blocks.OAK_LEAVES);
             d.pull(true);
         });
+        tests.put("portal drop in a sub server", t -> {
+            if (!t.fromServer(() -> SubServers.names().contains("pearltest"))) {
+                t.command("solsmod-sub create pearltest flat");
+                t.waitFor("the sub server", () -> SubServers.names().contains("pearltest"));
+            }
+            Drop d = new Drop(t, SUB);
+            d.portal = true;
+            d.pull(true);
+        });
+        tests.put("portal drop stopped by npc-kill and by a restart", t -> {
+            Drop d = new Drop(t, MAIN);
+            d.portal = true;
+            d.interrupted();
+        });
         tests.put("pearl drop on a wide map", t -> {
             Drop d = new Drop(t, MAIN);
             d.radius = 15;
@@ -101,6 +119,9 @@ final class PearlDropTest {
         final List<BlockPos> built = new ArrayList<>();
         int throwerUp = 0;
         int radius = 5;
+        boolean portal = false;
+        /** Linked players who get dropped too. */
+        final List<TestClient> linked = new ArrayList<>();
         Predicate<Long> not = s -> false;
 
         Drop(ServerTests t, String dim) {
@@ -163,28 +184,21 @@ final class PearlDropTest {
                 // right in the middle: NPCs further than 32 blocks away aren't sent to a player
                 this.t.command(in + "tp PearlB 8.5 " + this.ground + " 14.5");
                 sleep(1000);
-                BlockPos block = new BlockPos(-40, this.ground, 8);
-                this.t.onServer(() -> {
-                    this.level.setBlockAndUpdate(block, SolsMod.PEARL_DROP.defaultBlockState());
-                    PearlDropBlockEntity be = (PearlDropBlockEntity)this.level.getBlockEntity(block);
-                    be.setNpcCount(spots.size(), "Zed");
-                    be.setSpots(new ArrayList<>(spots));
-                    CompoundTag tag = new CompoundTag();
-                    tag.putString("pearl_drop_dim", this.dim);
-                    tag.putInt("pearl_drop_x", block.getX());
-                    tag.putInt("pearl_drop_y", block.getY());
-                    tag.putInt("pearl_drop_z", block.getZ());
-                    ItemStack rod = new ItemStack(Items.FISHING_ROD);
-                    rod.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-                    PearlDrop.pull(this.t.player(this.thrower), rod);
-                });
+                this.t.onServer(() -> throwRod(spots));
                 double[] side = {Double.NEGATIVE_INFINITY}; // how far to the thrower's side the pearls have been
                 this.t.waitFor("all " + spots.size() + " NPCs to land", () -> {
                     all(ThrownEnderpearl.class).forEach(e -> side[0] = Math.max(side[0], e.getZ()));
                     return all(Mannequin.class).size() == spots.size();
                 });
-                check(fromTheSide ? side[0] > 40.0 : side[0] < 20.0, "the pearls should come from " + (fromTheSide ? "the thrower's side" : "straight above")
-                    + " but were seen up to z " + side[0]);
+                if (this.portal) {
+                    check(side[0] == Double.NEGATIVE_INFINITY, "a portal drop throws no pearls");
+                    this.t.waitFor("the portals to vanish", () -> portalBlocks() == 0);
+                    // they're settled on their spot once they've landed
+                    sleep(4000);
+                } else {
+                    check(fromTheSide ? side[0] > 40.0 : side[0] < 20.0, "the pearls should come from " + (fromTheSide ? "the thrower's side" : "straight above")
+                        + " but were seen up to z " + side[0]);
+                }
                 // every NPC lands on the ground of a picked spot (not on a canopy), and the spots each get one
                 List<String> off = this.t.fromServer(() -> all(Mannequin.class).stream()
                     .filter(e -> spots.stream().noneMatch(s -> Math.hypot(SpawnMap.x(s) + 0.5 - e.getX(), SpawnMap.z(s) + 0.5 - e.getZ()) <= 3.0 && e.getY() < this.ground + 1.5))
@@ -205,6 +219,65 @@ final class PearlDropTest {
                     all(ThrownEnderpearl.class).forEach(Entity::discard);
                     this.built.forEach(at -> this.level.setBlock(at, Blocks.AIR.defaultBlockState(), 2));
                 });
+            }
+        }
+
+        private void throwRod(List<Long> spots) {
+            BlockPos block = new BlockPos(-40, this.ground, 8);
+            this.level.setBlockAndUpdate(block, SolsMod.PEARL_DROP.defaultBlockState());
+            PearlDropBlockEntity be = (PearlDropBlockEntity)this.level.getBlockEntity(block);
+            be.setNpcCount(spots.size(), "Zed");
+            be.setSpots(new ArrayList<>(spots));
+            be.setPortalDrop(this.portal);
+            be.getMembers().clear();
+            this.linked.forEach(c -> be.getMembers().add(c.uuid()));
+            CompoundTag tag = new CompoundTag();
+            tag.putString("pearl_drop_dim", this.dim);
+            tag.putInt("pearl_drop_x", block.getX());
+            tag.putInt("pearl_drop_y", block.getY());
+            tag.putInt("pearl_drop_z", block.getZ());
+            ItemStack rod = new ItemStack(Items.FISHING_ROD);
+            rod.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+            PearlDrop.pull(this.t.player(this.thrower), rod);
+        }
+
+        private int portalBlocks() {
+            int n = 0;
+            for (BlockPos at : BlockPos.betweenClosed(-40, this.ground, -40, 60, this.ground + 30, 70)) {
+                BlockState state = this.level.getBlockState(at);
+                if (state.is(Blocks.OBSIDIAN) || state.is(Blocks.NETHER_PORTAL)) {
+                    n++;
+                }
+            }
+            return n;
+        }
+
+        void interrupted() {
+            List<Long> spots = new ArrayList<>();
+            for (int x = 3; x < 13; x++) {
+                spots.add(SpawnMap.pack(x, 14));
+            }
+            try {
+                this.t.command("tp PearlA 8.5 " + this.ground + " 60.5 180 0");
+                this.linked.add(this.watcher);
+                sleep(1000);
+                this.t.onServer(() -> throwRod(spots));
+                this.t.waitFor("the portals to open", () -> portalBlocks() > 0);
+                this.t.command("npc-kill");
+                this.t.waitFor("the portals to vanish", () -> portalBlocks() == 0);
+                check(this.t.fromServer(() -> all(Mannequin.class).isEmpty()), "npc-kill should stop the ones still in the portals");
+                this.t.onServer(() -> throwRod(spots));
+                this.t.waitFor("the portals to open", () -> portalBlocks() > 0);
+                // what the server does when it stops
+                this.t.onServer(() -> PortalDrop.finishNow(this.t.server));
+                int[] left = this.t.fromServer(() -> new int[]{portalBlocks(), all(Mannequin.class).size()});
+                check(left[0] == 0 && left[1] == spots.size(), "a stop should bring everyone out and take the portals away, not "
+                    + left[1] + " NPCs and " + left[0] + " portal blocks");
+                // the player isn't saved in mid-air: they'd fall when the server is back
+                Vec3 at = this.t.fromServer(() -> this.t.player(this.watcher).position());
+                check(at.y < this.ground + 1.5 && Math.abs(at.z - 14.5) < 2.0, "a stop should put the player down on their spot, not at " + at);
+            } finally {
+                this.t.onServer(() -> all(Mannequin.class).forEach(Entity::discard));
             }
         }
 

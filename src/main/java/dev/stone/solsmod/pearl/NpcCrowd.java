@@ -383,7 +383,7 @@ public final class NpcCrowd {
 
     /** Whether this NPC has something to do, or could any moment, so it mustn't rest. */
     public static boolean needed(Mannequin npc) {
-        if (NpcBrain.hasWork(npc)) {
+        if (NpcBrain.hasWork(npc) || npc.entityTags().contains(PortalDrop.FLYING)) {
             return true;
         }
         if (!(npc.level() instanceof ServerLevel level) || !BUSY.contains(level)) {
