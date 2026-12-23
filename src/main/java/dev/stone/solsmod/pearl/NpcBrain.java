@@ -366,10 +366,10 @@ public final class NpcBrain {
         return NPCS.size();
     }
 
-    /** Whether this NPC is mining, building or fighting, or still has blocks of its own to clear away. */
+    /** Whether this NPC is mining or building, or still has blocks of its own to clear away. */
     static boolean hasWork(Mannequin m) {
         NpcBrain.State s = NPCS.get(m);
-        return s != null && (s.job != null || s.build != null || s.target != null || !s.pillars.isEmpty());
+        return s != null && (s.job != null || s.build != null || !s.pillars.isEmpty());
     }
 
     private static void tick(ServerLevel level) {
@@ -394,8 +394,20 @@ public final class NpcBrain {
             Map<LivingEntity, NpcBrain.State> awake = new LinkedHashMap<>();
             for (LivingEntity e : NpcCrowd.takeAwake(level)) {
                 NpcBrain.State st = NPCS.get(e);
-                if (st != null) {
+                if (st == null) {
+                    continue;
+                }
+                if (!(e instanceof Mannequin m) || mode.equals("idle") || NpcCrowd.needed(m)) {
                     awake.put(e, st);
+                } else {
+                    // too many to all walk and fight at once: this one isn't among the nearest, so it stops where it is
+                    st.target = null;
+                    st.path = null;
+                    e.stopUsingItem();
+                    e.setSprinting(false);
+                    e.setJumping(false);
+                    Vec3 v = e.getDeltaMovement();
+                    e.setDeltaMovement(v.x * 0.5, v.y, v.z * 0.5);
                 }
             }
             for (LivingEntity e : TRACKED) {

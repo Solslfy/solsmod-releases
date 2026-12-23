@@ -38,7 +38,8 @@ import net.minecraft.world.phys.AABB;
  * happens to them (they're hit, pushed or moved, a block next to them changes, they get a job, gear or a new look), see
  * CrowdNpcMixin. Now and then one gets up for a tick anyway, in case something was missed.</li>
  * <li>Every player is only sent the NPCs nearest to them (setting npc-view-limit), however many there are.</li>
- * <li>When NPCs walk, fight or follow (npc-behavior), only the {@link #THINKERS} nearest to each player do.</li>
+ * <li>When NPCs walk, fight or follow (npc-behavior), only the {@link #MOST_THINKERS} nearest to each player do, fewer
+ * while the server can't keep up.</li>
  * <li>The autosave writes them down bit by bit instead of all in one tick.</li>
  * </ul>
  * Fewer NPCs than that work as they always did.
@@ -46,7 +47,8 @@ import net.minecraft.world.phys.AABB;
 public final class NpcCrowd {
     /** Up to this many loaded NPCs nothing here does anything. */
     public static final int SMALL = 500;
-    private static final int THINKERS = 500;
+    private static final int MOST_THINKERS = 500;
+    private static final int LEAST_THINKERS = 100;
     /** Every resting NPC gets up for a tick once in about this many. */
     private static final int LOOK_EVERY = 1200;
     /** The players around are told where an NPC stands in the first ticks of its rest. */
@@ -117,6 +119,7 @@ public final class NpcCrowd {
     private static final Map<ServerLevel, Saver> SAVING = new LinkedHashMap<>();
     private static final ArrayDeque<Entity> LEAVING = new ArrayDeque<>();
     private static boolean on;
+    private static int thinkers = MOST_THINKERS;
     /** How many NPCs were loaded about a second ago. */
     private static int looked;
     private static long tickStart = System.nanoTime();
@@ -369,6 +372,8 @@ public final class NpcCrowd {
         boolean changing = BigDrop.landing() || Math.abs(loaded - looked) > SMALL;
         if (server.getTickCount() % 20 == 0) {
             looked = loaded;
+            float tick = server.getCurrentSmoothedTickTime();
+            thinkers = tick > 45.0F ? Math.max(LEAST_THINKERS, thinkers * 4 / 5) : tick < 35.0F ? Math.min(MOST_THINKERS, thinkers + 25) : thinkers;
             SIGHTS.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
         }
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
@@ -429,8 +434,8 @@ public final class NpcCrowd {
                     n++;
                 }
             }
-            if (last || n > Math.max(limit, THINKERS)) {
-                return new Sight(level, nearest(rings, limit), nearest(rings, THINKERS), player.getX(), player.getZ());
+            if (last || n > Math.max(limit, thinkers)) {
+                return new Sight(level, nearest(rings, limit), nearest(rings, thinkers), player.getX(), player.getZ());
             }
         }
     }
