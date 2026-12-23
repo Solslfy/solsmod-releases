@@ -55,6 +55,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 import net.fabricmc.fabric.api.networking.v1.context.PacketContext;
 
@@ -486,8 +487,9 @@ public final class SolsPolymer {
                 BlockState copied = be.getCopied();
                 BlockState stairs = st.hasProperty(BlockStateProperties.STAIRS_SHAPE) ? stairsOf(copied, st) : null;
                 if (stairs != null) {
-                    // the real stairs of that material, a hair bigger so the stand-in stairs underneath never show through
-                    this.box(stairs, new AABB(0, 0, 0, 1, 1, 1), 0.015);
+                    // the real stairs of that material, a hair bigger so the stand-in stairs underneath never show through.
+                    // The step is in the middle, where growing doesn't move it: shift it all towards the open side too
+                    this.box(stairs, new AABB(0, 0, 0, 1, 1, 1).move(openSide(st.getShape(this.level, this.pos).toAabbs()).scale(0.01)), 0.02);
                 } else {
                     for (AABB b : st.getShape(this.level, this.pos).toAabbs()) {
                         this.box(copied, b, 0.015);
@@ -503,6 +505,19 @@ public final class SolsPolymer {
             e.setTranslation(new Vector3f((float) (b.minX - 0.5), (float) (b.minY - 0.5), (float) (b.minZ - 0.5)));
             e.setScale(new Vector3f((float) b.getXsize(), (float) b.getYsize(), (float) b.getZsize()));
             this.addElement(e);
+        }
+
+        /** Which way the missing part of a stairs shape is: -1, 0 or 1 on each axis. */
+        private static Vec3 openSide(List<AABB> shape) {
+            Vec3 heavy = Vec3.ZERO;
+            for (AABB b : shape) {
+                heavy = heavy.add(b.getCenter().subtract(0.5, 0.5, 0.5).scale(b.getXsize() * b.getYsize() * b.getZsize()));
+            }
+            return new Vec3(-side(heavy.x), -side(heavy.y), -side(heavy.z));
+        }
+
+        private static int side(double v) {
+            return Math.abs(v) < 1.0E-4 ? 0 : v > 0 ? 1 : -1;
         }
 
         private static AABB sideBox(Direction d) {

@@ -72,15 +72,19 @@ import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
 import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundLoginAcknowledgedPacket;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
 
 /**
  * A vanilla player without the game around it, connected over TCP, so everything goes through the real encoder (and
@@ -88,6 +92,9 @@ import net.minecraft.world.phys.Vec3;
  * Actions do what the real client does with that, so a client and server that disagree show up as a failing test.
  */
 public final class TestClient {
+    /** The numbers a display entity's translation and scale are sent under. */
+    private static final int DISPLAY_MOVE = 11;
+    private static final int DISPLAY_SCALE = 12;
     /** Where the hotbar starts in the player's own inventory screen. */
     private static final int HOTBAR = 36;
 
@@ -99,6 +106,7 @@ public final class TestClient {
     private final Map<Long, List<Integer>> mapTiles = new HashMap<>();
     private final Map<Integer, String> entities = new HashMap<>();
     private final Map<BlockPos, BlockState> changedBlocks = new HashMap<>();
+    private final Map<Integer, BlockDisplay> blockDisplays = new HashMap<>();
     private int slot;
     /** The slot the server was last told about: like the real client, it's only told again when this changes. */
     private int sentSlot;
@@ -190,6 +198,25 @@ public final class TestClient {
     /** What a block that changed while the player was near it looks like to them, or null if they weren't told of any change. */
     public synchronized BlockState block(BlockPos pos) {
         return this.changedBlocks.get(pos);
+    }
+
+    /** A block display in view: where it is, the block it shows and how that block is moved and stretched. */
+    public record BlockDisplay(Vec3 pos, BlockState block, Vector3fc move, Vector3fc scale) {
+        private BlockDisplay with(SynchedEntityData.DataValue<?> v) {
+            if (v.value() instanceof BlockState s) {
+                return new BlockDisplay(this.pos, s, this.move, this.scale);
+            } else if (v.id() == DISPLAY_MOVE) {
+                return new BlockDisplay(this.pos, this.block, (Vector3fc)v.value(), this.scale);
+            } else if (v.id() == DISPLAY_SCALE) {
+                return new BlockDisplay(this.pos, this.block, this.move, (Vector3fc)v.value());
+            }
+            return this;
+        }
+    }
+
+    /** The block displays in this block. */
+    public synchronized List<BlockDisplay> displays(BlockPos pos) {
+        return this.blockDisplays.values().stream().filter(d -> BlockPos.containing(d.pos()).equals(pos)).toList();
     }
 
     // what the player does
@@ -316,6 +343,7 @@ public final class TestClient {
                 this.droppedItems.clear();
                 this.entities.clear();
                 this.changedBlocks.clear();
+                this.blockDisplays.clear();
                 this.conn.send(new ServerboundPlayerLoadedPacket());
             }
             case ClientboundSetHeldSlotPacket h -> {
@@ -342,6 +370,9 @@ public final class TestClient {
                 this.entities.put(a.getId(), type);
                 if (type.equals("item")) {
                     this.itemEntities.add(a.getId());
+                } else if (type.equals("block_display")) {
+                    this.blockDisplays.put(a.getId(), new BlockDisplay(new Vec3(a.getX(), a.getY(), a.getZ()),
+                        Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F)));
                 }
             }
             case ClientboundSetEntityDataPacket d when this.itemEntities.contains(d.id()) -> d.packedItems().forEach(v -> {
@@ -349,11 +380,14 @@ public final class TestClient {
                     this.droppedItems.put(d.id(), s.copy());
                 }
             });
+            case ClientboundSetEntityDataPacket d when this.blockDisplays.containsKey(d.id()) ->
+                d.packedItems().forEach(v -> this.blockDisplays.computeIfPresent(d.id(), (id, display) -> display.with(v)));
             case ClientboundCustomPayloadPacket p when p.payload() instanceof SpawnMap.Tile t -> this.mapTiles.put(SpawnMap.pack(t.x0(), t.z0()), t.colors());
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);
                 this.entities.remove(id);
+                this.blockDisplays.remove(id);
             });
             default -> onCommon(packet);
         }
