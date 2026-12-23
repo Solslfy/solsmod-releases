@@ -40,6 +40,8 @@
     "SubNetherPortalMixin",
     "SubEndPortalMixin",
     "SubRespawnMixin",
+    "ShipSeatMixin",
+    "PlayerListInvoker",
     "PolymerTabSyncMixin",
     "RankNameMixin",
     "RankChatNameMixin",

@@ -8,6 +8,9 @@ import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import dev.stone.solsmod.galaxy.Galaxy;
+import dev.stone.solsmod.galaxy.GalaxyCommands;
+import dev.stone.solsmod.galaxy.GalaxyEvents;
 import dev.stone.solsmod.SolsMod;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -273,12 +276,14 @@ public final class SubServers {
             return false;
         }
         Sub sub = SUBS.get(groupOf(level));
-        if (sub == null || sub.protect <= 0 || sub.over == null || !level.dimension().equals(sub.over.getRegistryKey())) {
+        // a galaxy's station is everyone's, so it's always protected
+        int protect = sub == null ? 0 : sub.type.equals("galaxy") ? Math.max(sub.protect, Galaxy.STATION_RADIUS) : sub.protect;
+        if (protect <= 0 || sub.over == null || !level.dimension().equals(sub.over.getRegistryKey())) {
             return false;
         }
         long dx = pos.getX() - sub.spawn.getX();
         long dz = pos.getZ() - sub.spawn.getZ();
-        return dx * dx + dz * dz <= (long) sub.protect * sub.protect; // a circle around spawn, all heights
+        return dx * dx + dz * dz <= (long) protect * protect; // a circle around spawn, all heights
     }
 
     /** Ops and Builders (and higher) can still build in spawn protection. */
@@ -297,10 +302,15 @@ public final class SubServers {
 
     /** May `attacker` hurt the player `victim` here? Lobby: ops only. Sub servers: spawn protection, then their PvP lock. */
     public static boolean pvpAllowed(Player attacker, Player victim) {
-        if (spawnProtected(victim.level(), victim.blockPosition())) {
+        return pvpAllowed(attacker, victim.level(), victim.blockPosition());
+    }
+
+    /** The same for anything of another player's that can be shot at, like a spaceship. */
+    public static boolean pvpAllowed(Player attacker, Level level, BlockPos pos) {
+        if (spawnProtected(level, pos)) {
             return false;
         }
-        String g = groupOf(victim.level());
+        String g = groupOf(level);
         if (g.equals(LOBBY)) {
             return !lobbyMode || isOp(attacker);
         }
@@ -316,6 +326,9 @@ public final class SubServers {
         Sub sub = g.equals(LOBBY) ? null : SUBS.get(g);
         if (sub == null || sub.over == null) {
             return server.getLevel(wanted);
+        }
+        if (sub.type.equals("galaxy")) {
+            return null; // no nether or end here
         }
         if (from.dimension().equals(sub.over.getRegistryKey())) {
             return wanted.equals(Level.END) ? sub.end.asLevel() : sub.nether.asLevel();
@@ -350,7 +363,12 @@ public final class SubServers {
             Spot s = spawnOf(LOBBY);
             return new TeleportTransition(server.overworld(), s.pos(), Vec3.ZERO, s.yRot(), 0.0F, post);
         }
-        if (vanilla != null && groupOf(vanilla.newLevel()).equals(g)) {
+        boolean own = vanilla != null && groupOf(vanilla.newLevel()).equals(g);
+        if (sub.type.equals("galaxy")) {
+            Vec3 at = Galaxy.respawn(p, own ? vanilla.position() : null);
+            return at == null ? null : new TeleportTransition(sub.over.asLevel(), at, Vec3.ZERO, 0.0F, 0.0F, post);
+        }
+        if (own) {
             return null;
         }
         BlockPos home = sub.homes.get(p.getUUID());
@@ -385,17 +403,22 @@ public final class SubServers {
                     reg.lookupOrThrow(Registries.BIOME), reg.lookupOrThrow(Registries.STRUCTURE_SET), reg.lookupOrThrow(Registries.PLACED_FEATURE)));
             }
             case "void" -> new VoidChunkGenerator(server);
+            case "galaxy" -> Galaxy.open(server, sub.name, sub.seed);
             // a real vanilla world, even when the main world (the lobby) is void, flat or custom
             default -> vanilla.overworld();
         };
         sub.over = open(sub, sub.name, "", BuiltinDimensionTypes.OVERWORLD, over, sub.seed);
-        sub.nether = open(sub, sub.name, "_nether", BuiltinDimensionTypes.NETHER, vanilla.get(LevelStem.NETHER).orElseThrow().generator(), sub.seed);
-        sub.end = open(sub, sub.name, "_end", BuiltinDimensionTypes.END, vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
+        boolean galaxy = sub.type.equals("galaxy"); // all of it is in one world: the other two stay empty
+        sub.nether = open(sub, sub.name, "_nether", BuiltinDimensionTypes.NETHER, galaxy ? new VoidChunkGenerator(server) : vanilla.get(LevelStem.NETHER).orElseThrow().generator(), sub.seed);
+        sub.end = open(sub, sub.name, "_end", BuiltinDimensionTypes.END, galaxy ? new VoidChunkGenerator(server) : vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
         spawnFlags(sub);
     }
 
     private static BlockPos findSpawn(Sub sub) {
         ServerLevel level = sub.over.asLevel();
+        if (sub.type.equals("galaxy")) {
+            return BlockPos.containing(Galaxy.station());
+        }
         if (sub.type.equals("void")) {
             for (int x = -2; x <= 2; x++) {
                 for (int z = -2; z <= 2; z++) {
@@ -480,12 +503,18 @@ public final class SubServers {
             out.putFloat("yaw", at.yRot());
             out.putFloat("pitch", at.xRot());
         }
+        writeState(p.getUUID(), group, out.buildResult());
+    }
+
+    private static void writeState(UUID id, String group, CompoundTag state) {
+        Path f = stateFile(id, group);
+        Path part = f.resolveSibling(f.getFileName() + ".part");
         try {
-            Path f = stateFile(p.getUUID(), group);
             Files.createDirectories(f.getParent());
-            NbtIo.writeCompressed(out.buildResult(), f);
+            NbtIo.writeCompressed(state, part);
+            Files.move(part, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING); // a crash never leaves half a file
         } catch (IOException e) {
-            SolsMod.LOGGER.error("Couldn't save {}'s state for sub server '{}'", p.getName().getString(), group, e);
+            SolsMod.LOGGER.error("Couldn't save {}'s state for sub server '{}'", id, group, e);
         }
     }
 
@@ -592,11 +621,17 @@ public final class SubServers {
         if (from.equals(target)) {
             return;
         }
+        Galaxy.leaving(p);
         // just rejoined: what was saved when they left is right (the server may have reset their game mode since)
         if ((from.equals(LOBBY) || SUBS.containsKey(from)) && !SAVED_ON_LEAVE.remove(p.getUUID())) {
             saveState(p, from, here(p));
         }
         CompoundTag saved = readState(p.getUUID(), target);
+        if (saved != null && saved.getBooleanOr("saved_on_leave", false)) {
+            // used up: after a crash, what the game saved about them later is newer than this
+            saved.remove("saved_on_leave");
+            writeState(p.getUUID(), target, saved);
+        }
         Spot spot = spawnOf(target);
         // the lobby always starts you at world spawn
         if (useSaved && !(lobbyMode && target.equals(LOBBY)) && saved != null && saved.contains("dim")) {
@@ -612,6 +647,30 @@ public final class SubServers {
         sendDifficulty(p);
         CURRENT.put(p.getUUID(), target);
         save();
+        // their own file still says the world they came from: after a crash they'd be there with the wrong things
+        savePlayer(p);
+        Galaxy.arrived(p);
+    }
+
+    /** Saves this player's own file now. */
+    public static void savePlayer(ServerPlayer p) {
+        ((dev.stone.solsmod.mixin.PlayerListInvoker) server.getPlayerList()).solsmod$save(p);
+    }
+
+    /** About to be sent to the lobby after logging in: nothing should change about them until then. */
+    public static boolean waitsForLobby(ServerPlayer p) {
+        return TO_LOBBY.contains(p.getUUID());
+    }
+
+    /** A sub server's overworld, or null when there's no such sub server (or it isn't open yet). */
+    public static ServerLevel overworldOf(String name) {
+        Sub sub = SUBS.get(name);
+        return sub == null || sub.over == null ? null : sub.over.asLevel();
+    }
+
+    /** Moves someone inside the world group they're in. */
+    public static void teleportTo(ServerPlayer p, ServerLevel level, Vec3 at, float yaw, float pitch) {
+        teleport(p, new Spot(level.dimension(), at, yaw, pitch));
     }
 
     public static boolean join(ServerPlayer p, String name) {
@@ -634,10 +693,18 @@ public final class SubServers {
         if (groupOf(p.level()).equals(name)) {
             return false;
         }
-        boolean first = readState(p.getUUID(), name) == null;
+        CompoundTag before = readState(p.getUUID(), name);
+        boolean first = before == null;
+        boolean known = !first && before.contains("dim"); // does it say where they were?
         TO_LOBBY.remove(p.getUUID()); // just logged in: they already picked where to go
         transfer(p, name, sub.returnSpot);
         p.sendSystemMessage(Component.literal("Joined " + name + ". Type /lobby to go back.").withStyle(ChatFormatting.GREEN));
+        if (sub.type.equals("galaxy")) {
+            if (!sub.returnSpot || !known) {
+                Galaxy.goHome(p); // does nothing for someone who's new here: they get their planet in a moment
+            }
+            return true;
+        }
         BlockPos home = sub.homes.get(p.getUUID());
         if (first && sub.rtpFirstJoin && sub.over != null) {
             SubRtp.start(p, sub, true);
@@ -1083,11 +1150,12 @@ public final class SubServers {
             SAVED_ON_LEAVE.add(p.getUUID());
         }
         if (recorded != null && !recorded.equals(actual)) {
-            // the world they were in is gone (deleted sub server): their items belong to that group
-            if (SUBS.containsKey(recorded) || recorded.equals(LOBBY)) {
-                saveState(p, recorded, null);
+            // The world they were in is gone (deleted sub server), or the server crashed between them moving and their own
+            // file being saved. Either way what they carry now isn't from `recorded`, whose saved state is newer: keep that.
+            applyState(p, left, actual);
+            if (lobbyMode && left != null && !actual.equals(LOBBY)) {
+                SAVED_ON_LEAVE.add(p.getUUID()); // and what was saved about them here is right too, with their spot
             }
-            applyState(p, readState(p.getUUID(), actual), actual);
             CURRENT.put(p.getUUID(), actual);
         }
         if (lobbyMode) {
@@ -1141,6 +1209,9 @@ public final class SubServers {
             saveState(p, from, last != null && groupOf(last.dim()).equals(from) ? last : null);
             applyState(p, readState(p.getUUID(), to), to);
             CURRENT.put(p.getUUID(), to);
+            save();
+            savePlayer(p);
+            Galaxy.arrived(p);
         });
 
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
@@ -1260,7 +1331,7 @@ public final class SubServers {
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> !lobbyLocked(player, level));
         // spawn protection in sub servers
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> !blockedBySpawn(player, level, pos));
-        UseBlockCallback.EVENT.register((player, level, hand, hit) -> !level.isClientSide()
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> !level.isClientSide() && !GalaxyEvents.parksShip(player, hand)
             && (blockedBySpawn(player, level, hit.getBlockPos()) || blockedBySpawn(player, level, hit.getBlockPos().relative(hit.getDirection())))
             ? InteractionResult.FAIL : InteractionResult.PASS);
         UseItemCallback.EVENT.register((player, level, hand) -> {
@@ -1356,7 +1427,9 @@ public final class SubServers {
 
     /** A sub server made from an imported world whose files are already in place. */
     public static void addImported(String name, long seed, BlockPos spawn) {
-        Sub sub = new Sub(name, "normal", seed, spawn);
+        // a galaxy keeps its planets in its own folder: opened as a normal world it would have none
+        boolean galaxy = Galaxy.in(dimensionDir(server, name, ""));
+        Sub sub = new Sub(name, galaxy ? "galaxy" : "normal", seed, spawn);
         SUBS.put(name, sub);
         openAll(sub);
         lobbyMode = true;
@@ -1371,8 +1444,8 @@ public final class SubServers {
             c.getSource().sendFailure(Component.literal(bad));
             return 0;
         }
-        if (!List.of("normal", "flat", "void").contains(type)) {
-            c.getSource().sendFailure(Component.literal("Type must be normal, flat or void"));
+        if (!List.of("normal", "flat", "void", "galaxy").contains(type)) {
+            c.getSource().sendFailure(Component.literal("Type must be normal, flat, void or galaxy"));
             return 0;
         }
         Sub sub = new Sub(name, type, seed, BlockPos.ZERO);
@@ -1383,6 +1456,17 @@ public final class SubServers {
         lobbyMode = true;
         save();
         msg(c, "Made sub server " + name + " (" + type + ", seed " + seed + "). Put a join NPC with /solsmod-sub npc " + name, ChatFormatting.GREEN);
+        if (type.equals("galaxy")) {
+            msg(c, "Everyone who joins gets their own planet. /galaxy opens their menu; /solsmod-sub galaxy " + name + " has its settings.", ChatFormatting.YELLOW);
+            if (SubSettings.of(name).isDeathBanEnabled()) {
+                // in a galaxy you die in battles and wake up at home; a ban would hand your planet to whoever attacks it
+                SubSettings.makeOwn(name, null);
+                SubSettings.of(name).setDeathBanEnabled(false);
+                SubSettings.of(name).save();
+                msg(c, "It has its own Solsmod settings, with the death ban off so people wake up on their planet when they die. Turn it on with /solsmod-sub settings "
+                    + name + " deathban on", ChatFormatting.GRAY);
+            }
+        }
         if (first) {
             msg(c, "The lobby is on: the main world is now break, place and interact proof (ops in creative can still build).", ChatFormatting.YELLOW);
         }
@@ -1408,6 +1492,7 @@ public final class SubServers {
             }
         }
         SUBS.remove(name);
+        Galaxy.deleted(name);
         SubSettings.removeOwn(name);
         CURRENT.values().removeIf(name::equals);
         try (var players = Files.list(dir().resolve("players"))) {
@@ -1439,7 +1524,7 @@ public final class SubServers {
         d.register(Commands.literal("solsmod-sub")
             .then(Commands.literal("list").executes(c -> {
                 if (SUBS.isEmpty()) {
-                    msg(c, "No sub servers yet. Ops: /solsmod-sub create <name> <normal|flat|void>", ChatFormatting.GRAY);
+                    msg(c, "No sub servers yet. Ops: /solsmod-sub create <name> <normal|flat|void|galaxy>", ChatFormatting.GRAY);
                 }
                 clearOldBans();
                 for (Sub s : SUBS.values()) {
@@ -1453,7 +1538,7 @@ public final class SubServers {
             .then(Commands.literal("create").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word())
                     .then(Commands.argument("type", StringArgumentType.word())
-                        .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("normal", "flat", "void"), b))
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("normal", "flat", "void", "galaxy"), b))
                         .executes(c -> create(c, new java.util.Random().nextLong()))
                         .then(Commands.argument("seed", LongArgumentType.longArg()).executes(c -> create(c, LongArgumentType.getLong(c, "seed")))))))
             .then(Commands.literal("delete").requires(SubServers::op)
@@ -1463,6 +1548,7 @@ public final class SubServers {
                         return 0;
                     })
                     .then(Commands.literal("confirm").executes(SubServers::delete))))
+            .then(GalaxyCommands.ops().requires(SubServers::op))
             .then(Commands.literal("npc").requires(SubServers::op)
                 .then(Commands.argument("name", StringArgumentType.word()).suggests(NAMES).executes(c -> placeNpc(c, null))
                     .then(Commands.argument("skin", StringArgumentType.word()).executes(c -> placeNpc(c, StringArgumentType.getString(c, "skin"))))))

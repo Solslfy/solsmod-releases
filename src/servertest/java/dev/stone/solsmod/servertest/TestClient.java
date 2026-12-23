@@ -42,10 +42,12 @@ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket;
+import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
+import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
@@ -55,17 +57,21 @@ import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundAttackPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundChunkBatchReceivedPacket;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.network.protocol.login.ClientLoginPacketListener;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
@@ -78,6 +84,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.PositionMoveRotation;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -125,6 +132,8 @@ public final class TestClient {
     private volatile PositionMoveRotation at = new PositionMoveRotation(Vec3.ZERO, Vec3.ZERO, 0.0F, 0.0F);
     private long saidWhere = Long.MAX_VALUE / 2;
     private volatile String disconnected;
+    private volatile int menu;
+    private volatile int menuState;
 
     public TestClient(MinecraftServer server, String name) {
         this.name = name;
@@ -280,6 +289,48 @@ public final class TestClient {
             new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false), ++this.sequence));
     }
 
+    /** Turns the head. */
+    public synchronized void look(float yaw, float pitch) {
+        this.at = new PositionMoveRotation(this.at.position(), Vec3.ZERO, yaw, pitch);
+        sendPosition();
+    }
+
+    /** Which keys are held down from now on. */
+    public void keys(Input keys) {
+        this.conn.send(new ServerboundPlayerInputPacket(keys));
+    }
+
+    /** Right-click in the air. */
+    public synchronized void use() {
+        this.conn.send(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, ++this.sequence, this.at.yRot(), this.at.xRot()));
+    }
+
+    /** Right-click on an entity. */
+    public void useOn(int entity, boolean sneaking) {
+        this.conn.send(new ServerboundInteractPacket(entity, InteractionHand.MAIN_HAND, Vec3.ZERO, sneaking));
+    }
+
+    /** Left-click on an entity. */
+    public void attack(int entity) {
+        this.conn.send(new ServerboundAttackPacket(entity));
+    }
+
+    /** The menu the server opened last, or 0 when it has been closed. */
+    public int menu() {
+        return this.menu;
+    }
+
+    /** Clicks a slot of the open menu. */
+    public void clickMenu(int slot) {
+        this.conn.send(new ServerboundContainerClickPacket(this.menu, this.menuState, (short)slot, (byte)0, ContainerInput.PICKUP,
+            new Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
+    }
+
+    /** Does this player see this entity? */
+    public synchronized boolean sees(int entity) {
+        return this.entities.containsKey(entity);
+    }
+
     public void respawn() {
         this.conn.send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
     }
@@ -369,6 +420,9 @@ public final class TestClient {
                 this.slot = h.slot();
                 this.waitingForSlot = false;
             }
+            case ClientboundOpenScreenPacket o -> this.menu = o.getContainerId();
+            case ClientboundContainerClosePacket c -> this.menu = 0;
+            case ClientboundContainerSetContentPacket c when c.containerId() != 0 -> this.menuState = c.stateId();
             case ClientboundContainerSetContentPacket c when c.containerId() == 0 -> {
                 this.stateId = c.stateId();
                 for (int i = 0; i < 9; i++) {

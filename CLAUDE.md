@@ -21,6 +21,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `FastHoppers.java`, `ItemPassMemory.java`, and packages: `sub/` (sub servers, lobby, ranks, homes, `/rtp`,
   `/tpa`, backups, disguise, world export/import, per-sub settings), `pearl/` (Pearl Drop, NPCs),
   `copycat/`, `sorter/` (sorter hopper), `autodropper/`, `sensor/`, `glass/`, `guardian/`, `pulse/`,
+  `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions),
   `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players).
 - `dev/stone/eventdetector/`: Event Detector. `com/stone/wirelessredstone/`: Wireless Redstone.
 - `com/zack858/orbitalstrikewemmbu/`: Orbital Strike, and **`OrbitalStrikeConfig`**, which holds
@@ -48,6 +49,14 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   new that changes an NPC without `hurtServer`, a push, a move, new gear, an effect or synced data must call
   `NpcCrowd.Member.solsmod$happened()`, or it only shows about a minute later. Players are sent the nearest
   `npc-view-limit` NPCs. Test pearl drops with a big one too.
+- **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a round planet per player, each in
+  the middle of its own 400 block square. Everything about one is in `solsmod_galaxy.dat` in that world's folder, so
+  backups, restores and deleting include it. It adds **no blocks, items or entities** (vanilla players use all of it):
+  gear is vanilla items with a hidden tag (`Gear.of`), vehicles and machines (`Rig`) are one saved item display plus
+  looks, a hit box and seats that are made again whenever it loads. Never take entities out of the world inside
+  `ENTITY_LOAD`/`ENTITY_UNLOAD` (it crashes the server while a chunk unloads): schedule it. Anything shot from a rig must
+  pass that rig to `Arms.shoot`, or it hits its own box. A planet's shape comes only from its seed (`PlanetShape`):
+  changing that code changes the planets of galaxies that already exist, in the chunks nobody has seen yet.
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved

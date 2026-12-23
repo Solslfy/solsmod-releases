@@ -34,6 +34,11 @@ final class SubRtp {
             p.sendSystemMessage(Component.literal("/rtp only works in a sub server").withStyle(ChatFormatting.RED));
             return 0;
         }
+        String no = dev.stone.solsmod.galaxy.Galaxy.noTeleport(p);
+        if (no != null) {
+            p.sendSystemMessage(Component.literal(no).withStyle(ChatFormatting.RED));
+            return 0;
+        }
         if (!sub.rtp) {
             p.sendSystemMessage(Component.literal("RTP is turned off in " + sub.name).withStyle(ChatFormatting.RED));
             return 0;
@@ -61,7 +66,7 @@ final class SubRtp {
 
     private static void attempt(ServerPlayer p, SubServers.Sub sub, boolean firstJoin, int tries) {
         ServerLevel level = sub.over.asLevel();
-        if (tries >= TRIES * 5 || sub.type.equals("void")) {
+        if (tries >= TRIES * 5 || sub.type.equals("void") || sub.type.equals("galaxy")) {
             SEARCHING.remove(p.getUUID());
             LAST_USE.remove(p.getUUID());
             p.sendSystemMessage(Component.literal("Couldn't find a safe spot, try again").withStyle(ChatFormatting.RED));
