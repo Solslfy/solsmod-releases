@@ -319,6 +319,8 @@ final class PearlDropBigTest {
             this.t = t;
             this.thrower = t.join("PearlA");
             this.watcher = t.join("PearlB");
+            t.safe(this.thrower);
+            t.safe(this.watcher);
             this.level = t.server.overworld();
             t.command("solsmod-setting npc-view-limit " + SEEN);
             t.command("forceload add -40 -40 60 80");

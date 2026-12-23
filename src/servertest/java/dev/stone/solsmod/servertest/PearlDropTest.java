@@ -115,6 +115,8 @@ final class PearlDropTest {
                 }
                 sleep(1000);
             }
+            t.safe(this.thrower);
+            t.safe(this.watcher);
             t.command("execute in " + dim + " run forceload add -80 -80 80 128");
             this.level = t.fromServer(() -> {
                 for (ServerLevel l : t.server.getAllLevels()) {
