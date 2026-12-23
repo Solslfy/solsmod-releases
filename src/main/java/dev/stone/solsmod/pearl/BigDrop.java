@@ -78,6 +78,8 @@ final class BigDrop {
     /** Ticks after which a chunk that still isn't there is asked for again. */
     private static final int ASK_AGAIN = 100;
     private static final List<BigDrop> LANDING = new ArrayList<>();
+    /** Drops whose NPCs all landed, but aren't in the world's files yet: after a crash they land again. */
+    private static final List<BigDrop> DONE = new ArrayList<>();
     /** How many drops need each chunk: they share one ticket. */
     private static final Map<ServerLevel, Map<Long, Integer>> HELD = new WeakHashMap<>();
     /** Pearls waiting for the terrain they come down on. */
@@ -93,6 +95,11 @@ final class BigDrop {
         ResourceKey<net.minecraft.world.level.Level> world, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players,
         double[] xs, double[] zs, int[] who
     ) {
+        Plan(
+            ResourceKey<net.minecraft.world.level.Level> world, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players, Places at
+        ) {
+            this(world, blockTag, owner, fresh, drop, slots, players, at.xs, at.zs, at.who);
+        }
     }
 
     /**
@@ -135,6 +142,11 @@ final class BigDrop {
     private int missed;
     private int waitedForWorld;
     private boolean cancelled;
+    private boolean finished;
+    /** It landed before the save of its world that's going on now. */
+    private boolean beingSaved;
+    /** After a crash: the NPCs that had a pearl land here too, so any pearl of it that's still around is void. */
+    private boolean pearlsVoid;
 
     private static final class Part {
         final ChunkPos chunk;
@@ -164,11 +176,40 @@ final class BigDrop {
         return !LANDING.isEmpty();
     }
 
-    /** Lands these (places and NPC numbers in the same order) once the pearls are down. */
+    /** Places on the ground, and who lands on each (see Plan). */
+    record Places(double[] xs, double[] zs, int[] who) {
+        Places and(Places more) {
+            int n = this.who.length;
+            int all = n + more.who.length;
+            double[] x = Arrays.copyOf(this.xs, all);
+            double[] z = Arrays.copyOf(this.zs, all);
+            int[] w = Arrays.copyOf(this.who, all);
+            System.arraycopy(more.xs, 0, x, n, more.who.length);
+            System.arraycopy(more.zs, 0, z, n, more.who.length);
+            System.arraycopy(more.who, 0, w, n, more.who.length);
+            return new Places(x, z, w);
+        }
+    }
+
+    /**
+     * Lands these once the pearls are down. The NPCs with a pearl are only written down with them: pearls in the air (and
+     * NPCs that just landed) are lost in a crash, a drop that carries on after one lands everybody who isn't there.
+     */
     static void start(
-        ServerLevel level, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players, double[] xs, double[] zs, int[] who,
+        ServerLevel level, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players, Places rest, Places pearls,
         double cx, double cz, int total
     ) {
+        BigDrop big = new BigDrop(
+            new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, inOrder(rest, cx, cz)), level.getServer().getTickCount() + WAIT, false, total
+        );
+        LANDING.add(big);
+        big.save(level.getServer(), new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, inOrder(rest.and(pearls), cx, cz)), 0, true);
+    }
+
+    private static Places inOrder(Places places, double cx, double cz) {
+        double[] xs = places.xs;
+        double[] zs = places.zs;
+        int[] who = places.who;
         int n = xs.length;
         // by chunk: the ones with players, then the nearest to the middle first
         Map<Long, List<Integer>> chunks = new HashMap<>();
@@ -187,9 +228,7 @@ final class BigDrop {
             z[i] = zs[order[i]];
             w[i] = who[order[i]];
         }
-        BigDrop big = new BigDrop(new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, x, z, w), level.getServer().getTickCount() + WAIT, false, total);
-        LANDING.add(big);
-        big.save(level.getServer(), 0);
+        return new Places(x, z, w);
     }
 
     /** Runs this (on the server thread) once the terrain around the middle of a drop is there, right away if it is already. */
@@ -223,6 +262,13 @@ final class BigDrop {
                 left += d.plan.xs.length - d.next;
             }
         }
+        DONE.removeIf(d -> {
+            boolean gone = blockTag == null || blockTag.equals(d.plan.blockTag);
+            if (gone) {
+                d.delete(server);
+            }
+            return gone;
+        });
         return left;
     }
 
@@ -238,9 +284,39 @@ final class BigDrop {
             }
             if (done) {
                 d.letGo();
-                d.delete(server);
+                if (d.finished) {
+                    DONE.add(d);
+                } else {
+                    d.delete(server);
+                }
             }
             return done;
+        });
+        DONE.removeIf(d -> {
+            boolean gone = server.getLevel(d.plan.world) != d.level; // its sub server was deleted
+            if (gone) {
+                d.delete(server);
+            }
+            return gone;
+        });
+    }
+
+    /** This world's entities are being written down from now on. */
+    static void saving(ServerLevel level) {
+        // (pearls that still have to be thrown aren't in the world yet, so the save misses them)
+        if (THROWING.isEmpty() && !PearlDrop.throwing()) {
+            DONE.forEach(d -> d.beingSaved |= d.level == level);
+        }
+    }
+
+    /** They're written down: the drops that had landed by then don't have to land again after a crash. */
+    static void saved(ServerLevel level) {
+        DONE.removeIf(d -> {
+            boolean safe = d.beingSaved && d.level == level;
+            if (safe) {
+                d.delete(level.getServer());
+            }
+            return safe;
         });
     }
 
@@ -256,6 +332,10 @@ final class BigDrop {
             return ++this.waitedForWorld > WORLD_TIMEOUT;
         }
         this.level = level;
+        if (this.pearlsVoid) {
+            this.pearlsVoid = false;
+            NpcDrops.voidPearls(level, this.plan.drop);
+        }
         String before = SubSettings.enter(level);
         try {
             int first = this.next;
@@ -263,6 +343,7 @@ final class BigDrop {
                 this.loadAhead(level, server.getTickCount());
                 Part part = this.loading.peek();
                 if (part == null) {
+                    this.finished = true;
                     this.tell(server, true);
                     return true;
                 }
@@ -397,9 +478,11 @@ final class BigDrop {
      * chunk that wasn't loaded yet.
      */
     static boolean loaded(long drop, Entity npc) {
-        for (BigDrop d : LANDING) {
-            if (d.resumed && d.plan.drop == drop) {
-                return d.isThere(npc);
+        for (List<BigDrop> drops : List.of(LANDING, DONE)) {
+            for (BigDrop d : drops) {
+                if (d.resumed && d.plan.drop == drop) {
+                    return d.isThere(npc);
+                }
             }
         }
         return true;
@@ -430,17 +513,18 @@ final class BigDrop {
         return folder(server).resolve(this.plan.drop + ".dat");
     }
 
-    /** Writes down who still has to land from here on, in the background. */
-    private void save(MinecraftServer server, int from) {
+    /** Writes down who still has to land from here on, in the background (withPearls: also those who have a pearl). */
+    private void save(MinecraftServer server, Plan p, int from, boolean withPearls) {
         Path file = this.file(server);
-        Plan p = this.plan;
         int total = this.total;
         int missed = this.missed;
         files = files.thenRunAsync(() -> {
             try {
                 Files.createDirectories(file.getParent());
                 Path half = file.resolveSibling(file.getFileName() + ".tmp");
-                NbtIo.writeCompressed(write(p, from, total, missed), half);
+                CompoundTag tag = write(p, from, total, missed);
+                tag.putBoolean("with_pearls", withPearls);
+                NbtIo.writeCompressed(tag, half);
                 Files.move(half, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException | RuntimeException e) {
                 SolsMod.LOGGER.error("Couldn't save a pearl drop: a restart now would lose the NPCs still landing", e);
@@ -518,6 +602,7 @@ final class BigDrop {
         );
         BigDrop big = new BigDrop(plan, 0, true, tag.getIntOr("total", xs.length));
         big.missed = tag.getIntOr("missed", 0);
+        big.pearlsVoid = tag.getBooleanOr("with_pearls", false);
         return big;
     }
 
@@ -567,10 +652,12 @@ final class BigDrop {
             if (d.cancelled) {
                 d.delete(server);
             } else {
-                d.save(server, d.next);
+                d.save(server, d.plan, d.next, d.pearlsVoid);
             }
         }
         LANDING.clear();
+        DONE.forEach(d -> d.delete(server)); // the worlds are saved after this
+        DONE.clear();
         files.join();
     }
 }

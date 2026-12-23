@@ -14,12 +14,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
@@ -134,22 +136,20 @@ final class PearlDropBigTest {
         tests.put("big pearl drop: what's still landing survives a crash and a restart", t -> {
             Big b = new Big(t);
             try {
+                t.onServer(() -> b.level.noSave = true); // no autosave in between
                 b.pull();
-                t.waitFor("some to land", () -> b.npcs().size() > 700);
-                // a crash: only what was written down when it was thrown is there
-                t.onServer(() -> {
-                    try {
-                        var landing = big().getDeclaredField("LANDING");
-                        landing.setAccessible(true);
-                        ((List<?>)landing.get(null)).clear();
-                    } catch (ReflectiveOperationException e) {
-                        throw new AssertionError(e);
-                    }
-                    call("carryOn", t.server);
-                });
+                t.waitFor("the first ones to land, with pearls still in the air", () -> b.pearls() > 0 && b.npcs().size() > 100);
+                // the server crashes: nobody was in the world's files yet
+                Set<String> pearl = t.fromServer(() -> Set.copyOf(b.first(ThrownEnderpearl.class).entityTags()));
+                t.onServer(() -> b.crash(m -> false));
+                t.waitFor("some to land again", () -> b.npcs().size() > 700);
+                // and again: half of them were
+                t.onServer(() -> b.crash(m -> m.getId() % 2 == 0));
                 t.waitFor("some more to land", () -> b.npcs().size() > 1000);
+                Set<Entity> saved = new HashSet<>();
                 t.onServer(() -> {
                     call("stop", t.server);
+                    saved.addAll(b.npcs()); // a normal stop saves the world too
                     call("carryOn", t.server);
                 });
                 b.landed(ALL);
@@ -159,7 +159,58 @@ final class PearlDropBigTest {
                 int now = t.fromServer(() -> b.npcs().size());
                 check(now == ALL && slots.size() == ALL, "there should be " + ALL + " NPCs, not " + now + " (" + slots.size() + " different ones)");
                 b.oneOnEachSpot();
+                // a pearl from before the crash loads after all: its NPC is there already
+                t.onServer(() -> {
+                    ThrownEnderpearl old = new ThrownEnderpearl(EntityTypes.ENDER_PEARL, b.level);
+                    old.setPos(8.5, b.ground + 20.0, 14.5);
+                    pearl.forEach(old::addTag);
+                    b.level.addFreshEntity(old);
+                });
+                sleep(3000);
+                check(t.fromServer(() -> b.npcs().size()) == ALL && t.fromServer(b::pearls) == 0, "a pearl from before the crash landed another NPC");
+                // everyone landed, and it crashes before the world is saved again
+                check(saved.size() < ALL, "the restart should be in the middle of the drop");
+                t.onServer(() -> b.crash(saved::contains));
+                b.landed(ALL);
+                t.onServer(() -> b.level.noSave = false);
+                t.command("save-all");
+                t.waitFor("the drop to be done once the world is saved", () -> b.savedDrops() == 0);
+                t.onServer(() -> b.crash(m -> true));
+                check(!t.fromServer(PearlDropBigTest::landing), "a drop that's saved with the world shouldn't land again");
             } finally {
+                t.onServer(() -> b.level.noSave = false);
+                b.clear();
+            }
+        });
+        tests.put("big pearl drop: a crash right after a replace doesn't bring the old NPCs back", t -> {
+            Big b = new Big(t);
+            t.command("solsmod-setting pearl-drop-replace-npcs true");
+            try {
+                b.pull();
+                b.landed(ALL);
+                List<Set<String>> old = t.fromServer(() -> b.npcs().stream().limit(5).map(m -> Set.copyOf(m.entityTags())).toList());
+                t.command("save-all");
+                b.pull();
+                t.waitFor("the new ones to start landing", () -> landing() && b.pearls() > 0 && !b.npcs().isEmpty());
+                sleep(1000);
+                t.onServer(() -> {
+                    b.crash(m -> false);
+                    b.readNpcDropsAgain();
+                    // the old ones are still in the world's files
+                    for (Set<String> tags : old) {
+                        Mannequin npc = new Mannequin(EntityTypes.MANNEQUIN, b.level);
+                        npc.setPos(8.5, b.ground, 14.5);
+                        tags.forEach(npc::addTag);
+                        b.level.addFreshEntity(npc);
+                    }
+                });
+                b.landed(ALL);
+                sleep(1000);
+                int now = t.fromServer(() -> b.npcs().size());
+                long back = t.fromServer(() -> b.npcs().stream().filter(m -> old.contains(Set.copyOf(m.entityTags()))).count());
+                check(now == ALL && back == 0, "there should be the new throw's " + ALL + " NPCs, not " + now + " (" + back + " old ones)");
+            } finally {
+                t.command("solsmod-setting pearl-drop-replace-npcs false");
                 b.clear();
             }
         });
@@ -282,10 +333,18 @@ final class PearlDropBigTest {
     }
 
     private static boolean landing() {
+        return !((List<?>)field(PearlDropBigTest::big, "LANDING", null)).isEmpty();
+    }
+
+    private interface Owner {
+        Class<?> get() throws ReflectiveOperationException;
+    }
+
+    private static Object field(Owner owner, String name, Object of) {
         try {
-            var landing = big().getDeclaredField("LANDING");
-            landing.setAccessible(true);
-            return !((List<?>)landing.get(null)).isEmpty();
+            var field = owner.get().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(of);
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
@@ -356,6 +415,42 @@ final class PearlDropBigTest {
                 rod.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
                 PearlDrop.pull(this.t.player(this.thrower), rod);
             });
+        }
+
+        Entity first(Class<? extends Entity> type) {
+            for (Entity e : this.level.getAllEntities()) {
+                if (type.isInstance(e)) {
+                    return e;
+                }
+            }
+            throw new AssertionError("no " + type.getSimpleName());
+        }
+
+        /** The server crashes and starts again: everything it only had in memory is gone, also the pearls and NPCs that weren't saved. */
+        void crash(Predicate<Mannequin> saved) {
+            ((List<?>)field(PearlDropBigTest::big, "LANDING", null)).clear();
+            ((List<?>)field(PearlDropBigTest::big, "DONE", null)).clear();
+            ((List<?>)field(PearlDropBigTest::big, "THROWING", null)).clear();
+            ((Map<?, ?>)field(PearlDropBigTest::big, "HELD", null)).clear();
+            ((List<?>)field(() -> PearlDrop.class, "LATER", null)).clear();
+            for (Entity e : com.google.common.collect.Lists.newArrayList(this.level.getAllEntities())) {
+                if (e instanceof ThrownEnderpearl || e instanceof Mannequin m && !saved.test(m)) {
+                    e.discard();
+                }
+            }
+            call("carryOn", this.t.server);
+        }
+
+        /** Forgets which NPCs are gone, like a crash: it's read from the world's files the next time. */
+        void readNpcDropsAgain() {
+            Object type = field(() -> Class.forName("dev.stone.solsmod.pearl.NpcDrops"), "TYPE", null);
+            ((Map<?, ?>)field(() -> net.minecraft.world.level.storage.SavedDataStorage.class, "cache", this.level.getDataStorage())).remove(type);
+        }
+
+        /** Drops that would carry on after a crash. */
+        int savedDrops() {
+            String[] files = this.t.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("solsmod/pearl_drops").toFile().list((dir, name) -> name.endsWith(".dat"));
+            return files == null ? 0 : files.length;
         }
 
         /** The same picked spots, around another place. */

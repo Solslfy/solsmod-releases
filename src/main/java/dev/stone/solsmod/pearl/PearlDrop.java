@@ -9,6 +9,7 @@ import com.zack858.orbitalstrikewemmbu.WitherCannon;
 import dev.stone.solsmod.SolsLog;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -488,7 +489,11 @@ public final class PearlDrop {
                 rz[i] = tzs[rest.get(i)];
                 who[i] = i < without.size() ? -1 - i : pearls + i - players.size();
             }
-            BigDrop.start(level, blockTag, ownerId, fresh, drop, slots, without, rx, rz, who, cx, cz, all);
+            int[] flying = java.util.stream.IntStream.range(0, pearls - withPearl).toArray(); // the first NPCs, after the players
+            BigDrop.start(
+                level, blockTag, ownerId, fresh, drop, slots, without, new BigDrop.Places(rx, rz, who),
+                new BigDrop.Places(Arrays.copyOfRange(px, withPearl, pearls), Arrays.copyOfRange(pz, withPearl, pearls), flying), cx, cz, all
+            );
             // the terrain they come down on loads first, without the server waiting for it
             double mx = cx;
             double mz = cz;
@@ -1016,6 +1021,10 @@ public final class PearlDrop {
 
     /** Pearls still to leave: they go out one after another to make the stream. */
     private static final List<Later> LATER = new ArrayList<>();
+
+    static boolean throwing() {
+        return !LATER.isEmpty();
+    }
 
     private record Later(ServerLevel level, long at, ThrownEnderpearl pearl, Vec3 aim) {
     }

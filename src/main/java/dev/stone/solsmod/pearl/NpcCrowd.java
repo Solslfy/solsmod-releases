@@ -30,6 +30,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.decoration.Mannequin;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.entity.EntityTickList;
 import net.minecraft.world.phys.AABB;
@@ -137,6 +138,8 @@ public final class NpcCrowd {
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             if (entity.getType().getCategory() != MobCategory.MISC) {
                 MOBS.computeIfAbsent(level, l -> new LinkedHashSet<>()).add(entity);
+            } else if (entity instanceof ThrownEnderpearl pearl) {
+                NpcDrops.pearlLoaded(level, pearl);
             }
         });
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
@@ -247,6 +250,7 @@ public final class NpcCrowd {
             SAVING.remove(level);
             return false;
         }
+        BigDrop.saving(level);
         entities.solsmod$startSave();
         SAVING.put(level, entities);
         return true;
@@ -255,6 +259,12 @@ public final class NpcCrowd {
     /** All of this world is written down right now (a backup, a restart). */
     public static void savesAll(ServerLevel level) {
         SAVING.remove(level);
+    }
+
+    /** All of this world's entities were just written down. */
+    public static void savedAll(ServerLevel level) {
+        BigDrop.saving(level);
+        BigDrop.saved(level);
     }
 
     private static void saveSome() {
@@ -266,6 +276,7 @@ public final class NpcCrowd {
             }
             while (!level.noSave && System.nanoTime() < until) { // (its files stay as they are while it's backed up)
                 if (!e.getValue().solsmod$saveNext()) {
+                    BigDrop.saved(level);
                     return true;
                 }
             }

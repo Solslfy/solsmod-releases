@@ -45,6 +45,13 @@ public abstract class CrowdLevelMixin implements NpcCrowd.World {
         }
     }
 
+    @Inject(method = "save", at = @At("TAIL"))
+    private void solsmod$savedAll(ProgressListener progress, boolean flush, boolean noSave, CallbackInfo ci) {
+        if (flush && !noSave) {
+            NpcCrowd.savedAll((ServerLevel) (Object) this);
+        }
+    }
+
     @Inject(method = "tickNonPassenger", at = @At("HEAD"), cancellable = true)
     private void solsmod$crowdRests(Entity entity, CallbackInfo ci) {
         if (NpcCrowd.rests((ServerLevel) (Object) this, entity)) {
@@ -64,6 +71,7 @@ public abstract class CrowdLevelMixin implements NpcCrowd.World {
     private void solsmod$saveCrowdSlowly(PersistentEntitySectionManager<Entity> entities, Operation<Void> original) {
         if (!NpcCrowd.saveSlowly((ServerLevel) (Object) this, (NpcCrowd.Saver) entities)) {
             original.call(entities);
+            NpcCrowd.savedAll((ServerLevel) (Object) this);
         }
     }
 }
