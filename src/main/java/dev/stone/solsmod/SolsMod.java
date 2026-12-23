@@ -377,7 +377,8 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("spawnzone", "Ops and Builders: show or hide the spawn protection circle of the sub server you're in"),
         java.util.Map.entry("solsmod-backup", "Back up the lobby or a sub server: /solsmod-backup <all|lobby|name>, list, restore, auto <hours|off>, onrestart on|off"),
         java.util.Map.entry("strike", "Short for /orbitalstrike"),
-        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create, import, delete, npc, npcskin, setspawn, unban, lobby on|off, copy <from> <to|all>. rtp, gamemode, difficulty, home, returnspot, locatorbar, spawnprotect, lock and settings take a name or all. settings <name|all> deathban <on|off|kick|permanent|30m|1h|1d> sets the death ban"),
+        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create <name> <normal|flat|void|galaxy>, import, delete, npc, npcskin, setspawn, unban, lobby on|off, copy <from> <to|all>. rtp, gamemode, difficulty, home, returnspot, locatorbar, spawnprotect, lock and settings take a name or all. settings <name|all> deathban <on|off|kick|permanent|30m|1h|1d> sets the death ban. galaxy <name> protection <minutes> | offlineraids on|off changes a galaxy"),
+        java.util.Map.entry("galaxy", "In a galaxy sub server: your civilization, workshop and ships. map, friend <player>, friends, rename <name>, shield off, giveup"),
         java.util.Map.entry("solsmod-rank", "Give a player a rank: owner, builder or none (ops show OP). /solsmod-rank order opens a menu to reorder ranks, change color and bold, and see who has each"),
         java.util.Map.entry("solsmod-give", "Give yourself a Solsmod block or item"),
         java.util.Map.entry("solsmod-soundrange", "Show how far nearby sound blocks can be heard"),
@@ -590,6 +591,7 @@ public class SolsMod implements ModInitializer {
         dev.stone.solsmod.sub.Disguise.register();
         dev.stone.solsmod.sub.SubSettings.register();
         dev.stone.solsmod.sub.Teleports.register();
+        dev.stone.solsmod.galaxy.GalaxyEvents.register();
         dev.stone.solsmod.copycat.PanelPass.register();
         dev.stone.solsmod.sorter.SorterHopperBlock.registerSneakClick();
         dev.stone.solsmod.sub.Backups.register();
@@ -624,6 +626,7 @@ public class SolsMod implements ModInitializer {
         dev.stone.solsmod.pearl.NpcTabList.register();
         SoundRange.register();
         dev.stone.solsmod.sub.SubServers.register();
+        dev.stone.solsmod.galaxy.GalaxyEvents.registerClicks();
         dev.stone.solsmod.sub.Ranks.register();
         dev.stone.solsmod.sub.KillStick.register(KILL_STICK);
         CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("op_blocks")))

@@ -106,6 +106,11 @@ final class Homes {
             p.sendSystemMessage(Component.literal("/home only works in a sub server").withStyle(ChatFormatting.RED));
             return null;
         }
+        String no = dev.stone.solsmod.galaxy.Galaxy.noTeleport(p);
+        if (no != null) {
+            p.sendSystemMessage(Component.literal(no).withStyle(ChatFormatting.RED));
+            return null;
+        }
         if (!sub.homesOn) {
             p.sendSystemMessage(Component.literal("Homes are turned off in " + sub.name).withStyle(ChatFormatting.RED));
             return null;

@@ -112,6 +112,11 @@ public final class Teleports {
 
     private static int request(CommandContext<CommandSourceStack> c, boolean here) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayer from = c.getSource().getPlayerOrException();
+        String no = dev.stone.solsmod.galaxy.Galaxy.noTeleport(from);
+        if (no != null) {
+            c.getSource().sendFailure(Component.literal(no));
+            return 0;
+        }
         ServerPlayer to = named(c, StringArgumentType.getString(c, "player"));
         if (to == null) {
             return 0;
@@ -152,6 +157,11 @@ public final class Teleports {
 
     private static int answer(CommandContext<CommandSourceStack> c, String fromName, boolean accept) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayer me = c.getSource().getPlayerOrException();
+        String no = accept ? dev.stone.solsmod.galaxy.Galaxy.noTeleport(me) : null;
+        if (no != null) {
+            c.getSource().sendFailure(Component.literal(no));
+            return 0;
+        }
         MinecraftServer server = me.level().getServer();
         LinkedHashMap<UUID, Request> mine = WAITING.get(me.getUUID());
         if (mine != null) {
@@ -223,6 +233,11 @@ public final class Teleports {
 
     private static int back(CommandContext<CommandSourceStack> c) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayer p = c.getSource().getPlayerOrException();
+        String no = dev.stone.solsmod.galaxy.Galaxy.noTeleport(p);
+        if (no != null) {
+            c.getSource().sendFailure(Component.literal(no));
+            return 0;
+        }
         SubServers.Spot spot = BACK.get(p.getUUID());
         if (spot == null) {
             c.getSource().sendFailure(Component.literal("Nowhere to go back to yet (it remembers your last teleport or death)"));
@@ -243,6 +258,14 @@ public final class Teleports {
     private static int spawn(CommandContext<CommandSourceStack> c) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayer p = c.getSource().getPlayerOrException();
         String g = SubServers.groupOf(p.level());
+        if (dev.stone.solsmod.galaxy.Galaxy.is(p.level())) {
+            if (!dev.stone.solsmod.galaxy.Galaxy.onHomePlanet(p)) {
+                c.getSource().sendFailure(Component.literal("/spawn only works on your home planet here: fly there (or /galaxy giveup when you're stranded)"));
+                return 0;
+            }
+            warmup(p, "to the middle of your planet", () -> dev.stone.solsmod.galaxy.Galaxy.goHome(p));
+            return 1;
+        }
         warmup(p, "to spawn", () -> {
             if (!SubServers.groupOf(p.level()).equals(g)) {
                 return;

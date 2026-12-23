@@ -116,7 +116,34 @@ public final class SolsPolymer {
                 PolymerItem.registerOverlay(item, new StandInItem(standInItem(item, id), id));
             }
         }
+        // galaxy gear is vanilla items with a Solsmod look: whoever doesn't have that look sees the vanilla item
+        eu.pb4.polymer.core.api.item.PolymerItemUtils.CONTEXT_ITEM_CHECK.register((item, context) -> hasGalaxyLook(item) && !knowsGalaxyLooks(context));
+        eu.pb4.polymer.core.api.item.PolymerItemUtils.ITEM_MODIFICATION_EVENT.register((original, shown, context) -> {
+            if (hasGalaxyLook(original) && !knowsGalaxyLooks(context)) {
+                shown.set(net.minecraft.core.component.DataComponents.ITEM_MODEL, original.getItem().components().get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
+            }
+            return shown;
+        });
         SolsMod.LOGGER.info("[polymer] Players without Solsmod can join this server (resource pack is auto-hosted)");
+    }
+
+    private static boolean hasGalaxyLook(net.minecraft.world.item.ItemInstance item) {
+        Identifier look = item.get(net.minecraft.core.component.DataComponents.ITEM_MODEL);
+        return look != null && look.getNamespace().equals("solsmod") && look.getPath().startsWith("galaxy/");
+    }
+
+    /** Has this player the galaxy item models: from our resource pack, or a Solsmod that has them (1.90.0 and up)? */
+    private static boolean knowsGalaxyLooks(PacketContext context) {
+        if (context == null || PolymerResourcePackUtils.hasMainPack(context)) {
+            return true;
+        }
+        net.minecraft.network.Connection c = context.get(PacketContext.CONNECTION);
+        net.minecraft.nbt.StringTag v = c == null ? null : eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE);
+        try {
+            return v != null && net.fabricmc.loader.api.Version.parse(v.value()).compareTo(net.fabricmc.loader.api.Version.parse("1.90.0")) >= 0;
+        } catch (net.fabricmc.loader.api.VersionParsingException e) {
+            return false;
+        }
     }
 
     /** Set by Solsmod clients in the Polymer handshake: they have every Solsmod block and item themselves. */

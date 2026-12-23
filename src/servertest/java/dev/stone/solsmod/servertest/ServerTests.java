@@ -1,5 +1,6 @@
 package dev.stone.solsmod.servertest;
 
+import dev.stone.solsmod.galaxy.GalaxyTest;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,6 +41,7 @@ public final class ServerTests implements ModInitializer {
         HopperBlinkTest.register(TESTS);
         RestartDetectorTest.register(TESTS);
         CopycatLookTest.register(TESTS);
+        GalaxyTest.register(TESTS);
     }
 
     public final MinecraftServer server;
