@@ -9,9 +9,12 @@ import dev.stone.solsmod.pearl.PearlDropBlockEntity;
 import dev.stone.solsmod.pearl.SpawnMap;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -54,6 +57,19 @@ final class PearlDropTest {
             Drop d = new Drop(t, MAIN);
             d.build(-20, 35, 0, 100, 35, 35, Blocks.STONE);
             d.pull(false);
+        });
+        tests.put("pearl drop fans out exactly when planned", t -> {
+            // a tick early and it flies another way than the one that was checked for walls: now and then one hit a tower
+            Map<Entity, Integer> flown = new ConcurrentHashMap<>();
+            ServerTickEvents.END_SERVER_TICK.register(server -> {
+                for (Entity e : server.overworld().getAllEntities()) {
+                    if (e instanceof ThrownEnderpearl && e.entityTags().stream().anyMatch(tag -> tag.startsWith(PearlDrop.AIM_PREFIX))) {
+                        flown.put(e, e.tickCount);
+                    }
+                }
+            });
+            new Drop(t, MAIN).pull(true);
+            check(!flown.isEmpty() && flown.values().stream().allMatch(n -> n == PearlDrop.BEAM_TICKS), "the pearls should fan out after " + PearlDrop.BEAM_TICKS + " ticks, not " + new HashSet<>(flown.values()));
         });
         tests.put("pearl drop with a tower between the spots", t -> {
             Drop d = new Drop(t, MAIN);

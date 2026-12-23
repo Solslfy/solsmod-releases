@@ -82,7 +82,7 @@ public final class PearlDrop {
     public static final String BLOCK_PREFIX = "solsmod_pd_block:";
     public static final String NPC_OWNER_PREFIX = "solsmod_pd_owner:";
     /** On a pearl still in the beam: when to break out and which spot to go for (saved with it, so restarts keep it). */
-    private static final String AIM_PREFIX = "solsmod_pd_aim:";
+    public static final String AIM_PREFIX = "solsmod_pd_aim:";
     /** The beam starts this high above and this far towards the thrower from where it fans out... */
     private static final double BEAM_RISE = 56.0;
     private static final double BEAM_RUN = 31.5;
@@ -96,10 +96,10 @@ public final class PearlDrop {
     private static final double CLOSE_ENOUGH_DOWN = 1.5;
     /** The stream leaves over this long, so the drop lands as a wave. */
     private static final int STREAM_TICKS = 40;
-    private static final int BEAM_TICKS = 30;
+    public static final int BEAM_TICKS = 30;
     private static final int FAN_TICKS = 20;
     private static final double GRAVITY = 0.03;
-    private static final double DRAG = 0.99;
+    private static final double DRAG = 0.99F;
     private static final Map<String, Integer> COUNTS = new HashMap<>();
     public static final String ROD_NAME = "Pearl Drop Rod";
     private static final Map<UUID, Component> DEATH_MESSAGES = new HashMap<>();
@@ -674,7 +674,8 @@ public final class PearlDrop {
     }
 
     private static void launch(ServerLevel level, ThrownEnderpearl pearl, Vec3 aim) {
-        pearl.addTag(AIM_PREFIX + (level.getGameTime() + BEAM_TICKS) + ":" + aim.x + ":" + aim.y + ":" + aim.z);
+        // it's looked at before it moves, and its first move is in the next tick
+        pearl.addTag(AIM_PREFIX + (level.getGameTime() + BEAM_TICKS + 1L) + ":" + aim.x + ":" + aim.y + ":" + aim.z);
         level.addFreshEntity(pearl);
     }
 
