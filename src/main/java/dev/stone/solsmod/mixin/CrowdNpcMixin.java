@@ -1,0 +1,118 @@
+package dev.stone.solsmod.mixin;
+
+import dev.stone.solsmod.pearl.NpcCrowd;
+import dev.stone.solsmod.pearl.PearlDrop;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.decoration.Mannequin;
+import net.minecraft.world.phys.Vec3;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+
+/** An NPC in a crowd rests while nothing happens to it, see NpcCrowd. */
+@Mixin(Mannequin.class)
+public abstract class CrowdNpcMixin implements NpcCrowd.Member {
+    /** Stays up this long (ticks) after something happened to it. */
+    @Unique
+    private static final int AWAKE = 40;
+
+    @Unique
+    private boolean solsmod$npc;
+    @Unique
+    private boolean solsmod$resting;
+    /** Something happened to it while its chunk didn't tick: it gets up when that does. */
+    @Unique
+    private boolean solsmod$due;
+    /** When it may rest (again). */
+    @Unique
+    private long solsmod$until;
+    /** Counts its rests, so what's planned for one doesn't happen in the next. */
+    @Unique
+    private int solsmod$rest;
+
+    @Override
+    public boolean solsmod$isNpc() {
+        if (!this.solsmod$npc && ((Mannequin) (Object) this).entityTags().contains(PearlDrop.NPC_TAG)) {
+            this.solsmod$npc = true;
+        }
+        return this.solsmod$npc;
+    }
+
+    @Override
+    public boolean solsmod$resting() {
+        return this.solsmod$resting;
+    }
+
+    @Override
+    public int solsmod$restNumber() {
+        return this.solsmod$rest;
+    }
+
+    @Override
+    public void solsmod$happened() {
+        if (this.solsmod$resting) {
+            this.solsmod$wake(AWAKE);
+        } else if (this.solsmod$npc) {
+            // it ticks at least once more before it rests: that's when players hear about new gear, and it falls
+            this.solsmod$until = Math.max(this.solsmod$until, ((Mannequin) (Object) this).level().getGameTime() + 2L);
+        }
+    }
+
+    @Override
+    public void solsmod$wake(int ticks) {
+        Mannequin self = (Mannequin) (Object) this;
+        this.solsmod$until = self.level().getGameTime() + ticks;
+        if (this.solsmod$resting && self.level() instanceof ServerLevel level) {
+            this.solsmod$due = !NpcCrowd.up(level, self);
+            this.solsmod$resting = this.solsmod$due;
+        }
+    }
+
+    @Override
+    public boolean solsmod$rest(long now) {
+        if (!this.solsmod$isNpc()) {
+            return false;
+        }
+        Mannequin self = (Mannequin) (Object) this;
+        if (this.solsmod$resting) {
+            // its chunk started ticking again, and the game put it back in the list
+            if (!this.solsmod$due) {
+                return true;
+            }
+            this.solsmod$due = false;
+            this.solsmod$resting = false;
+            this.solsmod$until = now + AWAKE;
+            NpcCrowd.heard((ServerLevel) self.level(), self);
+        }
+        if (now < this.solsmod$until || !this.solsmod$calm(self) || NpcCrowd.needed(self)) {
+            return false;
+        }
+        this.solsmod$resting = true;
+        this.solsmod$rest++;
+        return true;
+    }
+
+    /** Stands still on something solid, with nothing going on that needs its ticks. */
+    @Unique
+    private boolean solsmod$calm(Mannequin self) {
+        Vec3 v = self.getDeltaMovement();
+        return self.tickCount >= 1
+            && self.onGround()
+            && Math.abs(v.x) < 0.003
+            && Math.abs(v.z) < 0.003
+            && Math.abs(v.y) < 0.1
+            && self.isAlive()
+            && self.invulnerableTime <= 0
+            && self.hurtTime <= 0
+            && self.getRemainingFireTicks() <= 0
+            && self.getTicksFrozen() <= 0
+            && self.getAirSupply() >= self.getMaxAirSupply()
+            && !self.isInWater()
+            && !self.isInLava()
+            && !self.isPassenger()
+            && !self.isVehicle()
+            && !self.isUsingItem()
+            && !self.swinging
+            && self.portalProcess == null
+            && self.getActiveEffects().isEmpty();
+    }
+}

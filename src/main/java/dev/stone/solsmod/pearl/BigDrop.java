@@ -1,0 +1,495 @@
+package dev.stone.solsmod.pearl;
+
+import dev.stone.solsmod.SolsMod;
+import dev.stone.solsmod.sub.SubSettings;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Util;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.decoration.Mannequin;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.AABB;
+
+/**
+ * The part of a very big (or very wide) pearl drop that has no pearls of its own. {@link #PEARLS} pearls come down in the
+ * middle; once they land, everyone else lands around them, chunk by chunk from the middle outwards, as many a tick as
+ * the server can take. Chunks load in the background and are let go again once their NPCs are in them.
+ * <p>
+ * What's still to land is kept in world/solsmod/pearl_drops/, so a restart or crash carries on with it.
+ */
+final class BigDrop {
+    /** Drops of more than this many work like this. */
+    static final int FROM = 1000;
+    /** The pearls such a drop throws. */
+    static final int PEARLS = 600;
+    /** Pearls only go this far from the middle (drops wider than this land in the background too). */
+    static final double PEARL_RADIUS = 64.0;
+    /** The rest starts landing when the first pearls do: about as long as they fly. */
+    private static final int WAIT = 60;
+    /** Chunks loading at the same time. */
+    private static final int LOADING = 16;
+    /** Once this many landed in finished chunks, the next chunks wait a tick: writing down the ones that unload takes time too. */
+    private static final int A_TICK = 400;
+    /** A chunk that takes longer than this (ticks) is skipped, so the drop always ends. */
+    private static final int CHUNK_TIMEOUT = 1200;
+    /** A sub server's worlds can open after the server has started: a saved drop waits this long for them. */
+    private static final int WORLD_TIMEOUT = 1200;
+    /** Every this many NPCs one is heard landing. */
+    private static final int SOUND_EVERY = 20;
+    /** Loads chunks (nothing ticks), isn't saved, and ends by itself even if something goes wrong. */
+    private static final TicketType TICKET = Registry.register(
+        BuiltInRegistries.TICKET_TYPE, Identifier.fromNamespaceAndPath("solsmod", "pearl_drop"), new TicketType(6000L, TicketType.FLAG_LOADING));
+    private static final List<BigDrop> LANDING = new ArrayList<>();
+    /** Pearls waiting for the terrain they come down on. */
+    private static final List<Runnable> THROWING = new ArrayList<>();
+    /** Saving and deleting the files, one after another, away from the server's ticks. */
+    private static CompletableFuture<Void> files = CompletableFuture.completedFuture(null);
+
+    /** Everything about the drop that stays the same, and who still has to land where (sorted by chunk). */
+    private record Plan(
+        ResourceKey<net.minecraft.world.level.Level> world, String blockTag, String owner, boolean fresh, long drop, Slots slots, double[] xs, double[] zs, int[] who
+    ) {
+    }
+
+    /**
+     * The NPCs of a drop, by number: the Pearl Drop's own, then copies of them for "fill every spot" (made when
+     * they're needed: a hundred thousand of them don't have to exist at once).
+     */
+    record Slots(List<PearlDropBlockEntity.NpcSlot> own, int[] numbers, int size, int linked) {
+        PearlDropBlockEntity.NpcSlot get(int i) {
+            if (i < this.own.size()) {
+                return this.own.get(i);
+            }
+            int k = i - this.own.size();
+            PearlDropBlockEntity.NpcSlot from = this.own.get(k % this.own.size());
+            return new PearlDropBlockEntity.NpcSlot(UUID.nameUUIDFromBytes((from.id() + "#" + k).getBytes()), from.name());
+        }
+
+        /** The name its pearl and NPC carry: its own (which picks its skin too), or "NPC" with its number. */
+        String nameTag(int i) {
+            String name = this.get(i).name();
+            return name.isEmpty() ? "NPC " + (i < this.numbers.length ? this.numbers[i] : this.linked + i - this.numbers.length + 1) + "|default" : name + "|skin";
+        }
+    }
+
+    private final Plan plan;
+    private final long startsAt;
+    /** It was cut off by a restart or crash: some of the next ones may be there already. */
+    private final boolean resumed;
+    private final int total;
+    private int next;
+    /** The chunks being loaded, in the order they're needed: where each one's NPCs end, and when it was asked for. */
+    private final ArrayDeque<Part> loading = new ArrayDeque<>();
+    private int asked;
+    private int missed;
+    private int waitedForWorld;
+    private boolean cancelled;
+
+    private static final class Part {
+        final ChunkPos chunk;
+        final int end;
+        final int since;
+        Set<UUID> there;
+
+        Part(ChunkPos chunk, int end, int since) {
+            this.chunk = chunk;
+            this.end = end;
+            this.since = since;
+        }
+    }
+
+    private BigDrop(Plan plan, int startsAt, boolean resumed, int total) {
+        this.plan = plan;
+        this.startsAt = startsAt;
+        this.resumed = resumed;
+        this.total = total;
+    }
+
+    /** Loads this class while the mod starts: ticket types can't be added later. */
+    static void init() {
+    }
+
+    static boolean landing() {
+        return !LANDING.isEmpty();
+    }
+
+    /** Lands these (places and NPC numbers in the same order) once the pearls are down. */
+    static void start(
+        ServerLevel level, String blockTag, String owner, boolean fresh, long drop, Slots slots, double[] xs, double[] zs, int[] who, double cx, double cz, int total
+    ) {
+        int n = xs.length;
+        // by chunk, the nearest to the middle first
+        Map<Long, List<Integer>> chunks = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            chunks.computeIfAbsent(ChunkPos.pack((int) Math.floor(xs[i]) >> 4, (int) Math.floor(zs[i]) >> 4), c -> new ArrayList<>()).add(i);
+        }
+        int[] order = chunks.entrySet().stream()
+            .sorted(Comparator.comparingDouble(c -> Math.hypot(ChunkPos.getX(c.getKey()) * 16.0 + 8.0 - cx, ChunkPos.getZ(c.getKey()) * 16.0 + 8.0 - cz)))
+            .flatMapToInt(c -> c.getValue().stream().mapToInt(i -> i)).toArray();
+        double[] x = new double[n];
+        double[] z = new double[n];
+        int[] w = new int[n];
+        for (int i = 0; i < n; i++) {
+            x[i] = xs[order[i]];
+            z[i] = zs[order[i]];
+            w[i] = who[order[i]];
+        }
+        BigDrop big = new BigDrop(new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, x, z, w), level.getServer().getTickCount() + WAIT, false, total);
+        LANDING.add(big);
+        big.save(level.getServer(), 0);
+    }
+
+    /** Runs this (on the server thread) once the terrain around the middle of a drop is there, right away if it is already. */
+    static void whenLoaded(ServerLevel level, double cx, double cz, double radius, Runnable then) {
+        ChunkPos middle = new ChunkPos((int) Math.floor(cx) >> 4, (int) Math.floor(cz) >> 4);
+        // at least as far as the stream comes from
+        int around = (int) Math.ceil(Math.max(radius + 8.0, 64.0) / 16.0);
+        THROWING.add(then);
+        level.getChunkSource().addTicketAndLoadWithRadius(TICKET, middle, around).handleAsync((done, error) -> {
+            level.getChunkSource().removeTicketWithRadius(TICKET, middle, around);
+            if (THROWING.remove(then)) {
+                then.run();
+            }
+            return null;
+        }, level.getServer());
+    }
+
+    /** The server stops: pearls waiting for their terrain are thrown now (waiting for it after all). */
+    static void throwWaiting() {
+        List<Runnable> waiting = List.copyOf(THROWING);
+        THROWING.clear();
+        waiting.forEach(Runnable::run);
+    }
+
+    /** Stops this block's drops that are still landing (null: every one). Returns how many NPCs don't come. */
+    static int cancel(MinecraftServer server, String blockTag) {
+        int left = 0;
+        for (BigDrop d : LANDING) {
+            if (!d.cancelled && (blockTag == null || blockTag.equals(d.plan.blockTag))) {
+                d.cancelled = true;
+                left += d.plan.xs.length - d.next;
+            }
+        }
+        return left;
+    }
+
+    /** Lands as many as fit before this time (System.nanoTime). */
+    static void tick(MinecraftServer server, long until) {
+        LANDING.removeIf(d -> {
+            boolean done;
+            try {
+                done = d.cancelled || d.land(server, until);
+            } catch (RuntimeException e) {
+                SolsMod.LOGGER.error("A big pearl drop stopped", e);
+                done = true;
+            }
+            if (done) {
+                ServerLevel level = server.getLevel(d.plan.world);
+                if (level != null) {
+                    d.letGo(level);
+                }
+                d.delete(server);
+            }
+            return done;
+        });
+    }
+
+    private boolean land(MinecraftServer server, long until) {
+        if (server.getTickCount() < this.startsAt) {
+            return false;
+        }
+        ServerLevel level = server.getLevel(this.plan.world);
+        if (level == null) {
+            return ++this.waitedForWorld > WORLD_TIMEOUT; // its sub server was deleted
+        }
+        String before = SubSettings.enter(level);
+        try {
+            PearlDropBlockEntity block = null;
+            boolean looked = false;
+            int first = this.next;
+            while (this.next - first < A_TICK) {
+                this.loadAhead(level, server.getTickCount());
+                Part part = this.loading.peek();
+                if (part == null) {
+                    this.tell(server, true);
+                    return true;
+                }
+                LevelChunk chunk = level.getChunkSource().getChunkNow(part.chunk.x(), part.chunk.z());
+                if (chunk == null || this.resumed && !level.areEntitiesLoaded(part.chunk.pack())) {
+                    if (server.getTickCount() - part.since > CHUNK_TIMEOUT) {
+                        SolsMod.LOGGER.warn("Pearl drop: chunk {} didn't load, {} NPCs skipped", part.chunk, part.end - this.next);
+                        this.missed += part.end - this.next;
+                        this.next = part.end;
+                        this.finish(level, part);
+                        continue;
+                    }
+                    break; // still loading: carry on next tick
+                }
+                if (!looked) {
+                    block = PearlDrop.blockFromTag(level, this.plan.blockTag) instanceof PearlDropBlockEntity be ? be : null;
+                    looked = true;
+                }
+                if (this.resumed && part.there == null) {
+                    part.there = this.alreadyThere(level, part.chunk);
+                }
+                while (this.next < part.end) {
+                    if (System.nanoTime() >= until) {
+                        this.tell(server, false);
+                        return false;
+                    }
+                    this.landOne(level, block, part, this.next++);
+                }
+                this.finish(level, part);
+            }
+            this.tell(server, false);
+            return false;
+        } finally {
+            SubSettings.restore(before);
+        }
+    }
+
+    private void loadAhead(ServerLevel level, int tick) {
+        while (this.loading.size() < LOADING && this.asked < this.plan.xs.length) {
+            int from = this.asked;
+            int cx = (int) Math.floor(this.plan.xs[from]) >> 4;
+            int cz = (int) Math.floor(this.plan.zs[from]) >> 4;
+            int end = from;
+            while (end < this.plan.xs.length && (int) Math.floor(this.plan.xs[end]) >> 4 == cx && (int) Math.floor(this.plan.zs[end]) >> 4 == cz) {
+                end++;
+            }
+            ChunkPos chunk = new ChunkPos(cx, cz);
+            level.getChunkSource().addTicketWithRadius(TICKET, chunk, 0);
+            this.loading.add(new Part(chunk, end, tick));
+            this.asked = end;
+        }
+    }
+
+    private void finish(ServerLevel level, Part part) {
+        this.loading.remove(part);
+        level.getChunkSource().removeTicketWithRadius(TICKET, part.chunk, 0);
+    }
+
+    private void letGo(ServerLevel level) {
+        for (Part part : this.loading) {
+            level.getChunkSource().removeTicketWithRadius(TICKET, part.chunk, 0);
+        }
+        this.loading.clear();
+    }
+
+    private void landOne(ServerLevel level, PearlDropBlockEntity block, Part part, int i) {
+        int who = this.plan.who[i];
+        UUID id = this.plan.slots.get(who).id();
+        if (part.there != null && part.there.contains(id)) {
+            return;
+        }
+        net.minecraft.world.phys.Vec3 at = PearlDrop.landingFrom(level, this.plan.xs[i], this.plan.zs[i]);
+        if (at == null) {
+            this.missed++; // nothing to land on (the void)
+            return;
+        }
+        Mannequin npc = PearlDrop.spawnNpc(
+            level, at, id.toString(), this.plan.slots.nameTag(who), this.plan.blockTag, block, this.plan.fresh,
+            List.of(PearlDrop.NPC_OWNER_PREFIX + this.plan.owner, NpcDrops.DROP_PREFIX + this.plan.drop)
+        );
+        npc.setOnGround(true);
+        if (i % SOUND_EVERY == 0) {
+            level.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
+        }
+    }
+
+    /** The NPCs of this drop that landed in this chunk before the restart. */
+    private Set<UUID> alreadyThere(ServerLevel level, ChunkPos chunk) {
+        Set<UUID> there = new HashSet<>();
+        String mine = NpcDrops.DROP_PREFIX + this.plan.drop;
+        AABB box = new AABB(chunk.getMinBlockX(), level.getMinY() - 64.0, chunk.getMinBlockZ(), chunk.getMaxBlockX() + 1.0, level.getMaxY() + 64.0, chunk.getMaxBlockZ() + 1.0);
+        for (Mannequin m : level.getEntities(EntityTypes.MANNEQUIN, box, m -> true)) {
+            if (m.entityTags().contains(mine)) {
+                for (String t : m.entityTags()) {
+                    if (t.startsWith(PearlDrop.NPC_PREFIX)) {
+                        there.add(UUID.fromString(t.substring(PearlDrop.NPC_PREFIX.length())));
+                    }
+                }
+            }
+        }
+        return there;
+    }
+
+    /** Keeps whoever threw it up to date, above their hotbar. */
+    private void tell(MinecraftServer server, boolean done) {
+        if (!done && server.getTickCount() % 20 != 0) {
+            return;
+        }
+        ServerPlayer owner = server.getPlayerList().getPlayer(UUID.fromString(this.plan.owner));
+        if (owner != null) {
+            int landed = this.total - (this.plan.xs.length - this.next) - this.missed;
+            owner.sendOverlayMessage(Component.literal(
+                    done ? String.format("%,d landed", landed) + (this.missed > 0 ? String.format(", %,d had nowhere to land", this.missed) : "")
+                        : String.format("Landing: %,d of %,d", landed, this.total))
+                .withStyle(ChatFormatting.LIGHT_PURPLE));
+        }
+    }
+
+    // ------------------------------------------------------------------ over a restart
+
+    private static Path folder(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve("solsmod").resolve("pearl_drops");
+    }
+
+    private Path file(MinecraftServer server) {
+        return folder(server).resolve(this.plan.drop + ".dat");
+    }
+
+    /** Writes down who still has to land from here on, in the background. */
+    private void save(MinecraftServer server, int from) {
+        Path file = this.file(server);
+        Plan p = this.plan;
+        int total = this.total;
+        int missed = this.missed;
+        files = files.thenRunAsync(() -> {
+            try {
+                Files.createDirectories(file.getParent());
+                Path half = file.resolveSibling(file.getFileName() + ".tmp");
+                NbtIo.writeCompressed(write(p, from, total, missed), half);
+                Files.move(half, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException | RuntimeException e) {
+                SolsMod.LOGGER.error("Couldn't save a pearl drop: a restart now would lose the NPCs still landing", e);
+            }
+        }, Util.ioPool());
+    }
+
+    private void delete(MinecraftServer server) {
+        Path file = this.file(server);
+        files = files.thenRunAsync(() -> {
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException e) {
+                SolsMod.LOGGER.error("Couldn't delete a finished pearl drop", e);
+            }
+        }, Util.ioPool());
+    }
+
+    private static CompoundTag write(Plan p, int from, int total, int missed) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("world", p.world.identifier().toString());
+        tag.putString("block", p.blockTag);
+        tag.putString("owner", p.owner);
+        tag.putBoolean("fresh", p.fresh);
+        tag.putLong("drop", p.drop);
+        tag.putInt("total", total);
+        tag.putInt("missed", missed);
+        int n = p.xs.length - from;
+        // hundredths of a block: pearls that share a block stand a little apart
+        int[] xs = new int[n];
+        int[] zs = new int[n];
+        for (int i = 0; i < n; i++) {
+            xs[i] = (int) Math.floor(p.xs[from + i] * 100.0);
+            zs[i] = (int) Math.floor(p.zs[from + i] * 100.0);
+        }
+        tag.putIntArray("x", xs);
+        tag.putIntArray("z", zs);
+        tag.putIntArray("who", Arrays.copyOfRange(p.who, from, p.who.length));
+        long[] ids = new long[p.slots.own.size() * 2];
+        ListTag names = new ListTag();
+        for (int i = 0; i < p.slots.own.size(); i++) {
+            PearlDropBlockEntity.NpcSlot slot = p.slots.own.get(i);
+            ids[i * 2] = slot.id().getMostSignificantBits();
+            ids[i * 2 + 1] = slot.id().getLeastSignificantBits();
+            names.add(StringTag.valueOf(slot.name()));
+        }
+        tag.putLongArray("npc_ids", ids);
+        tag.put("npc_names", names);
+        tag.putIntArray("npc_numbers", p.slots.numbers);
+        tag.putInt("npcs", p.slots.size);
+        tag.putInt("linked", p.slots.linked);
+        return tag;
+    }
+
+    private static BigDrop read(CompoundTag tag) {
+        int[] xs = tag.getIntArray("x").orElseThrow();
+        int[] zs = tag.getIntArray("z").orElseThrow();
+        long[] ids = tag.getLongArray("npc_ids").orElseThrow();
+        ListTag names = tag.getListOrEmpty("npc_names");
+        List<PearlDropBlockEntity.NpcSlot> own = new ArrayList<>();
+        for (int i = 0; i < names.size(); i++) {
+            own.add(new PearlDropBlockEntity.NpcSlot(new UUID(ids[i * 2], ids[i * 2 + 1]), names.getStringOr(i, "")));
+        }
+        Slots slots = new Slots(own, tag.getIntArray("npc_numbers").orElseThrow(), tag.getIntOr("npcs", 0), tag.getIntOr("linked", 0));
+        Plan plan = new Plan(
+            ResourceKey.create(Registries.DIMENSION, Identifier.parse(tag.getStringOr("world", ""))), tag.getStringOr("block", ""), tag.getStringOr("owner", ""),
+            tag.getBooleanOr("fresh", false), tag.getLongOr("drop", 0L), slots, Arrays.stream(xs).mapToDouble(v -> v / 100.0 + 0.005).toArray(),
+            Arrays.stream(zs).mapToDouble(v -> v / 100.0 + 0.005).toArray(), tag.getIntArray("who").orElseThrow()
+        );
+        BigDrop big = new BigDrop(plan, 0, true, tag.getIntOr("total", xs.length));
+        big.missed = tag.getIntOr("missed", 0);
+        return big;
+    }
+
+    /** The server started: drops that a restart or crash cut off land the rest. */
+    static void carryOn(MinecraftServer server) {
+        if (!Files.isDirectory(folder(server))) {
+            return;
+        }
+        try (Stream<Path> saved = Files.list(folder(server))) {
+            for (Path file : saved.filter(f -> f.toString().endsWith(".dat")).sorted().toList()) {
+                try {
+                    LANDING.add(read(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap())));
+                } catch (IOException | RuntimeException e) {
+                    SolsMod.LOGGER.error("Couldn't read the pearl drop {}, it's left out", file, e);
+                    Files.move(file, file.resolveSibling(file.getFileName() + ".broken"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        } catch (IOException e) {
+            SolsMod.LOGGER.error("Couldn't read the pearl drops that were still landing", e);
+        }
+    }
+
+    /** The server stops: writes down what's left, and waits for it. */
+    static void stop(MinecraftServer server) {
+        for (BigDrop d : LANDING) {
+            ServerLevel level = server.getLevel(d.plan.world);
+            if (level != null) {
+                d.letGo(level);
+            }
+            if (d.cancelled) {
+                d.delete(server);
+            } else {
+                d.save(server, d.next);
+            }
+        }
+        LANDING.clear();
+        files.join();
+    }
+}

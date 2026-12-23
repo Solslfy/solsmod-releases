@@ -92,6 +92,7 @@ public class OrbitalStrikeConfig {
     private boolean pearlDropRodCount = true;
     private boolean pearlDropFreshNpcs = false;
     private boolean npcTabList = false;
+    private int npcViewLimit = 2000;
     private boolean clearLava = true;
     private boolean foxKeepSwords = true;
     private String npcBehavior = "idle";
@@ -156,6 +157,7 @@ public class OrbitalStrikeConfig {
                     this.pearlDropRodCount = data.pearl_drop_rod_count;
                     this.pearlDropFreshNpcs = data.pearl_drop_fresh_npcs;
                     this.npcTabList = data.npc_tab_list;
+                    this.npcViewLimit = Math.max(100, Math.min(20000, data.npc_view_limit));
                     this.clearLava = data.clear_lava;
                     this.foxKeepSwords = data.fox_keep_swords;
                     this.npcBehavior = List.of("idle", "walk", "fight", "chungie", "wedge", "life").contains(data.npc_behavior) ? data.npc_behavior : "idle";
@@ -272,6 +274,7 @@ public class OrbitalStrikeConfig {
             data.pearl_drop_rod_count = this.pearlDropRodCount;
             data.pearl_drop_fresh_npcs = this.pearlDropFreshNpcs;
             data.npc_tab_list = this.npcTabList;
+            data.npc_view_limit = this.npcViewLimit;
             data.clear_lava = this.clearLava;
             data.fox_keep_swords = this.foxKeepSwords;
             data.npc_behavior = this.npcBehavior;
@@ -386,6 +389,7 @@ public class OrbitalStrikeConfig {
         this.pearlDropRodCount = true;
         this.pearlDropFreshNpcs = false;
         this.npcTabList = false;
+        this.npcViewLimit = 2000;
         this.clearLava = true;
         this.foxKeepSwords = true;
         this.npcBehavior = "idle";
@@ -649,6 +653,15 @@ public class OrbitalStrikeConfig {
 
     public void setFoxKeepSwords(boolean on) {
         this.foxKeepSwords = on;
+    }
+
+    /** With a big crowd of NPCs, how many (the nearest) each player is sent. */
+    public int getNpcViewLimit() {
+        return this.npcViewLimit;
+    }
+
+    public void setNpcViewLimit(int n) {
+        this.npcViewLimit = n;
     }
 
     public boolean isNpcTabList() {
@@ -972,6 +985,7 @@ public class OrbitalStrikeConfig {
         public boolean pearl_drop_rod_count = true;
         public boolean pearl_drop_fresh_npcs = false;
         public boolean npc_tab_list = false;
+        public int npc_view_limit = 2000;
         public boolean clear_lava = true;
         public boolean fox_keep_swords = true;
         public String npc_behavior = "idle";

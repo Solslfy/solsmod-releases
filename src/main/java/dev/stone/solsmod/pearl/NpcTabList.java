@@ -29,6 +29,8 @@ import net.minecraft.world.level.GameType;
  * skin's face, a believable ping). Entries come and go with the NPCs and are sent to players who join later too.
  */
 public final class NpcTabList {
+    /** The Tab list only has room for 80 names, and thousands more freeze players' games. */
+    private static final int MOST = 500;
     /** NPC entity id -> its tab entry (with its own id, so it never clashes with the entity). */
     private static final Map<UUID, Entry> SHOWN = new HashMap<>();
 
@@ -67,7 +69,7 @@ public final class NpcTabList {
         });
         List<Entry> added = new ArrayList<>();
         for (Mannequin m : now.values()) {
-            if (!SHOWN.containsKey(m.getUUID())) {
+            if (SHOWN.size() < MOST && !SHOWN.containsKey(m.getUUID())) {
                 Entry e = entryFor(m);
                 SHOWN.put(m.getUUID(), e);
                 added.add(e);

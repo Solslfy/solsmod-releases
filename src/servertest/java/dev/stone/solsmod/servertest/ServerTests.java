@@ -33,6 +33,7 @@ public final class ServerTests implements ModInitializer {
         PearlDropLandTest.register(TESTS);
         SubSettingsTest.register(TESTS);
         PearlDropTest.register(TESTS);
+        PearlDropBigTest.register(TESTS);
         DeathBanTest.register(TESTS);
         PearlDropRemoveTest.register(TESTS);
         HopperBlinkTest.register(TESTS);

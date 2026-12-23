@@ -92,6 +92,10 @@ public final class NpcBrain {
     private static final double WANDER_RADIUS = 8.0;
     private static final double SIGHT = 16.0;
     private static final Map<LivingEntity, NpcBrain.State> NPCS = new WeakHashMap<>();
+    /** The NPCs this tick is about: all of them, or in a crowd the ones that aren't resting. */
+    private static Map<LivingEntity, NpcBrain.State> NOW = NPCS;
+    /** Everyone in NPCS who isn't a Pearl Drop NPC (the assistant). */
+    private static final Set<LivingEntity> TRACKED = java.util.Collections.newSetFromMap(new WeakHashMap<>());
     private static final Map<LivingEntity, Integer> ATTACKERS = new HashMap<>();
     private static final int PATH_BUDGET = 12;
     private static int pathBudget;
@@ -330,10 +334,12 @@ public final class NpcBrain {
         s.home = e.position();
         s.owner = owner;
         NPCS.put(e, s);
+        TRACKED.add(e);
     }
 
     public static void untrack(LivingEntity e) {
         NPCS.remove(e);
+        TRACKED.remove(e);
     }
 
     public static void register() {
@@ -344,6 +350,7 @@ public final class NpcBrain {
                 s.idleTicks = level.getRandom().nextInt(60);
                 s.owner = ownerOf(m);
                 NPCS.put(m, s);
+                NpcDrops.loaded(level.getServer(), m);
             }
         });
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
@@ -352,6 +359,17 @@ public final class NpcBrain {
             }
         });
         ServerTickEvents.END_LEVEL_TICK.register(NpcBrain::tick);
+    }
+
+    /** How many NPCs are loaded, in every world. */
+    static int loaded() {
+        return NPCS.size();
+    }
+
+    /** Whether this NPC is mining, building or fighting, or still has blocks of its own to clear away. */
+    static boolean hasWork(Mannequin m) {
+        NpcBrain.State s = NPCS.get(m);
+        return s != null && (s.job != null || s.build != null || s.target != null || !s.pillars.isEmpty());
     }
 
     private static void tick(ServerLevel level) {
@@ -367,21 +385,40 @@ public final class NpcBrain {
         pathBudget = 12;
         NpcPath.nodesLeft = 5000;
         ATTACKERS.clear();
-
-        for (NpcBrain.State st : NPCS.values()) {
-            if (st.target != null && st.target.isAlive()) {
-                ATTACKERS.merge(st.target, 1, Integer::sum);
-            }
-        }
-
         String mode = OrbitalStrikeWemmbuMod.getConfig().getNpcBehavior();
         boolean shields = OrbitalStrikeWemmbuMod.getConfig().isNpcSmartShield();
-        if (!NPCS.isEmpty() && (!mode.equals("idle") || shields || Assistant.enabled())) {
+        NpcCrowd.setBusy(level, !mode.equals("idle") || shields);
+        // in a crowd the resting ones are left alone: only those that ticked just now, and players' assistants
+        NOW = NPCS;
+        if (NpcCrowd.on()) {
+            Map<LivingEntity, NpcBrain.State> awake = new LinkedHashMap<>();
+            for (LivingEntity e : NpcCrowd.takeAwake(level)) {
+                NpcBrain.State st = NPCS.get(e);
+                if (st != null) {
+                    awake.put(e, st);
+                }
+            }
+            for (LivingEntity e : TRACKED) {
+                NpcBrain.State st = NPCS.get(e);
+                if (st != null) {
+                    awake.put(e, st);
+                }
+            }
+            NOW = awake;
+        }
+
+        if (!NOW.isEmpty() && (!mode.equals("idle") || shields || Assistant.enabled())) {
+            for (NpcBrain.State st : NOW.values()) {
+                if (st.target != null && st.target.isAlive()) {
+                    ATTACKERS.merge(st.target, 1, Integer::sum);
+                }
+            }
+
             Map<UUID, List<LivingEntity>> formation = new HashMap<>();
             SLOT.clear();
             GROUP.clear();
 
-            for (Entry<LivingEntity, NpcBrain.State> e : NPCS.entrySet()) {
+            for (Entry<LivingEntity, NpcBrain.State> e : NOW.entrySet()) {
                 LivingEntity m = e.getKey();
                 if (m instanceof Mannequin && m.level() == level && m.isAlive() && !m.isRemoved() && e.getValue().owner != null) {
                     formation.computeIfAbsent(e.getValue().owner, kx -> new ArrayList<>()).add(m);
@@ -398,7 +435,7 @@ public final class NpcBrain {
             });
             crowd(level);
             updateFields(level);
-            Entry<LivingEntity, NpcBrain.State>[] all = NPCS.entrySet().toArray(new Entry[0]);
+            Entry<LivingEntity, NpcBrain.State>[] all = NOW.entrySet().toArray(new Entry[0]);
             int start = all.length == 0 ? 0 : Math.floorMod(level.getGameTime() * 7L, all.length);
 
             for (int k = 0; k < all.length; k++) {
@@ -550,7 +587,7 @@ public final class NpcBrain {
                 }
             }
 
-            for (Entry<LivingEntity, NpcBrain.State> ex : NPCS.entrySet()) {
+            for (Entry<LivingEntity, NpcBrain.State> ex : NOW.entrySet()) {
                 LivingEntity npc = ex.getKey();
                 if (npc instanceof Mannequin && npc.level() == level && npc.isAlive() && npc.tickCount % 2 == 0) {
                     openDoors(level, npc);
@@ -746,7 +783,7 @@ public final class NpcBrain {
     private static void updateFields(ServerLevel level) {
         Set<UUID> owners = new HashSet<>();
 
-        for (NpcBrain.State st : NPCS.values()) {
+        for (NpcBrain.State st : NOW.values()) {
             if (st.owner != null) {
                 owners.add(st.owner);
             }
@@ -807,7 +844,7 @@ public final class NpcBrain {
         if ((level.getGameTime() & 1L) == 0L) {
             Map<Long, List<LivingEntity>> grid = new HashMap<>();
 
-            for (LivingEntity n : NPCS.keySet()) {
+            for (LivingEntity n : NOW.keySet()) {
                 if (n instanceof Mannequin && n.level() == level && n.isAlive()) {
                     grid.computeIfAbsent(BlockPos.asLong(Mth.floor(n.getX()), Mth.floor(n.getY()), Mth.floor(n.getZ())), kx -> new ArrayList<>()).add(n);
                 }
@@ -1587,6 +1624,9 @@ public final class NpcBrain {
                 NpcBrain.State st = ex.getValue();
                 if (n < limit) {
                     st.build = plan;
+                    if (ex.getKey() instanceof NpcCrowd.Member npc) {
+                        npc.solsmod$happened();
+                    }
                     n++;
                 } else if (st.build == plan) {
                     if (st.task != null) {
@@ -2217,6 +2257,9 @@ public final class NpcBrain {
 
             NpcBrain.State s = NPCS.get(m);
             s.job = job;
+            if (m instanceof NpcCrowd.Member npc) {
+                npc.solsmod$happened();
+            }
             s.jobTarget = null;
             s.target = null;
             s.path = null;
