@@ -111,7 +111,8 @@ public class SorterHopperBlock extends HopperBlock {
 
     public static void filter(ServerPlayer player, BlockPos pos, int action, int value) {
         ServerLevel level = player.level();
-        if (player.mayBuild() && player.isWithinBlockInteractionRange(pos, 2.0) && level.getBlockEntity(pos) instanceof SorterHopperBlockEntity be) {
+        if (player.mayBuild() && !dev.stone.solsmod.sub.SubServers.interactBlocked(player, level, pos)
+            && player.isWithinBlockInteractionRange(pos, 2.0) && level.getBlockEntity(pos) instanceof SorterHopperBlockEntity be) {
             if (action == 0) {
                 Item item = BuiltInRegistries.ITEM.byId(value);
                 if (item == null || item == Items.AIR) {

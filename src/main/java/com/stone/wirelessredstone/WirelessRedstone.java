@@ -81,7 +81,8 @@ public class WirelessRedstone implements ModInitializer {
     private static void handleConfigure(ConfigurePayload payload, ServerPlayer player) {
         ServerLevel level = player.level();
         BlockPos pos = payload.pos();
-        if (player.mayBuild() && player.isWithinBlockInteractionRange(pos, 2.0) && level.getBlockEntity(pos) instanceof WirelessRedstoneBlockEntity be) {
+        if (player.mayBuild() && !dev.stone.solsmod.sub.SubServers.interactBlocked(player, level, pos)
+            && player.isWithinBlockInteractionRange(pos, 2.0) && level.getBlockEntity(pos) instanceof WirelessRedstoneBlockEntity be) {
             FrequencyData var8 = FrequencyData.get(level.getServer());
             BlockState state = level.getBlockState(pos);
             switch (payload.action()) {

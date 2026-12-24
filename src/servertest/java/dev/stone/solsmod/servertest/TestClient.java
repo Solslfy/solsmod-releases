@@ -293,6 +293,11 @@ public final class TestClient {
         this.conn.send(new ServerboundCustomPayloadPacket(ask));
     }
 
+    /** Sends one of Solsmod's own packets, like a client with the mod (or a changed one) would. */
+    public void send(CustomPacketPayload payload) {
+        this.conn.send(new ServerboundCustomPayloadPacket(payload));
+    }
+
     public synchronized void selectSlot(int slot) {
         this.slot = slot;
         sendSlot();
@@ -344,6 +349,14 @@ public final class TestClient {
         }
         this.conn.send(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
             new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false), ++this.sequence));
+    }
+
+    /** Left-clicks a block until it's broken. In creative the first click does it. */
+    public synchronized void dig(BlockPos pos, Direction face) {
+        this.conn.send(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, face, ++this.sequence));
+        if (!this.creative) {
+            this.conn.send(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, pos, face, ++this.sequence));
+        }
     }
 
     /** Goes to a spot in steps of a tenth of a block, like walking there: stops where the server doesn't allow it. */
