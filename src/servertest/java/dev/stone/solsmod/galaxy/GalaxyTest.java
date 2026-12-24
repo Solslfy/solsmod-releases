@@ -39,6 +39,7 @@ public final class GalaxyTest {
         tests.put("galaxy: guns", t -> new GalaxyTest(t).guns());
         tests.put("galaxy: ships", t -> new GalaxyTest(t).ships());
         tests.put("galaxy: shield and friends", t -> new GalaxyTest(t).shield());
+        tests.put("galaxy: ops change shields", t -> new GalaxyTest(t).opShield());
         tests.put("galaxy: invasion", t -> new GalaxyTest(t).invasion());
         tests.put("galaxy: invasion that fails", t -> new GalaxyTest(t).failedInvasion());
         tests.put("galaxy: planet cracker", t -> new GalaxyTest(t).cracker());
@@ -511,6 +512,75 @@ public final class GalaxyTest {
         this.t.waitFor("the shield to be off", () -> !this.g.shielded(pa));
         this.a.command("galaxy rename Test Rock");
         this.t.waitFor("the new name", () -> pa.name.equals("Test Rock"));
+    }
+
+    /** What GalA and GalB have left of their shields, in minutes. */
+    private String shields() {
+        return this.t.fromServer(() -> (this.civ(this.a).shield + 1199) / 1200 + " " + (this.civ(this.b).shield + 1199) / 1200);
+    }
+
+    private void opShield() {
+        this.in(this.a, this.b);
+        Planet pa = this.t.fromServer(() -> this.home(this.a));
+        String ops = "solsmod-sub galaxy " + NAME + " ";
+        this.t.onServer(() -> {
+            this.g.protection = 120;
+            this.civ(this.a).shield = this.civ(this.b).shield = 90 * 1200; // both played 30 minutes
+            this.civ(this.a).shieldFull = this.civ(this.b).shieldFull = 120 * 1200;
+        });
+        // only ops can
+        this.b.command(ops + "shield GalA off");
+        this.b.command(ops + "protection 0");
+        sleep(500);
+        check(this.shields().equals("90 90") && this.t.fromServer(() -> this.g.protection) == 120, "a player who isn't op changed shields: " + this.shields());
+        // one player, whatever the case of the name; asking doesn't change it
+        this.t.command(ops + "shield GalA");
+        check(this.shields().equals("90 90"), "asking changed a shield");
+        this.t.command(ops + "shield gala off");
+        check(this.shields().equals("0 90"), "after turning GalA's off: " + this.shields());
+        check(this.t.fromServer(() -> Invasion.refuse(this.g, this.p(this.b), pa)) == null, "GalA still can't be invaded");
+        this.t.waitFor("GalA to hear about it", () -> this.a.wasTold("An op turned off your planet's shield"));
+        this.t.onServer(() -> SubServers.teleportTo(this.p(this.b), this.g.level(), this.g.standOn(pa), 0, 0));
+        sleep(1500);
+        check(this.t.fromServer(() -> this.g.planetAt(this.p(this.b).position())) == pa, "GalB was kept off a planet whose shield is off");
+        // names, amounts and galaxies that aren't there change nothing
+        this.t.command(ops + "shield Nobody off");
+        this.t.command(ops + "shield GalA 0");
+        this.t.command(ops + "shield GalB -5");
+        this.t.command("solsmod-sub galaxy nosuch shield GalB off");
+        check(this.shields().equals("0 90"), "a wrong command changed shields: " + this.shields());
+        // everyone's time: minus what they played, and a shield that's gone stays gone
+        this.t.command(ops + "protection 60");
+        check(this.shields().equals("0 30"), "after protection 60: " + this.shields());
+        this.t.command(ops + "protection 60");
+        check(this.shields().equals("0 30"), "after protection 60 again: " + this.shields());
+        this.t.command(ops + "protection 200");
+        check(this.shields().equals("0 170"), "after protection 200: " + this.shields());
+        // someone's own time isn't changed by that, also after a restart
+        this.t.command(ops + "shield GalA 45");
+        check(this.shields().equals("45 170"), "after giving GalA 45 minutes: " + this.shields());
+        this.t.onServer(() -> {
+            Civ own = Civ.load(this.civ(this.a).save(), 120 * 1200);
+            Civ normal = Civ.load(this.civ(this.b).save(), 120 * 1200);
+            check(own.shieldFull == 0 && own.shield == this.civ(this.a).shield && normal.shieldFull == 200 * 1200, "shields aren't saved right");
+            net.minecraft.nbt.CompoundTag old = this.civ(this.b).save();
+            old.remove("shield_full");
+            old.putInt("shield", 100 * 1200);
+            check(Civ.load(old, 120 * 1200).shieldFull == 120 * 1200 && Civ.load(old, 30 * 1200).shieldFull == 100 * 1200, "shields from older saves aren't read right");
+        });
+        this.t.command(ops + "protection 20");
+        check(this.shields().equals("45 0"), "after protection 20: " + this.shields());
+        this.t.waitFor("GalB to hear about it", () -> this.b.wasTold("An op turned off your planet's shield"));
+        // not in the middle of an attack
+        this.t.command(ops + "shield GalA off");
+        Invasion i = this.attack(pa);
+        this.t.command(ops + "shield GalA 45");
+        check(this.shields().equals("0 0"), "GalA got a shield in the middle of an attack");
+        this.t.onServer(() -> {
+            i.hide();
+            this.g.invasions.remove(i);
+        });
+        this.t.command(ops + "protection 120");
     }
 
     /** B puts an invasion beacon on A's planet. */

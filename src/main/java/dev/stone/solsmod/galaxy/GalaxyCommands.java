@@ -136,27 +136,75 @@ public final class GalaxyCommands {
     public static LiteralArgumentBuilder<CommandSourceStack> ops() {
         return Commands.literal("galaxy").then(Commands.argument("name", StringArgumentType.word())
             .suggests((c, b) -> SharedSuggestionProvider.suggest(Galaxy.all().stream().map(g -> g.name), b))
-            .executes(c -> op(c, g -> {
-            }))
+            .executes(c -> op(c, g -> ""))
+            .then(Commands.literal("shield").then(Commands.argument("player", StringArgumentType.word())
+                .suggests((c, b) -> {
+                    Galaxy g = Galaxy.named(StringArgumentType.getString(c, "name"));
+                    return SharedSuggestionProvider.suggest(g == null ? List.<String>of() : g.civs().stream().map(x -> x.name).toList(), b);
+                })
+                .executes(c -> shield(c, -1))
+                .then(Commands.literal("off").executes(c -> shield(c, 0)))
+                .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 10080))
+                    .executes(c -> shield(c, IntegerArgumentType.getInteger(c, "minutes"))))))
             .then(Commands.literal("protection").then(Commands.argument("minutes", IntegerArgumentType.integer(0, 10080))
-                .executes(c -> op(c, g -> g.protection = IntegerArgumentType.getInteger(c, "minutes")))))
+                .executes(c -> op(c, g -> g.protect(IntegerArgumentType.getInteger(c, "minutes"))))))
             .then(Commands.literal("offlineraids")
-                .then(Commands.literal("on").executes(c -> op(c, g -> g.offlineRaids = true)))
-                .then(Commands.literal("off").executes(c -> op(c, g -> g.offlineRaids = false)))));
+                .then(Commands.literal("on").executes(c -> op(c, g -> offlineRaids(g, true))))
+                .then(Commands.literal("off").executes(c -> op(c, g -> offlineRaids(g, false))))));
     }
 
-    private static int op(CommandContext<CommandSourceStack> c, java.util.function.Consumer<Galaxy> change) {
+    private static String offlineRaids(Galaxy g, boolean on) {
+        g.offlineRaids = on;
+        g.changed();
+        return "";
+    }
+
+    /** The galaxy the command names, or null (and it says so). */
+    private static Galaxy named(CommandContext<CommandSourceStack> c) {
         String name = StringArgumentType.getString(c, "name");
         Galaxy g = Galaxy.named(name);
         if (g == null) {
             c.getSource().sendFailure(Component.literal("There's no galaxy called " + name + ". Make one with /solsmod-sub create " + name + " galaxy"));
+        }
+        return g;
+    }
+
+    /** Someone's shield: how long it lasts (minutes -1), off (0) or this many minutes of playing from now. */
+    private static int shield(CommandContext<CommandSourceStack> c, int minutes) {
+        Galaxy g = named(c);
+        if (g == null) {
             return 0;
         }
-        change.accept(g);
-        g.changed();
+        String who = StringArgumentType.getString(c, "player");
+        Civ civ = g.civs().stream().filter(x -> x.name.equalsIgnoreCase(who)).findFirst().orElse(null);
+        Planet home = civ == null ? null : g.home(civ);
+        String no = civ == null ? who + " has never been in " + g.name
+            : home == null ? civ.name + " has no planet right now: they get a new one, with a new shield, when they're back in " + g.name
+            : minutes == 0 && civ.shield <= 0 ? civ.name + " has no shield"
+            : minutes > 0 && g.invasionOf(home) != null ? home.name + " is under attack right now: try again when that's over" : null;
+        if (no != null) {
+            c.getSource().sendFailure(Component.literal(no));
+            return 0;
+        }
+        if (minutes >= 0) {
+            g.setShield(civ, minutes);
+        }
+        String text = minutes == 0 ? civ.name + "'s shield is off: anyone can land on " + home.name + " and invade it now"
+            : civ.shield > 0 ? civ.name + "'s shield lasts " + Galaxy.minutes(civ.shield) + " of playing from now" : civ.name + " has no shield";
+        c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
+        return 1;
+    }
+
+    /** Changes something (and says what else there is to say about it), then shows the galaxy's settings. */
+    private static int op(CommandContext<CommandSourceStack> c, java.util.function.Function<Galaxy, String> change) {
+        Galaxy g = named(c);
+        if (g == null) {
+            return 0;
+        }
+        String more = change.apply(g);
         long planets = g.planets().stream().filter(p -> !p.destroyed).count();
-        String text = name + ": " + g.civs().size() + " players, " + planets + " planets, " + g.invasions.size() + " attacks going on. New players are shielded for "
-            + g.protection + " minutes of playing (protection <minutes>). Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off).";
+        String text = g.name + ": " + g.civs().size() + " players, " + planets + " planets, " + g.invasions.size() + " attacks going on. New players are shielded for "
+            + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|<minutes>)." + more + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off).";
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
         return 1;
     }

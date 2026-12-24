@@ -16,6 +16,8 @@ final class Civ {
     int home = -1;
     /** Ticks of playing left in which nobody can land on or invade their home. */
     int shield;
+    /** How much playing the shield was for when they got it (in ticks), or 0 when an op gave them their own time. */
+    int shieldFull;
     /** They lost everything while they were away or dead: they start over as soon as they're back. */
     boolean startOver;
     /** Players who can visit through the shield and whom the turrets leave alone. */
@@ -39,6 +41,7 @@ final class Civ {
         t.putInt("age", this.age.ordinal());
         t.putInt("home", this.home);
         t.putInt("shield", this.shield);
+        t.putInt("shield_full", this.shieldFull);
         t.putBoolean("start_over", this.startOver);
         t.putInt("course", this.course);
         ListTag list = new ListTag();
@@ -50,7 +53,8 @@ final class Civ {
         return t;
     }
 
-    static Civ load(CompoundTag t) {
+    /** protection: the galaxy's shield time in ticks, for people saved before their own was. */
+    static Civ load(CompoundTag t, int protection) {
         UUID id = Galaxy.uuid(t.getStringOr("id", ""));
         if (id == null) {
             return null;
@@ -59,6 +63,7 @@ final class Civ {
         c.age = Age.of(t.getIntOr("age", 0));
         c.home = t.getIntOr("home", -1);
         c.shield = t.getIntOr("shield", 0);
+        c.shieldFull = t.getIntOr("shield_full", Math.max(c.shield, protection));
         c.startOver = t.getBooleanOr("start_over", false);
         c.course = t.getIntOr("course", -1);
         ListTag list = t.getListOrEmpty("friends");
