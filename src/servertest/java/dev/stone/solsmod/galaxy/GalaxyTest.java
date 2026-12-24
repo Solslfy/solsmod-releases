@@ -3,16 +3,25 @@ package dev.stone.solsmod.galaxy;
 import static dev.stone.solsmod.servertest.ServerTests.check;
 import static dev.stone.solsmod.servertest.ServerTests.sleep;
 
+import com.stone.wirelessredstone.WirelessRedstone;
+import com.stone.wirelessredstone.WirelessRedstoneBlockEntity;
+import com.stone.wirelessredstone.network.ConfigurePayload;
 import dev.stone.solsmod.SolsMod;
 import dev.stone.solsmod.copycat.CopycatPanelBlock;
+import dev.stone.solsmod.sensor.BlockSensorBlock;
+import dev.stone.solsmod.sensor.BlockSensorBlockEntity;
+import dev.stone.solsmod.sensor.SensorPayloads;
 import dev.stone.solsmod.servertest.ServerTests;
 import dev.stone.solsmod.servertest.TestClient;
+import dev.stone.solsmod.sorter.SorterHopperBlockEntity;
+import dev.stone.solsmod.sorter.SorterPayloads;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -44,6 +53,7 @@ public final class GalaxyTest {
         tests.put("galaxy: invasion that fails", t -> new GalaxyTest(t).failedInvasion());
         tests.put("galaxy: planet cracker", t -> new GalaxyTest(t).cracker());
         tests.put("galaxy: station and shield can't be touched", t -> new GalaxyTest(t).untouchable());
+        tests.put("galaxy: a shield covers sorter hoppers, sensors and wireless redstone", t -> new GalaxyTest(t).shieldedSettings());
         tests.put("galaxy: two in a ship", t -> new GalaxyTest(t).crew());
         tests.put("galaxy: logging in without a lobby", t -> new GalaxyTest(t).noLobby());
         tests.put("galaxy: server crash after joining", t -> new GalaxyTest(t).crash());
@@ -781,6 +791,74 @@ public final class GalaxyTest {
             Arms.explode(this.g.level(), this.p(this.a), Vec3.atCenterOf(pb.spawn().above(20)), 1, false);
             check(this.civ(this.a).shield == 0, "an attacker kept their shield");
         });
+    }
+
+    /** On a platform over GalB's shielded planet: GalA can't change what a block is set to, GalB can. */
+    private void shieldedSettings() {
+        this.in(this.a, this.b);
+        this.clearRigs();
+        ServerLevel level = this.g.level();
+        Planet pb = this.t.fromServer(() -> this.home(this.b));
+        BlockPos sorter = new BlockPos(pb.x(), 200, pb.z());
+        BlockPos sensor = sorter.east();
+        BlockPos wireless = sorter.west();
+        Iterable<BlockPos> platform = BlockPos.betweenClosed(sorter.offset(-2, -1, -3), sorter.offset(2, -1, 1));
+        this.t.onServer(() -> {
+            this.civ(this.b).shield = 72000;
+            this.civ(this.b).friends.clear();
+            platform.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState()));
+            level.setBlockAndUpdate(sorter, SolsMod.SORTER_HOPPER.defaultBlockState());
+            level.setBlockAndUpdate(sensor, SolsMod.BLOCK_SENSOR.defaultBlockState());
+            level.setBlockAndUpdate(wireless, WirelessRedstone.WIRELESS_BLOCK.defaultBlockState());
+        });
+        try {
+            String before = this.t.fromServer(() -> settings(level, sorter, sensor, wireless));
+            this.useAll(this.a, sorter, sensor, wireless);
+            sleep(1000);
+            check(this.a.menu() == 0, "the list of a sorter hopper on a shielded planet can be opened");
+            String after = this.t.fromServer(() -> settings(level, sorter, sensor, wireless));
+            check(after.equals(before), "settings of blocks on a shielded planet can be changed: " + before + " became " + after);
+            // the planet's owner, with the very same clicks and packets
+            this.useAll(this.b, sorter, sensor, wireless);
+            this.t.waitFor("the owner to open the sorter's list", () -> this.b.menu() != 0);
+            this.t.waitFor("the owner to change every setting", () -> {
+                String[] was = before.split(", ");
+                String[] now = settings(level, sorter, sensor, wireless).split(", ");
+                return java.util.stream.IntStream.range(0, was.length).noneMatch(i -> was[i].equals(now[i]));
+            });
+        } finally {
+            this.t.onServer(() -> {
+                List.of(sorter, sensor, wireless).forEach(pos -> level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState()));
+                platform.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState()));
+                this.civ(this.b).shield = 0;
+            });
+        }
+    }
+
+    /** Sneak and right-click the sorter with an item, and the packets the screens of all three send. */
+    private void useAll(TestClient c, BlockPos sorter, BlockPos sensor, BlockPos wireless) {
+        this.t.onServer(() -> {
+            ServerPlayer p = this.p(c);
+            p.getInventory().clearContent();
+            p.getInventory().setItem(p.getInventory().getSelectedSlot(), new ItemStack(Items.STICK));
+            SubServers.teleportTo(p, this.g.level(), Vec3.atBottomCenterOf(sorter.offset(0, 0, -2)), 0, 0);
+        });
+        this.ready(c);
+        c.keys(new Input(false, false, false, false, false, true, false));
+        this.t.waitFor(c.name + " to sneak", () -> this.p(c).isSecondaryUseActive());
+        c.send(new SorterPayloads.Filter(sorter, 0, BuiltInRegistries.ITEM.getId(Items.DIAMOND)));
+        c.send(new SensorPayloads.SetDir(sensor, this.t.fromServer(() -> this.g.level().getBlockState(sensor).getValue(BlockSensorBlock.FACING).getOpposite().get3DDataValue())));
+        c.send(new SensorPayloads.Filter(sensor, 4, BuiltInRegistries.BLOCK.getId(Blocks.STONE)));
+        c.send(new ConfigurePayload(wireless, 0, 4321));
+        c.useOn(sorter, false);
+        c.keys(Input.EMPTY);
+    }
+
+    private static String settings(ServerLevel level, BlockPos sorter, BlockPos sensor, BlockPos wireless) {
+        return "sorter list " + ((SorterHopperBlockEntity) level.getBlockEntity(sorter)).filter().size()
+            + ", sensor side " + level.getBlockState(sensor).getValue(BlockSensorBlock.FACING)
+            + ", sensor blocks " + ((BlockSensorBlockEntity) level.getBlockEntity(sensor)).blocks().size()
+            + ", frequency " + ((WirelessRedstoneBlockEntity) level.getBlockEntity(wireless)).getFrequency();
     }
 
     /** The pilot leaves a ship in space: the passenger flies on. Both leave as when the server stops: the ship is kept. */

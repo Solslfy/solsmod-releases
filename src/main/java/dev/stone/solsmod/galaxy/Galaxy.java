@@ -36,6 +36,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -373,6 +374,12 @@ public final class Galaxy {
     boolean keepsOut(ServerPlayer p, BlockPos pos) {
         Planet planet = this.cellPlanet(pos.getX(), pos.getZ());
         return planet != null && !planet.destroyed && this.shielded(planet) && !this.welcome(planet, p);
+    }
+
+    /** The same for any player in any world: false where there's no galaxy. */
+    public static boolean shieldBlocks(Player player, Level level, BlockPos pos) {
+        Galaxy g = of(level);
+        return g != null && player instanceof ServerPlayer p && g.keepsOut(p, pos);
     }
 
     Invasion invasionOf(Planet p) {

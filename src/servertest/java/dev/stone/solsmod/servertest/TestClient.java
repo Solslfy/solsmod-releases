@@ -293,6 +293,11 @@ public final class TestClient {
         this.conn.send(new ServerboundCustomPayloadPacket(ask));
     }
 
+    /** Sends one of Solsmod's own packets, like a client with the mod (or a changed one) would. */
+    public void send(CustomPacketPayload payload) {
+        this.conn.send(new ServerboundCustomPayloadPacket(payload));
+    }
+
     public synchronized void selectSlot(int slot) {
         this.slot = slot;
         sendSlot();
