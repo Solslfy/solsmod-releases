@@ -358,6 +358,9 @@ public class SolsMod implements ModInitializer {
     private static final java.util.Set<String> VANILLA_COMMANDS = new java.util.HashSet<>();
     /** Descriptions for commands that aren't in HELP (keyed by command name). */
     private static final java.util.Map<String, String> MORE_HELP = java.util.Map.ofEntries(
+        java.util.Map.entry("agent", "Talk to your code agent: /agent opens it, /agent <message> sends it something. It answers in your chat"),
+        java.util.Map.entry("agent-new", "Give your code agent a new task: /agent-new <task>"),
+        java.util.Map.entry("agent-stop", "Stop what your code agent is doing"),
         java.util.Map.entry("lobby", "Go back to the lobby from a sub server"),
         java.util.Map.entry("os", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-world-export", "Save this world as a file you can import as a sub server (/solsmod-sub import <name>)"),
@@ -559,10 +562,6 @@ public class SolsMod implements ModInitializer {
         CreativeModeTabEvents.modifyOutputEvent(BUILDING_TAB).register(output -> ImmovableGlass.ITEMS.values().forEach(output::accept));
         PearlDrop.register();
         ServerTickEvents.END_SERVER_TICK.register(server -> CopycatPanelBlockEntity.processLegacyFixes());
-        PlayerBlockBreakEvents.BEFORE
-            .register(
-                (level, player, pos, state, be) -> !(state.getBlock() instanceof CopycatPanelBlock) || !CopycatPanelBlock.breakOne(level, pos, state, player)
-            );
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (!source.is(DamageTypeTags.IS_FALL)) {
                 return true;
@@ -627,6 +626,11 @@ public class SolsMod implements ModInitializer {
         SoundRange.register();
         dev.stone.solsmod.sub.SubServers.register();
         dev.stone.solsmod.galaxy.GalaxyEvents.registerClicks();
+        // after every protection above (lobby, build lock, spawn, planet shields): this one breaks the side itself
+        PlayerBlockBreakEvents.BEFORE
+            .register(
+                (level, player, pos, state, be) -> !(state.getBlock() instanceof CopycatPanelBlock) || !CopycatPanelBlock.breakOne(level, pos, state, player)
+            );
         dev.stone.solsmod.sub.Ranks.register();
         dev.stone.solsmod.sub.KillStick.register(KILL_STICK);
         CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("op_blocks")))
@@ -649,6 +653,7 @@ public class SolsMod implements ModInitializer {
                 }
             );
         Assistant.register();
+        dev.stone.solsmod.agent.CodeAgent.register();
         SolsLog.init();
         LOGGER.info("Solsmod loaded");
         // last: let players without Solsmod join dedicated servers (Polymer)

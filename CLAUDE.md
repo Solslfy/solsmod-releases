@@ -22,7 +22,8 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `/tpa`, backups, disguise, world export/import, per-sub settings), `pearl/` (Pearl Drop, NPCs),
   `copycat/`, `sorter/` (sorter hopper), `autodropper/`, `sensor/`, `glass/`, `guardian/`, `pulse/`,
   `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions),
-  `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players).
+  `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players),
+  `agent/` (`/agent`: the owner talks to their code agent from the game, only the account Solslfy).
 - `dev/stone/eventdetector/`: Event Detector. `com/stone/wirelessredstone/`: Wireless Redstone.
 - `com/zack858/orbitalstrikewemmbu/`: Orbital Strike, and **`OrbitalStrikeConfig`**, which holds
   every server setting (`config/carpetfix.json`; field, `ConfigData` key, `load`, `save`,
@@ -45,7 +46,8 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   state and its own settings file (`world/solsmod/subservers/settings/<name>.json`). `getConfig()` returns
   the settings of the sub server in context: wrap code that runs outside a level tick or packet in
   `SubSettings.enter(level)` / `restore(before)`. The lobby is protected (no break/place/damage/hunger
-  for non-builders).
+  for non-builders). A `PlayerBlockBreakEvents.BEFORE` listener that changes blocks itself (copycat panels lose one side)
+  must be registered after `SubServers.register()` and `GalaxyEvents.registerClicks()`, or it skips every protection.
 - **Big crowds** (`pearl/NpcCrowd`, `pearl/BigDrop`): a drop of over 1,000 throws 600 pearls and lands everyone else a
   few at a time (saved in `world/solsmod/pearl_drops/` until it's done). Players near those see pearls too (`PearlRain`), which are
   only on their screens, never in the world. With over 500 NPCs loaded, the ones that only
@@ -70,6 +72,11 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved
   and survive a restart or crash.
+- **Code agent** (`agent/`): `/agent`, `/agent-new` and `/agent-stop` talk to SolsBot's code agent website
+  (`/api/agent/...`, the same calls its page makes). Its access code lets whoever has it use the code agent, so it's only
+  typed in a window (never a command or chat), saved in `config/solsmod-agent.json`, and never logged. Only the account
+  Solslfy, by UUID, can use any of it, and `CodeAgent.isOwner` also refuses commands run in their name (`/execute as`,
+  signs, the assistant). Keep it that way for anything new there.
 
 ## Rules
 

@@ -48,7 +48,7 @@ final class CopycatPanelTest {
         return c;
     }
 
-    private static BlockState panel(Direction... sides) {
+    static BlockState panel(Direction... sides) {
         BlockState state = SolsMod.COPYCAT_PANEL.defaultBlockState().setValue(CopycatPanelBlock.SIDE.get(Direction.DOWN), false);
         for (Direction d : sides) {
             state = state.setValue(CopycatPanelBlock.SIDE.get(d), true).setValue(CopycatPanelBlock.COPIED.get(d), true);
@@ -56,7 +56,7 @@ final class CopycatPanelTest {
         return state;
     }
 
-    private static void place(ServerLevel level, BlockPos pos, BlockState state) {
+    static void place(ServerLevel level, BlockPos pos, BlockState state) {
         level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
         if (level.getBlockEntity(pos) instanceof CopycatPanelBlockEntity be) {
             for (Direction d : Direction.values()) {
