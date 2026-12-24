@@ -113,6 +113,7 @@ final class GalaxyMenu extends ChestMenu {
         about.add(Component.empty());
         about.add(Gear.line("Lose your last planet and you start over.", ChatFormatting.DARK_GRAY));
         about.add(Gear.line("Conquer others and you live on there.", ChatFormatting.DARK_GRAY));
+        about.add(Gear.line("/galaxy giveup resets your planet and you start over.", ChatFormatting.DARK_GRAY));
         this.box.setItem(CIV, named(new ItemStack(Items.RECOVERY_COMPASS), c.name + "'s civilization", ChatFormatting.GOLD, about, false));
         this.box.setItem(MAP, named(new ItemStack(Items.SPYGLASS), "Galaxy map", ChatFormatting.GOLD, List.of(
             Gear.line("Every planet and who owns it.", ChatFormatting.GRAY), Gear.line("Click to open", ChatFormatting.YELLOW)), false));

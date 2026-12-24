@@ -71,7 +71,19 @@ public final class GalaxyCommands {
             }))))
             .then(Commands.literal("giveup")
                 .executes(c -> here(c, (p, g, civ) -> {
-                    Galaxy.say(p, "Stranded? This kills you, so you drop what you carry and wake up at home. Type /galaxy giveup confirm", ChatFormatting.YELLOW);
+                    String no = g.cantGiveUp(p, civ);
+                    if (no != null) {
+                        Galaxy.say(p, no, ChatFormatting.RED);
+                        return 0;
+                    }
+                    Galaxy.say(p, "Start over? " + g.home(civ).name + " is made new again. Everything you built there, everything you carry, your ender chest, experience and age are gone for good. Type /galaxy giveup confirm", ChatFormatting.RED);
+                    Galaxy.say(p, "Only stranded? /galaxy stuck gets you home and your planet stays as it is", ChatFormatting.YELLOW);
+                    return 1;
+                }))
+                .then(Commands.literal("confirm").executes(c -> here(c, (p, g, civ) -> g.giveUp(p, civ) ? 1 : 0))))
+            .then(Commands.literal("stuck")
+                .executes(c -> here(c, (p, g, civ) -> {
+                    Galaxy.say(p, "Stranded? This kills you, so you drop what you carry and wake up at home. Your planet stays as it is. Type /galaxy stuck confirm", ChatFormatting.YELLOW);
                     return 1;
                 }))
                 .then(Commands.literal("confirm").executes(c -> here(c, (p, g, civ) -> {

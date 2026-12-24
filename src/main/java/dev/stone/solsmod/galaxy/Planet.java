@@ -40,7 +40,7 @@ final class Planet {
     int grownSaved = Integer.MAX_VALUE;
     /** It started to grow before this start of the server, so some of the new land may be there already. */
     boolean resumed;
-    /** While it grows: its shape before, and the column of the current chunk that's next. */
+    /** While it grows: its shape before, and the column of the current chunk that's next (also while it's reset). */
     PlanetShape before;
     int column;
     /** Its Shield Generator, or null: nobody can bomb, invade or crack the planet while it stands. */
@@ -55,6 +55,9 @@ final class Planet {
     int blown = Integer.MAX_VALUE;
     /** The same, but only counting what the world has saved too: after a crash the rest is blown up again. */
     int blownSaved = Integer.MAX_VALUE;
+    /** Its owner gave up: how far making it like new again is, in chunks (each comes by twice), and the same counting only what the world has saved. */
+    int reset = Integer.MAX_VALUE;
+    int resetSaved = Integer.MAX_VALUE;
     private volatile PlanetShape shape;
 
     Planet(int id, int cellX, int cellZ, long seed, PlanetType type, int radius, int old, String name) {
@@ -75,6 +78,25 @@ final class Planet {
         PlanetType type = types[r.nextInt(types.length)];
         String name = FIRST[r.nextInt(FIRST.length)] + LAST[r.nextInt(LAST.length)] + "-" + id;
         return new Planet(id, cellX, cellZ, seed, type, RADII[0], 0, name);
+    }
+
+    /** The same planet as on its first day, for the owner it has now. Its chunks still have to be made like that (`Galaxy.resetMore`). */
+    Planet again() {
+        Planet p = new Planet(this.id, this.cellX, this.cellZ, this.seed, this.type, RADII[0], 0, this.name);
+        p.owner = this.owner;
+        p.reset = 0;
+        p.resetSaved = 0;
+        return p;
+    }
+
+    /** In the part of space that's made again when it's reset (all the way up and down), whatever size it has now. */
+    boolean around(Vec3 at) {
+        double reach = (Galaxy.RESET_AROUND + 1) * 16;
+        return Math.abs(at.x - this.x()) <= reach && Math.abs(at.z - this.z()) <= reach;
+    }
+
+    boolean resetting() {
+        return this.reset != Integer.MAX_VALUE;
     }
 
     int x() {
@@ -198,6 +220,7 @@ final class Planet {
         }
         t.putBoolean("destroyed", this.destroyed);
         t.putInt("blown", this.blownSaved);
+        t.putInt("reset", this.resetSaved);
         return t;
     }
 
@@ -214,6 +237,8 @@ final class Planet {
         p.destroyed = t.getBooleanOr("destroyed", false);
         p.blown = t.getIntOr("blown", Integer.MAX_VALUE);
         p.blownSaved = p.blown;
+        p.reset = t.getIntOr("reset", Integer.MAX_VALUE);
+        p.resetSaved = p.reset;
         return p;
     }
 }

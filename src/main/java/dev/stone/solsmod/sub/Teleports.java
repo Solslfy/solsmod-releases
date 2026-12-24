@@ -264,7 +264,7 @@ public final class Teleports {
         String g = SubServers.groupOf(p.level());
         if (dev.stone.solsmod.galaxy.Galaxy.is(p.level())) {
             if (!dev.stone.solsmod.galaxy.Galaxy.onHomePlanet(p)) {
-                c.getSource().sendFailure(Component.literal("/spawn only works on your home planet here: fly there (or /galaxy giveup when you're stranded)"));
+                c.getSource().sendFailure(Component.literal("/spawn only works on your home planet here: fly there (or /galaxy stuck when you're stranded)"));
                 return 0;
             }
             warmup(p, "to the middle of your planet", () -> dev.stone.solsmod.galaxy.Galaxy.goHome(p));

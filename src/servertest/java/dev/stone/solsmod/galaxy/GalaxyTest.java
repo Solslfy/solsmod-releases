@@ -49,6 +49,8 @@ public final class GalaxyTest {
         tests.put("galaxy: starter house", t -> new GalaxyTest(t).house());
         tests.put("galaxy: a planet grows", t -> new GalaxyTest(t).grows());
         tests.put("galaxy: a small planet from before grows", t -> new GalaxyTest(t).oldGrows());
+        tests.put("galaxy: giving up resets the planet", t -> new GalaxyTest(t).givesUp());
+        tests.put("galaxy: giving up, a restart halfway and when it isn't possible", t -> new GalaxyTest(t).givesUpHalfway());
         tests.put("galaxy: visitors and helpers", t -> new GalaxyTest(t).visitors());
         tests.put("galaxy: ops go to any planet", t -> new GalaxyTest(t).moderator());
         tests.put("galaxy: the last three ages", t -> new GalaxyTest(t).lastAges());
@@ -613,9 +615,206 @@ public final class GalaxyTest {
         });
     }
 
+    /** The starter house's chest on this planet, or null when it's gone. */
+    private net.minecraft.world.Container starterChest(Planet p) {
+        for (BlockPos pos : BlockPos.betweenClosed(p.spawn().offset(6, -6, -6), p.spawn().offset(20, 12, 6))) {
+            if (this.g.level().getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity c) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private void waitStarted(TestClient c) {
+        this.t.waitFor(c.name + " to start over on their reset planet", () -> !this.civ(c).startOver && this.home(c) != null && this.p(c).isAlive());
+    }
+
+    /** /galaxy giveup: everything they built and had is gone, and their planet is the one of their first day again. */
+    private void givesUp() throws Exception {
+        TestClient fresh = this.t.join("GalQuit");
+        this.in(fresh, this.a);
+        Planet was = this.t.fromServer(() -> this.home(fresh));
+        this.pay(fresh, was.growCost());
+        fresh.command("galaxy grow");
+        this.t.waitFor("it to grow", () -> was.radius == Planet.RADII[1]);
+        this.waitGrown(was);
+        BlockPos top = this.t.fromServer(was::spawn);
+        BlockPos rim = new BlockPos(was.x() + 70, 120, was.z());
+        BlockPos sky = new BlockPos(was.x() + 40, 250, was.z() + 90);
+        Planet second = this.t.fromServer(() -> {
+            ServerLevel level = this.g.level();
+            for (BlockPos pos : List.of(top.above(6), rim, sky)) {
+                level.setBlockAndUpdate(pos, Blocks.GOLD_BLOCK.defaultBlockState());
+            }
+            for (int y = 1; y < 30; y++) {
+                level.setBlockAndUpdate(top.offset(-5, -y, -5), Blocks.AIR.defaultBlockState());
+            }
+            level.setBlockAndUpdate(top.offset(-4, 3, 4), Blocks.CHEST.defaultBlockState());
+            ((net.minecraft.world.Container) level.getBlockEntity(top.offset(-4, 3, 4))).setItem(0, new ItemStack(Items.DIAMOND, 32));
+            level.setBlockAndUpdate(top.offset(-9, 8, -9), Blocks.WATER.defaultBlockState());
+            this.starterChest(was).clearContent();
+            Entity cart = EntityTypes.CHEST_MINECART.create(level, EntitySpawnReason.COMMAND);
+            cart.snapTo(top.getX() - 8.5, top.getY() + 2, top.getZ() + 0.5, 0, 0);
+            level.addFreshEntity(cart);
+            Rig.place(level, RigType.DRILL, Vec3.atBottomCenterOf(top.offset(3, 1, -8)), 0, fresh.uuid(), null);
+            Rig.place(level, RigType.FIGHTER, Vec3.atBottomCenterOf(top.offset(-14, 6, 8)), 0, this.a.uuid(), null);
+            // out where the biggest planet reaches, but the new one doesn't
+            BlockPos far = new BlockPos(was.x() - 71, was.shape().top(-71, 0) + 1, was.z());
+            level.setBlockAndUpdate(far.below(), Blocks.STONE.defaultBlockState());
+            Rig.place(level, RigType.TANK, Vec3.atBottomCenterOf(far), 0, this.a.uuid(), null);
+            level.setBlockAndUpdate(top.offset(0, 0, 0).offset(100, 20, 0), Blocks.GOLD_BLOCK.defaultBlockState());
+            Planet other = new Planet(9002, 12, 12, 4243L, PlanetType.FOREST, Planet.RADII[0], 0, "Second Rock");
+            this.g.add(other);
+            other.owner = fresh.uuid();
+            this.civ(fresh).age = Age.INDUSTRIAL;
+            this.civ(fresh).friends.add(this.a.uuid());
+            this.p(fresh).getInventory().setItem(9, new ItemStack(Items.DIAMOND, 7));
+            this.p(fresh).getEnderChestInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
+            SubServers.teleportTo(this.p(this.a), level, Vec3.atBottomCenterOf(top.offset(100, 21, 0)), 0, 0); // on a platform outside the new planet's sky
+            return other;
+        });
+        sleep(500);
+        // it asks first
+        fresh.command("galaxy giveup");
+        sleep(500);
+        check(this.t.fromServer(() -> this.home(fresh) == was && this.p(fresh).isAlive() && this.count(fresh, s -> s.is(Items.DIAMOND)) == 7), "it happened without confirming");
+        long from = System.currentTimeMillis();
+        fresh.command("galaxy giveup confirm");
+        this.t.waitFor("GalQuit to give up", () -> this.civ(fresh).startOver);
+        this.t.onServer(() -> this.p(fresh).getInventory().add(new ItemStack(Items.APPLE, 3))); // a friend gives them something
+        this.waitStarted(fresh);
+        System.out.println("SOLSTEST resetting a planet took " + (System.currentTimeMillis() - from) + " ms");
+        sleep(500);
+        Planet p = this.t.fromServer(() -> this.home(fresh));
+        check(p.id == was.id && p.x() == was.x() && p.z() == was.z() && p.name.equals(was.name) && p.radius == Planet.RADII[0], "they're on another planet: " + p.name + ", " + p.radius);
+        this.t.onServer(() -> {
+            ServerLevel level = this.g.level();
+            Map<String, Integer> wrong = new java.util.TreeMap<>();
+            int reach = 130;
+            for (int cx = p.x() - reach >> 4; cx <= p.x() + reach >> 4; cx++) {
+                for (int cz = p.z() - reach >> 4; cz <= p.z() + reach >> 4; cz++) {
+                    this.differs(p, cx, cz, List.of(p.shape())).forEach((kind, count) -> wrong.merge(kind, count, Integer::sum));
+                }
+            }
+            check(total(wrong) < 20, total(wrong) + " blocks aren't like on a new planet: " + wrong);
+            check(level.getBlockState(sky).isAir(), "a block high above the planet is still there");
+            check(level.getFluidState(top.offset(-9, 8, -9)).isEmpty() && level.getFluidState(top.offset(-9, 7, -9)).isEmpty(), "their water is still there");
+            check(this.starterChest(p) != null && this.starterChest(p).countItem(Items.BREAD) == 16, "the starter house's chest isn't filled again");
+            check(level.getBiome(new BlockPos(p.x() + 96, 120, p.z())).is(GalaxyGenerator.SPACE), "its sky is still as big as before");
+            net.minecraft.world.phys.AABB all = new net.minecraft.world.phys.AABB(p.x() - 100, 0, p.z() - 100, p.x() + 100, 300, p.z() + 100);
+            check(level.getEntitiesOfClass(net.minecraft.world.entity.vehicle.minecart.MinecartChest.class, all).isEmpty(), "a chest minecart is still there");
+            check(!level.getEntitiesOfClass(net.minecraft.world.entity.animal.Animal.class, all).isEmpty(), "there are no animals");
+            check(this.rig(RigType.DRILL) == null, "their drill is still there");
+            Rig parked = this.rig(RigType.FIGHTER);
+            check(parked != null && !level.getBlockState(BlockPos.containing(parked.middle())).isSuffocating(level, BlockPos.containing(parked.middle())), "GalA's ship is gone or stuck");
+            Rig tank = this.rig(RigType.TANK);
+            check(tank != null && this.g.planetAt(tank.position()) == p && !level.getBlockState(BlockPos.containing(tank.position()).below()).isAir(), "GalA's tank " + (tank == null ? "is gone" : "is at " + tank.position()));
+            check(level.getBlockState(top.offset(100, 20, 0)).isAir(), "a platform next to the planet is still there");
+            check(this.g.planetAt(this.p(this.a).position()) == this.home(this.a) && this.p(this.a).isAlive(), "GalA wasn't sent home but is at " + this.p(this.a).position());
+            check(this.g.planetAt(this.p(fresh).position()) == p && this.g.shielded(p), "they aren't on their planet, with a new shield");
+            check(fresh.uuid().equals(second.owner), "they lost their other planet");
+            check(this.civ(fresh).age == Age.BASIC && this.p(fresh).getEnderChestInventory().isEmpty(), "they kept their age or ender chest");
+        });
+        check(this.count(fresh, s -> s.is(Items.DIAMOND)) == 0 && this.count(fresh, Galaxy::isGuide) == 1 && this.count(fresh, s -> s.is(Items.APPLE)) == 3, "after starting over they have " + this.items(fresh));
+        check(!this.file(fresh).contains("id:\"minecraft:diamond\"") && this.file(fresh).contains("solsmod_galaxy_guide"), "a crash now would undo starting over");
+        this.clearRigs();
+        this.t.onServer(() -> second.owner = null);
+        this.t.leave(fresh);
+    }
+
+    private void givesUpHalfway() {
+        TestClient fresh = this.t.join("GalQuitB");
+        this.in(fresh, this.a);
+        this.clearRigs();
+        Planet was = this.t.fromServer(() -> this.home(fresh));
+        // not in the middle of an attack, on their planet or by them
+        for (boolean own : new boolean[]{false, true}) {
+            this.t.onServer(() -> Invasion.start(this.g, this.p(own ? fresh : this.a), own ? this.home(this.a) : was, true, this.p(fresh).position()));
+            fresh.command("galaxy giveup confirm");
+            sleep(500);
+            this.t.onServer(() -> {
+                check(this.home(fresh) == was && !this.civ(fresh).startOver, own ? "they gave up while attacking someone" : "they gave up a planet that's under attack");
+                for (Invasion i : List.copyOf(this.g.invasions)) {
+                    i.hide();
+                    this.g.invasions.remove(i);
+                }
+            });
+        }
+        // only stranded: home again, and nothing on the planet changes
+        BlockPos gold = this.t.fromServer(was::spawn).above(6);
+        this.t.onServer(() -> {
+            this.g.level().setBlockAndUpdate(gold, Blocks.GOLD_BLOCK.defaultBlockState());
+            this.p(fresh).teleportTo(was.x() + 199.5, 120, was.z() + 0.5);
+        });
+        fresh.command("galaxy stuck");
+        sleep(300);
+        check(this.t.fromServer(() -> this.p(fresh).isAlive()), "stuck didn't ask first");
+        fresh.command("galaxy stuck confirm");
+        this.t.waitFor("GalQuitB to die", () -> this.p(fresh).isDeadOrDying());
+        fresh.respawn();
+        this.t.waitFor("GalQuitB to be home", () -> this.p(fresh).isAlive() && this.g.planetAt(this.p(fresh).position()) == was);
+        check(this.t.fromServer(() -> this.home(fresh) == was && this.g.level().getBlockState(gold).is(Blocks.GOLD_BLOCK)), "getting home changed the planet");
+        // they give up in their ship and leave right away; nobody gets onto the planet meanwhile
+        this.t.onServer(() -> {
+            Rig ship = Rig.place(this.g.level(), RigType.FIGHTER, this.p(fresh).position().add(0, 30, 0), 0, fresh.uuid(), null);
+            this.p(fresh).startRiding(ship.root, true, false);
+        });
+        fresh.command("galaxy giveup confirm");
+        this.t.waitFor("GalQuitB to give up", () -> this.civ(fresh).startOver);
+        Planet p = this.t.fromServer(() -> this.g.planet(was.id));
+        sleep(1000);
+        check(this.t.fromServer(() -> p.resetting() && this.p(fresh).position().distanceTo(Galaxy.station()) < 16 && this.rig(RigType.FIGHTER) == null), "they don't wait on the station, without their ship");
+        fresh.command("galaxy giveup confirm"); // again
+        sleep(200);
+        check(this.t.fromServer(() -> this.g.planet(was.id) == p), "it started again from the beginning");
+        this.t.onServer(() -> SubServers.toLobby(this.p(fresh)));
+        this.t.onServer(() -> {
+            this.civ(fresh).friends.add(this.a.uuid());
+            this.p(this.a).teleportTo(p.x() + 0.5, 150, p.z() + 0.5);
+        });
+        sleep(500);
+        this.t.onServer(() -> {
+            check(this.g.planetAt(this.p(this.a).position()) != p, "a friend can be on a planet that's being reset");
+            check(Invasion.refuse(this.g, this.p(this.a), p) != null, "it can be attacked while it's reset");
+            check(p.resetSaved != Integer.MAX_VALUE && Planet.load(p.save()).reset == p.resetSaved, "a restart now would leave it half done");
+            this.g.level().noSave = true; // a backup starts
+        });
+        try {
+            this.t.waitFor("every chunk to be done", () -> p.reset == Galaxy.RESET_CHUNKS);
+            sleep(500);
+            check(this.t.fromServer(p::resetting), "it's done although it isn't on the disk");
+        } finally {
+            this.t.onServer(() -> this.g.level().noSave = false);
+        }
+        this.t.waitFor("the planet to be done", () -> !p.resetting());
+        check(this.t.fromServer(() -> p.resetSaved == Integer.MAX_VALUE && this.civ(fresh).startOver && this.g.shielded(p) && this.g.level().getBlockState(gold).isAir()), "it isn't kept safe for them until they're back");
+        this.t.onServer(() -> this.p(this.a).teleportTo(p.x() + 0.5, 150, p.z() + 0.5));
+        this.t.waitFor("GalA to be sent home", () -> this.g.planetAt(this.p(this.a).position()) == this.home(this.a));
+        check(this.t.fromServer(() -> { Civ read = Civ.load(this.civ(fresh).save(), 0); return read.startOver && read.again == p.id && !read.wiped; }), "a restart would forget which planet is theirs");
+        // a restart halfway: it goes on from what was saved, and they wait for it when they come back
+        this.t.onServer(() -> {
+            this.g.level().setBlockAndUpdate(gold, Blocks.GOLD_BLOCK.defaultBlockState());
+            p.reset = Galaxy.RESET_CHUNKS / 4 - 40;
+            p.resetSaved = p.reset;
+            SubServers.join(this.p(fresh), NAME);
+        });
+        sleep(300);
+        check(this.t.fromServer(() -> this.civ(fresh).startOver && this.p(fresh).position().distanceTo(Galaxy.station()) < 16), "they're let onto a planet that isn't done");
+        this.waitStarted(fresh);
+        check(this.t.fromServer(() -> this.home(fresh) == p && this.g.planetAt(this.p(fresh).position()) == p && this.g.level().getBlockState(gold).isAir()), "it wasn't finished after the restart");
+        // a normal player again: what they build stays, also when the world is saved
+        this.t.onServer(() -> {
+            this.g.level().setBlockAndUpdate(gold, Blocks.GOLD_BLOCK.defaultBlockState());
+            this.g.server.saveEverything(true, false, false);
+        });
+        sleep(1000);
+        check(this.t.fromServer(() -> this.g.level().getBlockState(gold).is(Blocks.GOLD_BLOCK) && !p.resetting()), "what they built afterwards was taken away");
+        this.t.leave(fresh);
+    }
+
     /** What an older Solsmod would have saved. */
     private net.minecraft.nbt.CompoundTag withoutNew(net.minecraft.nbt.CompoundTag t) {
-        List.of("old", "from", "grown", "generator").forEach(t::remove);
+        List.of("old", "from", "grown", "generator", "reset").forEach(t::remove);
         return t;
     }
 

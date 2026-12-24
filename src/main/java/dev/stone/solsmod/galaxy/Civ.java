@@ -18,8 +18,12 @@ final class Civ {
     int shield;
     /** How much playing the shield was for when they got it (in ticks), or 0 when an op gave them their own time. */
     int shieldFull;
-    /** They lost everything while they were away or dead: they start over as soon as they're back. */
+    /** They lost everything, or gave up: they start over as soon as they're here and their planet is ready. */
     boolean startOver;
+    /** They gave up: the planet that's made like new for them to start over on, or -1. */
+    int again = -1;
+    /** What they had when they gave up is already gone. Not saved: after a crash their old things may be back. */
+    boolean wiped;
     /** Players who can visit through the shield and whom the turrets leave alone. */
     final Set<UUID> friends = new LinkedHashSet<>();
     /** The friends who may also choose who else can visit. */
@@ -49,6 +53,7 @@ final class Civ {
         t.putInt("shield", this.shield);
         t.putInt("shield_full", this.shieldFull);
         t.putBoolean("start_over", this.startOver);
+        t.putInt("again", this.again);
         t.putInt("course", this.course);
         t.put("friends", list(this.friends));
         t.put("helpers", list(this.helpers));
@@ -71,6 +76,7 @@ final class Civ {
         c.shield = t.getIntOr("shield", 0);
         c.shieldFull = t.getIntOr("shield_full", Math.max(c.shield, protection));
         c.startOver = t.getBooleanOr("start_over", false);
+        c.again = t.getIntOr("again", -1);
         c.course = t.getIntOr("course", -1);
         read(t.getListOrEmpty("friends"), c.friends);
         read(t.getListOrEmpty("helpers"), c.helpers);

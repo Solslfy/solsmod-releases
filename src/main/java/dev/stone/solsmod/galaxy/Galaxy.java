@@ -33,10 +33,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -77,6 +79,8 @@ public final class Galaxy {
     private static final int ANGRY = 20 * 60 * 5;
     private int nextPlanet = 1;
     private boolean dirty;
+    /** Ticks until the planet that's being reset has to be kept loaded again. */
+    private int keepLoaded;
     /** Minutes of playing in which nobody can attack a new home. */
     int protection = 120;
     /** Whether planets can be attacked while their owner isn't in the galaxy. */
@@ -300,10 +304,10 @@ public final class Galaxy {
         return c == null ? "nobody" : c.name;
     }
 
-    /** Is this someone's new home that can't be attacked yet? */
+    /** Is this someone's new home that can't be attacked yet, or is it being reset for them? */
     boolean shielded(Planet p) {
         Civ c = p.owner == null ? null : this.civs.get(p.owner);
-        return c != null && c.home == p.id && c.shield > 0;
+        return c != null && (this.kept(c) == p || c.home == p.id && c.shield > 0);
     }
 
     /** The planet's owner, their friends, and ops in creative can be and build there whatever the shield and turrets think. */
@@ -455,9 +459,23 @@ public final class Galaxy {
         return p != null && p.level() == this.level() ? p : null;
     }
 
-    /** Gives them a new planet and puts them on it with the starter kit. */
+    /** The planet that's kept for someone who gave up, to start over on, or null. */
+    private Planet kept(Civ c) {
+        Planet p = c.startOver ? this.planets.get(c.again) : null;
+        return p == null || p.destroyed || !c.id.equals(p.owner) ? null : p;
+    }
+
+    /** The planet around here that nobody can be on for now: it's being reset, or it's ready for an owner who isn't back yet. Or null. */
+    private Planet closedAt(Vec3 at) {
+        Planet p = this.cellPlanet(at.x, at.z);
+        Civ c = p == null || p.owner == null ? null : this.civs.get(p.owner);
+        return p != null && p.around(at) && (p.resetting() || c != null && this.kept(c) == p) ? p : null;
+    }
+
+    /** Gives them a new planet (or their own again, after giving up) and puts them on it with the starter kit. */
     private Planet settle(ServerPlayer p, Civ c) {
-        Planet planet = this.create();
+        Planet kept = this.kept(c);
+        Planet planet = kept != null ? kept : this.create();
         planet.owner = c.id;
         c.home = planet.id;
         c.shield = this.protection * 1200;
@@ -465,6 +483,8 @@ public final class Galaxy {
         c.course = -1;
         c.flying = null;
         c.startOver = false;
+        c.again = -1;
+        c.wiped = false;
         this.changed();
         this.save(true); // before the player's things are: after a crash they'd otherwise get a second planet
         this.toHome(p, c);
@@ -504,8 +524,20 @@ public final class Galaxy {
         return data != null && data.copyTag().getBooleanOr("solsmod_galaxy_guide", false);
     }
 
-    /** They lost their last planet: everything they had is gone, and they begin again somewhere else. */
+    /** They lost their last planet or gave up: everything they had is gone, and they begin again. */
     private void startOver(ServerPlayer p, Civ c) {
+        boolean gaveUp = this.kept(c) != null;
+        if (!gaveUp || !c.wiped) {
+            wipe(p); // (what a friend gave them while they waited is theirs)
+        }
+        c.age = Age.BASIC;
+        Planet planet = this.settle(p, c);
+        p.inventoryMenu.sendAllDataToRemote();
+        title(p, "Start over", gaveUp ? planet.name + " is like new again" : "Your planet is gone. Rebuild on a new one", gaveUp ? ChatFormatting.GREEN : ChatFormatting.RED);
+    }
+
+    /** Takes everything they have on them, in their ender chest and in experience, and heals them. */
+    private static void wipe(ServerPlayer p) {
         p.closeContainer();
         p.stopRiding();
         p.getInventory().clearContent();
@@ -519,10 +551,7 @@ public final class Galaxy {
         p.setHealth(p.getMaxHealth());
         p.getFoodData().setFoodLevel(20);
         p.setRespawnPosition(null, false);
-        c.age = Age.BASIC;
-        this.settle(p, c);
         p.inventoryMenu.sendAllDataToRemote();
-        title(p, "Start over", "Your planet is gone. Rebuild on a new one", ChatFormatting.RED);
     }
 
     /** Where they live: their home planet, or null when they don't have one (yet). */
@@ -540,9 +569,14 @@ public final class Galaxy {
     }
 
     /** An op goes to look at someone's planet. */
-    void inspect(ServerPlayer op, Planet planet) {
+    void inspect(ServerPlayer op, Planet shown) {
+        Planet planet = this.planet(shown.id); // it may have been reset since they opened the menu
         if (!op(op) || planet.destroyed) {
             say(op, planet.destroyed ? planet.name + " is gone" : "Only ops can do that", ChatFormatting.RED);
+            return;
+        }
+        if (planet.resetting()) {
+            say(op, planet.name + " is being reset. Try again in a minute", ChatFormatting.RED);
             return;
         }
         if (Rig.under(op) != null) {
@@ -788,6 +822,192 @@ public final class Galaxy {
         }
     }
 
+    // ------------------------------------------------------------------ giving up
+
+    /** Why they can't give up right now, or null if they can. */
+    String cantGiveUp(ServerPlayer p, Civ c) {
+        Planet home = this.home(c);
+        Invasion own = this.invasions.stream().filter(i -> i.attacker.equals(c.id)).findFirst().orElse(null);
+        return p.isDeadOrDying() ? "Respawn first" : home == null ? "Your planet is still being made, try again in a moment"
+            : this.invasionOf(home) != null ? home.name + " is under attack: that comes first"
+            : own != null ? "You're attacking " + own.planet.name + ": that comes first"
+            : this.level().noSave ? "The world is being backed up. Try again in a minute" : null;
+    }
+
+    /** Everything they have on them goes, and their home planet is made like new again for them. Their other planets stay theirs. */
+    boolean giveUp(ServerPlayer p, Civ c) {
+        Planet home = this.home(c);
+        String no = this.cantGiveUp(p, c);
+        if (no != null) {
+            say(p, no, ChatFormatting.RED);
+            return false;
+        }
+        Rig rig = Rig.under(p);
+        boolean alone = rig != null && rig.players().size() == 1;
+        p.stopRiding();
+        if (alone && c.id.equals(rig.owner())) {
+            rig.remove();
+        } else if (rig != null) {
+            rig.nextPilot(); // someone still in it takes over
+        }
+        this.add(home.again());
+        c.home = -1;
+        c.shield = 0;
+        c.course = -1;
+        c.flying = null;
+        c.startOver = true;
+        c.again = home.id;
+        c.wiped = true;
+        this.changed();
+        this.save(true); // before their things: after a crash in between they still start over, and lose them then
+        wipe(p);
+        SubServers.teleportTo(p, this.level(), station(), p.getYRot(), 0.0F);
+        SubServers.savePlayer(p);
+        this.announce(c.name + " gave up and starts over on " + home.name, ChatFormatting.YELLOW);
+        say(p, home.name + " is being made new again. Wait here on the station: it usually takes less than a minute.", ChatFormatting.GREEN);
+        return true;
+    }
+
+    /** Someone who gave up waits on the station until their planet is ready. False once it is. */
+    private boolean waits(ServerPlayer p, Civ c, int now) {
+        Planet planet = this.kept(c);
+        if (planet == null || !planet.resetting()) {
+            return false;
+        }
+        if (!onStation(p.position())) {
+            p.stopRiding();
+            SubServers.teleportTo(p, this.level(), station(), p.getYRot(), 0.0F);
+        }
+        if (now % 10 == 0) {
+            boolean paused = planet.reset >= RESET_CHUNKS && this.level().noSave;
+            p.sendOverlayMessage(Component.literal(paused ? planet.name + " is ready as soon as the world's backup is done" : "Resetting " + planet.name + ": " + Math.min(99, planet.reset * 100 / RESET_CHUNKS) + "%").withStyle(ChatFormatting.GREEN));
+        }
+        return true;
+    }
+
+    /** How many chunks around its middle a planet that's reset is made again: as far as the biggest one's sky reaches, whatever size it had. */
+    static final int RESET_AROUND = (Planet.RADII[Planet.RADII.length - 1] + Planet.SKY + 15) / 16;
+    private static final int RESET_WIDE = RESET_AROUND * 2 + 1;
+    /** Each chunk comes by twice. */
+    static final int RESET_CHUNKS = RESET_WIDE * RESET_WIDE * 2;
+
+    /**
+     * Makes the chunks of a planet like new again, for a few milliseconds each tick. Each comes by twice: water, sand or
+     * a minecart from a chunk that wasn't done yet can still get into one that was.
+     */
+    private void resetMore(Planet planet) {
+        ServerLevel level = this.level();
+        int all = RESET_CHUNKS / 2;
+        if (--this.keepLoaded <= 0) {
+            this.keepLoaded = 100;
+            level.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, new ChunkPos(planet.x() >> 4, planet.z() >> 4), RESET_AROUND); // or its machines and chest minecarts aren't there to take away
+        }
+        long until = System.nanoTime() + 7_000_000L;
+        while (planet.reset < RESET_CHUNKS) {
+            int i = planet.reset % all;
+            int cx = (planet.x() >> 4) - RESET_AROUND + i % RESET_WIDE;
+            int cz = (planet.z() >> 4) - RESET_AROUND + i / RESET_WIDE;
+            if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
+                return;
+            }
+            LevelChunk chunk = level.getChunk(cx, cz);
+            if (planet.column == 0 && !this.clearThings(level, planet, chunk)) {
+                return;
+            }
+            while (planet.column < 256) {
+                this.resetColumn(level, chunk, planet, cx * 16 + (planet.column >> 4), cz * 16 + (planet.column & 15));
+                planet.column++;
+                if (System.nanoTime() > until) {
+                    return;
+                }
+            }
+            if (planet.reset < all) {
+                // it may have been bigger, with a sky that reached further
+                chunk.fillBiomesFromNoise(level.getChunkSource().getGenerator().getBiomeSource(), level.getChunkSource().randomState().sampler());
+                level.getChunkSource().chunkMap.resendBiomesForChunks(List.of(chunk));
+                chunk.markUnsaved();
+            } else {
+                GalaxyGenerator.mobs(level, planet, chunk.getPos());
+            }
+            this.makeRoom(level, chunk);
+            planet.column = 0;
+            planet.reset++;
+            this.changed();
+        }
+        if (level.noSave) {
+            return; // a backup is running: done once this can be saved
+        }
+        this.landShips(level, planet);
+        // on the disk before they're back on it: after a crash it would be reset again, with what they built since
+        level.save(null, true, false);
+        planet.reset = Integer.MAX_VALUE;
+        planet.resetSaved = Integer.MAX_VALUE;
+        this.keepLoaded = 0;
+        this.changed();
+        this.save(true);
+    }
+
+    /** Other people's ships that were parked there stood still meanwhile: onto the new ground, or to its rim when there's none under them any more. */
+    private void landShips(ServerLevel level, Planet planet) {
+        for (Rig rig : Rig.all()) {
+            if (rig.root.level() != level || this.cellPlanet(rig.position().x, rig.position().z) != planet || !planet.around(rig.position())) {
+                continue;
+            }
+            Vec3 at = rig.position();
+            double x = at.x - planet.x();
+            double z = at.z - planet.z();
+            double out = Math.hypot(x, z);
+            double rim = planet.radius - 8;
+            if (out > rim) {
+                at = new Vec3(planet.x() + x * rim / out, at.y, planet.z() + z * rim / out);
+            }
+            rig.velocity = Vec3.ZERO;
+            rig.moveTo(onTop(level, at));
+        }
+    }
+
+    /** Takes away the machines, animals and everything else in this chunk that isn't a block. Ships of other people stay. False when some of it is still loading. */
+    private boolean clearThings(ServerLevel level, Planet planet, LevelChunk chunk) {
+        net.minecraft.world.phys.AABB all = box(level, chunk);
+        List<Entity> there = level.getEntities((Entity) null, all, e -> !(e instanceof Player) && Rig.of(e) == null && !e.entityTags().contains(Rig.TEMP));
+        if (there.stream().anyMatch(e -> e.entityTags().contains(Rig.TAG))) {
+            return false; // a ship or machine that was loaded just now
+        }
+        for (Rig rig : Rig.all()) {
+            if (rig.root.level() == level && all.contains(rig.position()) && (!rig.type.vehicle() || java.util.Objects.equals(planet.owner, rig.owner()))) {
+                rig.remove();
+            }
+        }
+        there.forEach(Entity::discard);
+        return true;
+    }
+
+    private void resetColumn(ServerLevel level, LevelChunk chunk, Planet planet, int x, int z) {
+        int rx = x - planet.x();
+        int rz = z - planet.z();
+        boolean land = Math.hypot(rx, rz) <= planet.radius + 4;
+        BlockState air = Blocks.AIR.defaultBlockState();
+        for (int y = level.getMinY(); y <= level.getMaxY(); y++) {
+            boolean ground = land && y >= GalaxyGenerator.LOW && y <= GalaxyGenerator.HIGH;
+            if (!ground && chunk.getSection(chunk.getSectionIndex(y)).hasOnlyAir()) {
+                continue;
+            }
+            BlockState now = ground ? planet.shape().at(rx, y, rz) : null;
+            now = now == null ? air : now;
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState was = chunk.getBlockState(pos);
+            if (was == now && !now.hasBlockEntity()) {
+                continue;
+            }
+            if (was.hasBlockEntity()) {
+                level.removeBlockEntity(pos); // with what's in it
+                level.setBlock(pos, air, QUIET);
+            }
+            level.setBlock(pos, now, QUIET);
+            fill(level, planet, pos, now);
+        }
+    }
+
     // ------------------------------------------------------------------ growing a planet
 
     /** Someone still lives on one of the small planets of before 1.92.0: once after they come in, they hear that it can be bigger. */
@@ -919,23 +1139,33 @@ public final class Galaxy {
                 break;
             }
             level.setBlock(pos, what.get(i), QUIET);
-            CompoundTag things = what.get(i).hasBlockEntity() ? shape.inside(new BlockPos(rx, pos.getY() - Planet.CENTER_Y, rz)) : null;
-            if (things != null) {
-                things.putInt("x", pos.getX());
-                things.putInt("y", pos.getY());
-                things.putInt("z", pos.getZ());
-                var full = net.minecraft.world.level.block.entity.BlockEntity.loadStatic(pos, what.get(i), things, level.registryAccess());
-                if (full != null) {
-                    level.setBlockEntity(full);
-                }
-            }
+            fill(level, planet, pos, what.get(i));
         }
+    }
+
+    /** Puts what a new planet has in this block (the starter house's chest) into it. */
+    private static void fill(ServerLevel level, Planet planet, BlockPos pos, BlockState state) {
+        CompoundTag things = state.hasBlockEntity() ? planet.shape().inside(new BlockPos(pos.getX() - planet.x(), pos.getY() - Planet.CENTER_Y, pos.getZ() - planet.z())) : null;
+        if (things == null) {
+            return;
+        }
+        things.putInt("x", pos.getX());
+        things.putInt("y", pos.getY());
+        things.putInt("z", pos.getZ());
+        var full = net.minecraft.world.level.block.entity.BlockEntity.loadStatic(pos, state, things, level.registryAccess());
+        if (full != null) {
+            level.setBlockEntity(full);
+        }
+    }
+
+    private static net.minecraft.world.phys.AABB box(ServerLevel level, LevelChunk chunk) {
+        return new net.minecraft.world.phys.AABB(chunk.getPos().getMinBlockX(), level.getMinY(), chunk.getPos().getMinBlockZ(),
+            chunk.getPos().getMaxBlockX() + 1, level.getMaxY(), chunk.getPos().getMaxBlockZ() + 1);
     }
 
     /** Whoever and whatever is inside the new ground now goes up onto it. */
     private void makeRoom(ServerLevel level, LevelChunk chunk) {
-        net.minecraft.world.phys.AABB all = new net.minecraft.world.phys.AABB(chunk.getPos().getMinBlockX(), level.getMinY(), chunk.getPos().getMinBlockZ(),
-            chunk.getPos().getMaxBlockX() + 1, level.getMaxY(), chunk.getPos().getMaxBlockZ() + 1);
+        net.minecraft.world.phys.AABB all = box(level, chunk);
         for (Rig rig : Rig.all()) {
             if (rig.root.level() == level && all.contains(rig.position())) {
                 rig.outOfTheRock();
@@ -958,15 +1188,16 @@ public final class Galaxy {
         return new Vec3(at.x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(at.x), (int) Math.floor(at.z)) + 0.1, at.z);
     }
 
-    /** The world is on the disk now, so what grew or blew up before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
+    /** The world is on the disk now, so what grew, blew up or was reset before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
     void worldSaved(boolean forced) {
         if (this.level().noSave && !forced) {
             return;
         }
         for (Planet p : this.planets.values()) {
-            if (p.grownSaved != p.grown || p.blownSaved != p.blown) {
+            if (p.grownSaved != p.grown || p.blownSaved != p.blown || p.resetSaved != p.reset) {
                 p.grownSaved = p.grown;
                 p.blownSaved = p.blown;
+                p.resetSaved = p.reset;
                 this.changed();
             }
         }
@@ -1067,6 +1298,12 @@ public final class Galaxy {
                 break; // one at a time
             }
         }
+        for (Planet p : this.planets.values()) {
+            if (p.resetting() && !(p.reset >= RESET_CHUNKS && this.level().noSave)) { // (one that only waits for a backup holds up nobody)
+                this.resetMore(p);
+                break; // one at a time
+            }
+        }
         if (this.spoiledUnsaved || now % 100 == 0) {
             this.save(false);
         }
@@ -1075,7 +1312,9 @@ public final class Galaxy {
     private void tick(ServerPlayer p, int now) {
         Civ c = this.civ(p);
         if (c.startOver) {
-            this.startOver(p, c);
+            if (!this.waits(p, c, now)) {
+                this.startOver(p, c);
+            }
             return;
         }
         if (this.home(c) == null) {
@@ -1096,6 +1335,11 @@ public final class Galaxy {
             if (c.shield % 1200 == 0) {
                 this.changed();
             }
+        }
+        Planet closed = p.isCreative() || p.isSpectator() ? null : this.closedAt(at);
+        if (closed != null) {
+            this.bounce(p, c, closed);
+            return;
         }
         if (here != null && this.shielded(here) && !this.mayVisit(here, p)) {
             this.bounce(p, c, here);
@@ -1123,18 +1367,27 @@ public final class Galaxy {
         }
     }
 
-    /** Nobody gets through a new planet's shield. */
+    /** Nobody gets through a new planet's shield, or onto one that's being reset. */
     private void bounce(ServerPlayer p, Civ c, Planet planet) {
         Rig rig = Rig.under(p);
+        boolean closed = this.closedAt(p.position()) == planet;
+        p.sendOverlayMessage(Component.literal(planet.name + (closed ? " is being reset: " + this.ownerName(planet) + " starts over" : " is shielded: " + this.ownerName(planet) + " is new here")).withStyle(ChatFormatting.AQUA));
         if (rig != null && rig.type.flies) {
             Vec3 out = rig.position().subtract(planet.center());
+            if (closed) { // straight out to the side, past everything that's made again
+                out = new Vec3(out.x, 0, out.z);
+                out = out.lengthSqr() < 0.01 ? new Vec3(1, 0, 0) : out.normalize();
+                double reach = ((RESET_AROUND + 1) * 16 + 4) / Math.max(Math.abs(out.x), Math.abs(out.z));
+                rig.moveTo(new Vec3(planet.x() + out.x * reach, rig.position().y, planet.z() + out.z * reach));
+                rig.velocity = out.scale(0.6);
+                return;
+            }
             out = out.lengthSqr() < 0.01 ? new Vec3(0, 1, 0) : out.normalize();
             rig.moveTo(planet.center().add(out.scale(planet.skyRadius() + 4)));
             rig.velocity = out.scale(0.6);
         } else {
             this.toHome(p, c);
         }
-        p.sendOverlayMessage(Component.literal(planet.name + " is shielded: " + this.ownerName(planet) + " is new here").withStyle(ChatFormatting.AQUA));
         this.level().playSound(null, p.blockPosition(), SoundEvents.BEACON_POWER_SELECT, SoundSource.PLAYERS, 1.0F, 1.6F);
     }
 

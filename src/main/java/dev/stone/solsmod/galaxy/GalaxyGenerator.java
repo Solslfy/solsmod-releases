@@ -167,7 +167,11 @@ final class GalaxyGenerator extends ChunkGenerator {
     @Override
     public void spawnOriginalMobs(WorldGenRegion region) {
         ChunkPos center = region.getCenter();
-        Planet p = this.galaxy.cellPlanet(center.getMinBlockX() + 8, center.getMinBlockZ() + 8);
+        mobs(region, this.galaxy.cellPlanet(center.getMinBlockX() + 8, center.getMinBlockZ() + 8), center);
+    }
+
+    /** The animals a new planet has in this chunk. */
+    static void mobs(WorldGenLevel region, Planet p, ChunkPos center) {
         if (p == null || p.destroyed || !p.contains(new Vec3(center.getMinBlockX() + 8, Planet.CENTER_Y, center.getMinBlockZ() + 8))) {
             return;
         }
