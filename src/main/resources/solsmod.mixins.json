@@ -51,7 +51,7 @@
     "ChunkMapAccessor",
     "TrackedEntityInvoker",
     "SpawnProtectExplosionMixin",
-    "SpawnProtectFireMixin", "DetectorRecipeMixin", "DisguiseInfoMixin", "SubSettingsPacketMixin", "SubSettingsPlayerTickMixin", "SubSettingsCommandMixin", "PanelPassDispenserMixin", "PanelWallsMixin", "SubSettingsCarryMixin",
+    "SpawnProtectFireMixin", "DetectorRecipeMixin", "DisguiseInfoMixin", "CommandNamesMixin", "AccountNamesMixin", "SubSettingsPacketMixin", "SubSettingsPlayerTickMixin", "SubSettingsCommandMixin", "PanelPassDispenserMixin", "PanelWallsMixin", "SubSettingsCarryMixin",
     "DisplayInvoker",
     "BlockDisplayInvoker",
     "EquipmentUpdateInvoker",

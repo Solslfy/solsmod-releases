@@ -375,7 +375,7 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("back", "Go back to where you were before your last teleport, or where you died"),
         java.util.Map.entry("spawn", "Go to the spawn of the world you're in"),
         java.util.Map.entry("rtp", "Teleport to a random safe spot in the sub server you're in (every 30s)"),
-        java.util.Map.entry("disguise", "Show as another name: /disguise <name> [showrank|hiderank]. /undisguise stops it, /realname shows who's who"),
+        java.util.Map.entry("disguise", "Show as another name: /disguise <name> [showrank|hiderank]. /undisguise stops it, /realname shows who's who. Commands like /tp and /gamemode find you by both names"),
         java.util.Map.entry("home", "Your homes in this sub server (if it has them on): set, rename, delete, and click one to go there"),
         java.util.Map.entry("spawnzone", "Ops and Builders: show or hide the spawn protection circle of the sub server you're in"),
         java.util.Map.entry("solsmod-backup", "Back up the lobby or a sub server: /solsmod-backup <all|lobby|name>, list, restore, auto <hours|off>, onrestart on|off"),
@@ -496,7 +496,8 @@ public class SolsMod implements ModInitializer {
             SolsMod::isOp
         ),
         new SolsMod.HelpEntry("/npc-give <item> [count]", "Give each of your NPCs (and their Pearl Drop's starting inventory) items", SolsMod::isOp),
-        new SolsMod.HelpEntry("/npc-kill", "Remove every Pearl Drop NPC (no death message, sound or ban)", SolsMod::isOp),
+        new SolsMod.HelpEntry("/npc-kill", "Remove every Pearl Drop NPC (no death message, sound or ban). For one NPC use the name above its head, like a player: "
+            + "/kill, /tp, /give, /clear and /effect all work", SolsMod::isOp),
         new SolsMod.HelpEntry(
             "Copycat Panel",
             "Thin panel: right-click it with any full block to copy its look. Up to 6 panels fit in one space (one per side, each with its own look): place against another side or right-click a panel with a panel. Breaking removes the panel you look at",
@@ -588,6 +589,7 @@ public class SolsMod implements ModInitializer {
         dev.stone.solsmod.sub.WorldTransfer.register();
         ServerRestart.register();
         dev.stone.solsmod.sub.Disguise.register();
+        dev.stone.solsmod.pearl.NpcCommands.register();
         dev.stone.solsmod.sub.SubSettings.register();
         dev.stone.solsmod.sub.Teleports.register();
         dev.stone.solsmod.galaxy.GalaxyEvents.register();

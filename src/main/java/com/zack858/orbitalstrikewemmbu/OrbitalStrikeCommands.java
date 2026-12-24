@@ -80,6 +80,9 @@ public class OrbitalStrikeCommands {
                     int seconds = IntegerArgumentType.getInteger(ctx, "seconds");
                     CommandSourceStack source = (CommandSourceStack)ctx.getSource();
                     ServerPlayer target = source.getServer().getPlayerList().getPlayerByName(playerName);
+                    if (dev.stone.solsmod.sub.Disguise.onlyDisguise(source, playerName)) {
+                        return 0;
+                    }
                     if (target == null) {
                         source.sendFailure(Component.literal("Player '" + playerName + "' not found!"));
                         return 0;

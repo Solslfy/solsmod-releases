@@ -2136,6 +2136,9 @@ public final class SubServers {
             }
         }
         String player = action.equals("add") || action.equals("remove") ? StringArgumentType.getString(c, "player").toLowerCase(java.util.Locale.ROOT) : null;
+        if (action.equals("add") && Disguise.onlyDisguise(c.getSource(), player)) {
+            return 0;
+        }
         for (Sub sub : subs) {
             SubLock l = sub.lock(what);
             switch (action) {

@@ -34,7 +34,7 @@ public final class Teleports {
     private static final int EXPIRE = 20 * 60;
 
     /** A request: `from` wants to go to `to` (or, with here, wants `to` to come to them). */
-    private record Request(UUID from, UUID to, boolean here, long expires) {
+    private record Request(UUID from, String name, UUID to, boolean here, long expires) {
     }
 
     private record Warmup(Vec3 from, long until, Runnable go, String what) {
@@ -54,7 +54,7 @@ public final class Teleports {
     public static void register() {
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> {
             var players = (com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack>) (c, b) ->
-                SharedSuggestionProvider.suggest(c.getSource().getOnlinePlayerNames(), b);
+                SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource().getServer()), b);
             d.register(Commands.literal("tpa").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
                 .executes(c -> request(c, false))));
             d.register(Commands.literal("tpahere").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
@@ -98,7 +98,7 @@ public final class Teleports {
     // ------------------------------------------------------------------ requests
 
     private static ServerPlayer named(CommandContext<CommandSourceStack> c, String name) {
-        ServerPlayer p = c.getSource().getServer().getPlayerList().getPlayerByName(name);
+        ServerPlayer p = Disguise.find(c.getSource(), name);
         if (p == null) {
             c.getSource().sendFailure(Component.literal(name + " isn't online"));
         }
@@ -127,25 +127,25 @@ public final class Teleports {
         }
         String a = SubServers.groupOf(from.level());
         if (!a.equals(SubServers.groupOf(to.level()))) {
-            c.getSource().sendFailure(Component.literal(to.getGameProfile().name() + " is in a different world (" + where(to) + "). You can only teleport to people in the same one."));
+            c.getSource().sendFailure(Component.literal(Disguise.shownName(to) + " is in a different world (" + where(to) + "). You can only teleport to people in the same one."));
             return 0;
         }
         if (BLOCKED.contains(to.getUUID())) {
-            c.getSource().sendFailure(Component.literal(to.getGameProfile().name() + " isn't taking teleport requests"));
+            c.getSource().sendFailure(Component.literal(Disguise.shownName(to) + " isn't taking teleport requests"));
             return 0;
         }
+        String name = Disguise.shownName(from);
         // one request from you at a time
         WAITING.values().forEach(m -> m.remove(from.getUUID()));
         WAITING.computeIfAbsent(to.getUUID(), k -> new LinkedHashMap<>())
-            .put(from.getUUID(), new Request(from.getUUID(), to.getUUID(), here, from.level().getServer().getTickCount() + EXPIRE));
-        String name = from.getGameProfile().name();
+            .put(from.getUUID(), new Request(from.getUUID(), name, to.getUUID(), here, from.level().getServer().getTickCount() + EXPIRE));
         to.sendSystemMessage(Component.literal(here ? name + " wants you to teleport to them " : name + " wants to teleport to you ")
             .withStyle(ChatFormatting.YELLOW)
             .append(button("Accept", ChatFormatting.GREEN, "/tpaccept " + name, "Click to accept"))
             .append(Component.literal(" "))
             .append(button("Deny", ChatFormatting.RED, "/tpdeny " + name, "Click to deny"))
             .append(Component.literal(" (60s)").withStyle(ChatFormatting.GRAY)));
-        from.sendSystemMessage(Component.literal("Asked " + to.getGameProfile().name() + (here ? " to come to you" : " if you can come")
+        from.sendSystemMessage(Component.literal("Asked " + Disguise.shownName(to) + (here ? " to come to you" : " if you can come")
             + ". It runs out in 60s. /tpacancel to take it back.").withStyle(ChatFormatting.GRAY));
         return 1;
     }
@@ -178,8 +178,12 @@ public final class Teleports {
                 req = r; // the newest
             }
         } else {
-            ServerPlayer from = named(c, fromName);
-            req = from == null ? null : mine.get(from.getUUID());
+            // the name they asked with, also when they changed their disguise since
+            req = mine.values().stream().filter(r -> r.name().equalsIgnoreCase(fromName)).findFirst().orElse(null);
+            ServerPlayer from = req != null ? null : named(c, fromName);
+            if (from != null) {
+                req = mine.get(from.getUUID());
+            }
             if (from != null && req == null) {
                 c.getSource().sendFailure(Component.literal(fromName + " hasn't asked you to teleport (or it ran out)"));
             }
@@ -194,8 +198,8 @@ public final class Teleports {
             return 0;
         }
         if (!accept) {
-            me.sendSystemMessage(Component.literal("Denied " + from.getGameProfile().name() + "'s request").withStyle(ChatFormatting.GRAY));
-            from.sendSystemMessage(Component.literal(me.getGameProfile().name() + " said no to teleporting").withStyle(ChatFormatting.RED));
+            me.sendSystemMessage(Component.literal("Denied " + Disguise.shownName(from) + "'s request").withStyle(ChatFormatting.GRAY));
+            from.sendSystemMessage(Component.literal(Disguise.shownName(me) + " said no to teleporting").withStyle(ChatFormatting.RED));
             return 1;
         }
         // the one who moves, and who they go to
@@ -203,10 +207,10 @@ public final class Teleports {
         ServerPlayer target = req.here() ? from : me;
         me.sendSystemMessage(Component.literal("Accepted").withStyle(ChatFormatting.GREEN));
         if (mover != me) {
-            from.sendSystemMessage(Component.literal(me.getGameProfile().name() + " accepted").withStyle(ChatFormatting.GREEN));
+            from.sendSystemMessage(Component.literal(Disguise.shownName(me) + " accepted").withStyle(ChatFormatting.GREEN));
         }
         UUID targetId = target.getUUID();
-        warmup(mover, "to " + target.getGameProfile().name(), () -> {
+        warmup(mover, "to " + Disguise.shownName(target), () -> {
             ServerPlayer t = server.getPlayerList().getPlayer(targetId);
             if (t == null || !SubServers.groupOf(t.level()).equals(SubServers.groupOf(mover.level()))) {
                 mover.sendSystemMessage(Component.literal("Teleport cancelled: they're not in this world any more").withStyle(ChatFormatting.RED));

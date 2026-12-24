@@ -2,7 +2,9 @@ package dev.stone.solsmod.sub;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import dev.stone.solsmod.SolsMod;
+import dev.stone.solsmod.mixin.CommandSourceAccessor;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,22 +15,28 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentUtils;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.server.rcon.RconConsoleSource;
+import net.minecraft.world.level.BaseCommandBlock;
 import net.minecraft.world.level.storage.LevelResource;
 
 /**
  * /disguise <name> (ops and the Owner): everyone sees you as another name above your head, in the tab list and in
- * chat, with no rank tag. Your real account, skin and permissions don't change, and commands still use your real
- * name. Lasts through rejoining until /undisguise. Ops can see who's who with /realname.
+ * chat, with no rank tag. Your real account, skin and permissions don't change. Commands find you by both names
+ * (CommandNamesMixin), but what's kept for an account (/op, /ban, ranks) only goes by the real one. Lasts through
+ * rejoining until /undisguise. Ops can see who's who with /realname.
  */
 public final class Disguise {
     private static final Map<UUID, String> NAMES = new HashMap<>();
@@ -44,6 +52,67 @@ public final class Disguise {
     /** The name this player is disguised as, or null. */
     public static String nameOf(ServerPlayer p) {
         return NAMES.get(p.getUUID());
+    }
+
+    /** The name others know this player by. */
+    public static String shownName(ServerPlayer p) {
+        return NAMES.getOrDefault(p.getUUID(), p.getGameProfile().name());
+    }
+
+    /** The names everyone online shows as, for suggestions: a real name there would give a disguise away. */
+    static List<String> shownNames(MinecraftServer s) {
+        return s.getPlayerList().getPlayers().stream().map(Disguise::shownName).toList();
+    }
+
+    /**
+     * Who's online with this name, for a command: the player it really belongs to, else whoever is disguised as it, or
+     * null. A disguised player's real name finds nobody for players who may not know it, or the answer would tell them
+     * who it is. RCON and command blocks only know real names: what a shop gives to someone who's offline can't go to a
+     * player disguised as them.
+     */
+    public static ServerPlayer find(CommandSourceStack source, String name) {
+        ServerPlayer real = source.getServer().getPlayerList().getPlayerByName(name);
+        if (real != null && (nameOf(real) == null || real == source.getPlayer() || allowed(source))) {
+            return real;
+        }
+        CommandSource from = ((CommandSourceAccessor) source).solsmod$source();
+        return from instanceof RconConsoleSource || from.getClass().getEnclosingClass() == BaseCommandBlock.class ? null
+            : disguisedAs(source.getServer(), name);
+    }
+
+    private static ServerPlayer disguisedAs(MinecraftServer s, String name) {
+        for (ServerPlayer p : s.getPlayerList().getPlayers()) {
+            if (name.equalsIgnoreCase(nameOf(p))) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    public static final DynamicCommandExceptionType ONLY_DISGUISE = new DynamicCommandExceptionType(name ->
+        Component.literal(name + " is somebody's disguise. Use their real name: /realname shows it"));
+
+    /**
+     * For commands that do something to an account (/op, /ban, ranks): true when somebody shows as this name and the
+     * account that's really called that has nothing to do with this server.
+     */
+    public static boolean isOnlyDisguise(MinecraftServer s, String name) {
+        if (s.getPlayerList().getPlayerByName(name) != null || disguisedAs(s, name) == null) {
+            return false;
+        }
+        NameAndId account = s.services().nameToIdCache().get(name).orElse(null);
+        return account == null || !Files.exists(s.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(account.id() + ".dat"))
+            && !s.getPlayerList().isOp(account) && !s.getPlayerList().getBans().isBanned(account)
+            && s.getPlayerList().getWhiteList().get(account) == null;
+    }
+
+    /** The same, and tells whoever typed the command. */
+    public static boolean onlyDisguise(CommandSourceStack source, String name) {
+        if (!isOnlyDisguise(source.getServer(), name)) {
+            return false;
+        }
+        source.sendFailure(ComponentUtils.fromMessage(ONLY_DISGUISE.create(name).getRawMessage()));
+        return true;
     }
 
     /** The profile other players are sent: the disguise name, with the real skin. */
