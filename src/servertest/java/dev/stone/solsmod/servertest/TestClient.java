@@ -59,8 +59,8 @@ import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
-import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
@@ -121,6 +121,7 @@ public final class TestClient {
     private final Map<Integer, ItemStack> droppedItems = new HashMap<>();
     private final Map<Long, List<Integer>> mapTiles = new HashMap<>();
     private final Map<Integer, String> entities = new HashMap<>();
+    private final Map<Integer, Byte> flags = new HashMap<>();
     private final Map<BlockPos, BlockState> changedBlocks = new HashMap<>();
     private final Map<Integer, BlockDisplay> blockDisplays = new HashMap<>();
     /** How fast each pearl in view flew when the server last said so: the client flies it on from there by itself. */
@@ -142,14 +143,18 @@ public final class TestClient {
     /** Where the server last put this player. */
     private volatile PositionMoveRotation at = new PositionMoveRotation(Vec3.ZERO, Vec3.ZERO, 0.0F, 0.0F);
     private long saidWhere = Long.MAX_VALUE / 2;
+    /** How often the server put this player somewhere: once more for every move it didn't allow. */
+    private volatile int putBack;
+    private final boolean takesPack;
     private volatile String disconnected;
     private volatile int menu;
     private volatile int menuState;
     private final List<Component> chat = new CopyOnWriteArrayList<>();
     private volatile Dialog dialog;
 
-    public TestClient(MinecraftServer server, String name) {
+    public TestClient(MinecraftServer server, String name, boolean takesPack) {
         this.name = name;
+        this.takesPack = takesPack;
         Arrays.fill(this.hotbar, ItemStack.EMPTY);
         int port = server.getPort();
         var buffers = RegistryFriendlyByteBuf.decorator(server.registryAccess());
@@ -232,6 +237,14 @@ public final class TestClient {
         return this.pearlTurn;
     }
 
+    /**
+     * Is this entity sneaking to this player? A name tag of a sneaking one is hidden behind blocks, any other name shows
+     * through walls and floors.
+     */
+    public synchronized boolean seesSneaking(int entity) {
+        return (this.flags.getOrDefault(entity, (byte)0) & 2) != 0;
+    }
+
     /** What a block that changed while the player was near it looks like to them, or null if they weren't told of any change. */
     public synchronized BlockState block(BlockPos pos) {
         return this.changedBlocks.get(pos);
@@ -311,6 +324,11 @@ public final class TestClient {
         return dropped.copy();
     }
 
+    /** Did a message with this in it show up in their chat? */
+    public boolean wasTold(String part) {
+        return this.chat.stream().anyMatch(m -> m.getString().contains(part));
+    }
+
     /** Types a command (without the slash). */
     public void command(String command) {
         this.conn.send(new ServerboundChatCommandPacket(command));
@@ -326,6 +344,28 @@ public final class TestClient {
         }
         this.conn.send(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
             new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false), ++this.sequence));
+    }
+
+    /** Goes to a spot in steps of a tenth of a block, like walking there: stops where the server doesn't allow it. */
+    public boolean walk(Vec3 to) {
+        int before = this.putBack;
+        Vec3 from = position();
+        int steps = Math.max(1, (int)Math.ceil(from.distanceTo(to) * 10));
+        for (int i = 1; i <= steps && this.putBack == before; i++) {
+            synchronized (this) {
+                if (this.putBack == before) {
+                    this.at = new PositionMoveRotation(from.lerp(to, (double)i / steps), Vec3.ZERO, this.at.yRot(), this.at.xRot());
+                    sendPosition();
+                }
+            }
+            ServerTests.sleep(50);
+        }
+        ServerTests.sleep(250); // it can still be put back for the last step
+        return this.putBack == before;
+    }
+
+    public Vec3 position() {
+        return this.at.position();
     }
 
     /** Turns the head. */
@@ -414,6 +454,10 @@ public final class TestClient {
             case ClientboundShowDialogPacket d -> this.dialog = d.dialog().value();
             case ClientboundPingPacket p -> this.conn.send(new ServerboundPongPacket(p.getId()));
             case ClientboundResourcePackPushPacket r -> {
+                if (!this.takesPack) {
+                    this.conn.send(new ServerboundResourcePackPacket(r.id(), ServerboundResourcePackPacket.Action.DECLINED));
+                    return;
+                }
                 // the server waits for the pack before it lets anyone in
                 for (var answer : List.of(ServerboundResourcePackPacket.Action.ACCEPTED, ServerboundResourcePackPacket.Action.DOWNLOADED,
                     ServerboundResourcePackPacket.Action.SUCCESSFULLY_LOADED)) {
@@ -433,6 +477,7 @@ public final class TestClient {
             case ClientboundPlayerPositionPacket p -> {
                 // the server only moves its chunks along with a player who says where they are now
                 this.at = PositionMoveRotation.calculateAbsolute(this.at, p.change(), p.relatives());
+                this.putBack++;
                 this.conn.send(new ServerboundAcceptTeleportationPacket(p.id()));
                 sendPosition();
             }
@@ -510,11 +555,17 @@ public final class TestClient {
                 }
                 this.pearlTurn = Math.max(this.pearlTurn, off);
             }
+            case ClientboundSetEntityDataPacket d -> d.packedItems().forEach(v -> {
+                if (v.id() == 0 && v.value() instanceof Byte b) {
+                    this.flags.put(d.id(), b);
+                }
+            });
             case ClientboundCustomPayloadPacket p when p.payload() instanceof SpawnMap.Tile t -> this.mapTiles.put(SpawnMap.pack(t.x0(), t.z0()), t.colors());
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);
                 this.entities.remove(id);
+                this.flags.remove(id);
                 this.blockDisplays.remove(id);
                 this.pearls.remove(id);
             });

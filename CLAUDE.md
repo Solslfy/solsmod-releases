@@ -39,6 +39,9 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   block state changes the fingerprint, so old clients see stand-ins until they update. Keep new client
   features working when the server doesn't have them (and the other way round): check
   `ServerPlayNetworking.canSend` before sending a payload.
+- **Stand-ins and walking**: Polymer checks a vanilla player's movement against the stand-in's shape, not the real
+  block's `getCollisionShape`. A stand-in must be about as thin as the block; what it can't be solid for (copycat panels
+  on several sides) goes in `copycat/PanelWalls`, which puts players back who go through it.
 - **Sub servers** are Fantasy runtime worlds `solsmod:sub_<name>[_nether|_end]`, each with its own player
   state and its own settings file (`world/solsmod/subservers/settings/<name>.json`). `getConfig()` returns
   the settings of the sub server in context: wrap code that runs outside a level tick or packet in

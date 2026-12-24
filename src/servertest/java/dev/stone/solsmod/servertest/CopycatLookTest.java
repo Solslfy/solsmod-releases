@@ -63,9 +63,12 @@ final class CopycatLookTest {
         }
     }
 
-    /** A spot on the outside of the stand-in that no display is in front of, or null when it's all covered. */
     private static String showsThrough(TestClient c, BlockPos pos) {
-        List<AABB> standIn = boxes(c.block(pos));
+        return showsThrough(c, pos, boxes(c.block(pos)));
+    }
+
+    /** A spot on the outside of the stand-in (drawn as these boxes) that no display is in front of, or null when it's all covered. */
+    static String showsThrough(TestClient c, BlockPos pos, List<AABB> standIn) {
         List<AABB> shown = new ArrayList<>();
         for (TestClient.BlockDisplay d : c.displays(pos)) {
             Vec3 at = d.pos().subtract(Vec3.atLowerCornerOf(pos)).add(d.move().x(), d.move().y(), d.move().z());

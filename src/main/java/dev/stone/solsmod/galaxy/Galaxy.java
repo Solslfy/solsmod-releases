@@ -168,7 +168,7 @@ public final class Galaxy {
                 }
             }
             for (var e : t.getListOrEmpty("civs")) {
-                Civ c = e instanceof CompoundTag tag ? Civ.load(tag) : null;
+                Civ c = e instanceof CompoundTag tag ? Civ.load(tag, this.protection * 1200) : null;
                 if (c != null) {
                     this.civs.put(c.id, c);
                 }
@@ -323,6 +323,52 @@ public final class Galaxy {
         say(by, "You attacked " + this.ownerName(there) + "'s planet, so your own planet's shield is down now", ChatFormatting.YELLOW);
     }
 
+    /**
+     * How long new players are shielded. Who still has a shield gets the new time too, minus what they already played;
+     * a shield that's gone stays gone, and one an op set for someone stays as it is. Says how many are still shielded.
+     */
+    String protect(int minutes) {
+        this.protection = minutes;
+        int full = minutes * 1200;
+        int kept = 0;
+        int ended = 0;
+        for (Civ c : this.civs.values()) {
+            if (c.shield <= 0 || c.shieldFull <= 0) {
+                continue;
+            }
+            int left = Math.max(0, full - (c.shieldFull - c.shield));
+            boolean same = left == c.shield;
+            c.shield = left;
+            c.shieldFull = full;
+            if (left > 0) {
+                kept++;
+            } else {
+                ended++;
+            }
+            if (!same) {
+                this.tellShield(c);
+            }
+        }
+        this.changed();
+        return kept + ended == 0 ? "" : " Of the players who were still shielded, " + kept + " still " + (kept == 1 ? "is" : "are") + " and " + ended + (ended == 1 ? " isn't" : " aren't") + " any more.";
+    }
+
+    /** An op gives someone this many minutes of shield, whatever they had; 0 takes it away. */
+    void setShield(Civ c, int minutes) {
+        c.shield = minutes * 1200;
+        c.shieldFull = 0;
+        this.changed();
+        this.tellShield(c);
+    }
+
+    private void tellShield(Civ c) {
+        ServerPlayer p = this.server.getPlayerList().getPlayer(c.id);
+        if (p != null) {
+            say(p, c.shield > 0 ? "An op changed your planet's shield in " + this.name + ": it lasts " + minutes(c.shield) + " of playing from now"
+                : "An op turned off your planet's shield in " + this.name + ": anyone with a ship can land on it or invade it now", c.shield > 0 ? ChatFormatting.AQUA : ChatFormatting.RED);
+        }
+    }
+
     /** Someone else's new planet, in the square of space around which this player can't touch any block. */
     boolean keepsOut(ServerPlayer p, BlockPos pos) {
         Planet planet = this.cellPlanet(pos.getX(), pos.getZ());
@@ -373,6 +419,7 @@ public final class Galaxy {
         planet.owner = c.id;
         c.home = planet.id;
         c.shield = this.protection * 1200;
+        c.shieldFull = c.shield;
         c.course = -1;
         c.flying = null;
         c.startOver = false;

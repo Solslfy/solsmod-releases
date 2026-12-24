@@ -42,6 +42,8 @@ public final class ServerTests implements ModInitializer {
         HopperBlinkTest.register(TESTS);
         RestartDetectorTest.register(TESTS);
         CopycatLookTest.register(TESTS);
+        CopycatPanelTest.register(TESTS);
+        NpcNameTagTest.register(TESTS);
         GalaxyTest.register(TESTS);
         CodeAgentTest.register(TESTS);
     }
@@ -126,7 +128,12 @@ public final class ServerTests implements ModInitializer {
 
     /** A new player joins; back once they're in the world and the server has put them at the lobby's spawn. */
     public TestClient join(String name) {
-        TestClient c = new TestClient(this.server, name);
+        return join(name, true);
+    }
+
+    /** The same for a player who says no to the resource pack. */
+    public TestClient join(String name, boolean takesPack) {
+        TestClient c = new TestClient(this.server, name, takesPack);
         this.clients.add(c);
         waitFor(name + " to join", () -> {
             check(c.disconnected() == null, name + " couldn't join: " + c.disconnected());

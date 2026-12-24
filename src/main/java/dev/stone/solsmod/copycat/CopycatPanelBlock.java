@@ -1,10 +1,12 @@
 package dev.stone.solsmod.copycat;
 
 import com.mojang.serialization.MapCodec;
+import dev.stone.solsmod.SolsPolymer;
 import java.util.EnumMap;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -35,7 +37,8 @@ public class CopycatPanelBlock extends Block implements EntityBlock {
     public static final Map<Direction, BooleanProperty> SIDE = new EnumMap<>(Direction.class);
     public static final Map<Direction, BooleanProperty> COPIED = new EnumMap<>(Direction.class);
     private static final Map<Direction, VoxelShape> SHAPE = new EnumMap<>(Direction.class);
-    private static final double T = 0.25;
+    /** How thick a panel is, in pixels. */
+    public static final double T = 0.25;
 
     public CopycatPanelBlock(Properties properties) {
         super(properties);
@@ -103,6 +106,13 @@ public class CopycatPanelBlock extends Block implements EntityBlock {
         // what a dispenser or dropper shoots goes through panels
         if (ctx instanceof net.minecraft.world.phys.shapes.EntityCollisionContext ec && PanelPass.passes(ec.getEntity())) {
             return Shapes.empty();
+        }
+        // Polymer does this for players themselves; a boat or horse they steer moves on their screen first too
+        if (ctx instanceof net.minecraft.world.phys.shapes.EntityCollisionContext ec && !(ec.getEntity() instanceof ServerPlayer)) {
+            ServerPlayer mover = PanelWalls.mover(ec.getEntity());
+            if (mover != null) {
+                return SolsPolymer.standIn(state, mover).getCollisionShape(level, pos, ctx);
+            }
         }
         return this.getShape(state, level, pos, ctx);
     }

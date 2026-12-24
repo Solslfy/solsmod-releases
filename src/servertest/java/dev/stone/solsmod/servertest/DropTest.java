@@ -112,15 +112,23 @@ final class DropTest {
         void standIn(String dim) {
             String in = "execute in " + dim + " run ";
             this.t.command(in + "forceload add -6 -6 6 6");
+            if (dim.endsWith("_nether")) {
+                // walls: with lava next to it, the open room filled up and killed whoever came back to it in the next test
+                this.t.command(in + "fill -7 99 -7 7 105 7 minecraft:glass");
+            }
             this.t.command(in + "fill -6 99 -6 6 99 6 minecraft:stone");
             this.t.command(in + "fill -6 100 -6 6 104 6 minecraft:air");
             this.t.command(in + "tp DropA 0.5 100 0.5 90 0");
             this.t.command(in + "tp DropB 3.5 100 0.5");
-            // until then the game itself holds back everything in the chunk
-            this.t.waitFor("the chunks around DropA", () -> {
-                ServerPlayer p = this.t.player(this.a);
-                return p.level().isPositionEntityTicking(p.blockPosition());
-            });
+            // until then the game itself holds back everything in the chunk; on a busy machine that takes a while
+            for (TestClient c : new TestClient[]{this.a, this.b}) {
+                this.t.waitFor("the chunks around " + c.name, () -> {
+                    ServerPlayer p = this.t.player(c);
+                    var map = p.level().getChunkSource().chunkMap;
+                    return p.connection.hasClientLoaded() && p.level().isPositionEntityTicking(p.blockPosition())
+                        && map.isChunkTracked(p, 0, 0) && map.isChunkTracked(p, -1, 0) && map.isChunkTracked(p, 0, -1) && map.isChunkTracked(p, -1, -1);
+                });
+            }
             sleep(1000);
             this.t.command(in + "kill @e[type=item]"); // whatever an earlier test or a death left behind
             sleep(1000);
@@ -173,7 +181,9 @@ final class DropTest {
             check(had == 0, "there were already " + had + " diamonds on the ground");
 
             ItemStack dropped = way.apply(this.a);
-            for (int i = 0; i < 50 && (this.a.seesDropped(dropped) == 0 || this.b.seesDropped(dropped) == 0); i++) {
+            // 5 seconds of the server's own time: a machine that's busy with something else isn't a lost item
+            int until = this.t.fromServer(this.t.server::getTickCount) + 100;
+            while ((this.a.seesDropped(dropped) == 0 || this.b.seesDropped(dropped) == 0) && this.t.fromServer(this.t.server::getTickCount) < until) {
                 sleep(100);
             }
             String where = how + " in " + this.t.fromServer(() -> this.t.player(this.a).level().dimension().identifier().toString()) + ": ";
