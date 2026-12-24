@@ -45,7 +45,8 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   state and its own settings file (`world/solsmod/subservers/settings/<name>.json`). `getConfig()` returns
   the settings of the sub server in context: wrap code that runs outside a level tick or packet in
   `SubSettings.enter(level)` / `restore(before)`. The lobby is protected (no break/place/damage/hunger
-  for non-builders).
+  for non-builders). A `PlayerBlockBreakEvents.BEFORE` listener that changes blocks itself (copycat panels lose one side)
+  must be registered after `SubServers.register()` and `GalaxyEvents.registerClicks()`, or it skips every protection.
 - **Big crowds** (`pearl/NpcCrowd`, `pearl/BigDrop`): a drop of over 1,000 throws 600 pearls and lands everyone else a
   few at a time (saved in `world/solsmod/pearl_drops/` until it's done). Players near those see pearls too (`PearlRain`), which are
   only on their screens, never in the world. With over 500 NPCs loaded, the ones that only

@@ -317,6 +317,14 @@ public final class TestClient {
             new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false), ++this.sequence));
     }
 
+    /** Left-clicks a block until it's broken. In creative the first click does it. */
+    public synchronized void dig(BlockPos pos, Direction face) {
+        this.conn.send(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, face, ++this.sequence));
+        if (!this.creative) {
+            this.conn.send(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, pos, face, ++this.sequence));
+        }
+    }
+
     /** Goes to a spot in steps of a tenth of a block, like walking there: stops where the server doesn't allow it. */
     public boolean walk(Vec3 to) {
         int before = this.putBack;

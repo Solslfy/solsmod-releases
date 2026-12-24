@@ -3,6 +3,8 @@ package dev.stone.solsmod.galaxy;
 import static dev.stone.solsmod.servertest.ServerTests.check;
 import static dev.stone.solsmod.servertest.ServerTests.sleep;
 
+import dev.stone.solsmod.SolsMod;
+import dev.stone.solsmod.copycat.CopycatPanelBlock;
 import dev.stone.solsmod.servertest.ServerTests;
 import dev.stone.solsmod.servertest.TestClient;
 import dev.stone.solsmod.sub.SubServers;
@@ -10,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -22,6 +25,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /** Galaxy sub servers. In this package to look inside, but everything a player does goes through their client. */
@@ -688,6 +692,14 @@ public final class GalaxyTest {
             check(this.g.keepsOut(this.p(this.a), new BlockPos(pb.x(), 200, pb.z())), "someone can build over a shielded planet");
             check(!this.g.keepsOut(this.p(this.b), new BlockPos(pb.x(), 200, pb.z())), "its owner can't build there");
             check(!this.p(this.a).gameMode.destroyBlock(pb.spawn().below()), "a shielded planet can be mined");
+            // nor one side of a copycat panel with more sides
+            BlockPos panel = new BlockPos(pb.x(), 200, pb.z());
+            BlockState sides = SolsMod.COPYCAT_PANEL.defaultBlockState().setValue(CopycatPanelBlock.SIDE.get(Direction.NORTH), true);
+            this.g.level().setBlockAndUpdate(panel, sides);
+            SubServers.teleportTo(this.p(this.a), this.g.level(), Vec3.atBottomCenterOf(panel.offset(0, -1, -2)), 0, 0);
+            this.p(this.a).gameMode.destroyBlock(panel);
+            check(this.g.level().getBlockState(panel) == sides, "a side of a copycat panel over a shielded planet can be broken");
+            this.g.level().setBlockAndUpdate(panel, Blocks.AIR.defaultBlockState());
             this.p(this.b).invulnerableTime = 0;
             this.p(this.b).hurtServer(this.g.level(), this.g.level().damageSources().playerAttack(this.p(this.a)), 4);
             check(this.p(this.b).getHealth() == 20, "someone on a shielded planet was hurt by another player");

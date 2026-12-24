@@ -148,7 +148,9 @@ public class BlockSensorBlock extends Block implements EntityBlock {
     public static void setFacing(ServerPlayer player, BlockPos pos, int dir) {
         ServerLevel level = player.level();
         BlockState state = level.getBlockState(pos);
-        if (state.getBlock() instanceof BlockSensorBlock && dir >= 0 && dir <= 5 && player.mayBuild() && player.isWithinBlockInteractionRange(pos, 2.0)) {
+        if (state.getBlock() instanceof BlockSensorBlock && dir >= 0 && dir <= 5 && player.mayBuild()
+            && !dev.stone.solsmod.sub.SubServers.interactBlocked(player, level, pos)
+            && player.isWithinBlockInteractionRange(pos, 2.0)) {
             Direction d = Direction.from3DDataValue(dir);
             if (state.getValue(FACING) != d) {
                 state = state.setValue(FACING, d);
@@ -166,6 +168,7 @@ public class BlockSensorBlock extends Block implements EntityBlock {
         BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof BlockSensorBlock
             && player.mayBuild()
+            && !dev.stone.solsmod.sub.SubServers.interactBlocked(player, level, pos)
             && player.isWithinBlockInteractionRange(pos, 2.0)
             && level.getBlockEntity(pos) instanceof BlockSensorBlockEntity be) {
             switch (action) {

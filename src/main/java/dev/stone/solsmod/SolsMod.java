@@ -559,10 +559,6 @@ public class SolsMod implements ModInitializer {
         CreativeModeTabEvents.modifyOutputEvent(BUILDING_TAB).register(output -> ImmovableGlass.ITEMS.values().forEach(output::accept));
         PearlDrop.register();
         ServerTickEvents.END_SERVER_TICK.register(server -> CopycatPanelBlockEntity.processLegacyFixes());
-        PlayerBlockBreakEvents.BEFORE
-            .register(
-                (level, player, pos, state, be) -> !(state.getBlock() instanceof CopycatPanelBlock) || !CopycatPanelBlock.breakOne(level, pos, state, player)
-            );
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (!source.is(DamageTypeTags.IS_FALL)) {
                 return true;
@@ -627,6 +623,11 @@ public class SolsMod implements ModInitializer {
         SoundRange.register();
         dev.stone.solsmod.sub.SubServers.register();
         dev.stone.solsmod.galaxy.GalaxyEvents.registerClicks();
+        // after every protection above (lobby, build lock, spawn, planet shields): this one breaks the side itself
+        PlayerBlockBreakEvents.BEFORE
+            .register(
+                (level, player, pos, state, be) -> !(state.getBlock() instanceof CopycatPanelBlock) || !CopycatPanelBlock.breakOne(level, pos, state, player)
+            );
         dev.stone.solsmod.sub.Ranks.register();
         dev.stone.solsmod.sub.KillStick.register(KILL_STICK);
         CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("op_blocks")))
