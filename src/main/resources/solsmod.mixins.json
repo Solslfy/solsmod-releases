@@ -55,6 +55,7 @@
     "BlockDisplayInvoker",
     "EquipmentUpdateInvoker",
     "MannequinInvoker",
+    "NpcNameTagMixin",
     "PlayerInfoPacketAccessor"
   ],
   "injectors": {
