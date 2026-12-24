@@ -38,6 +38,7 @@ import net.minecraft.world.level.storage.LevelResource;
 /**
  * Ranks: Owner, OP (everyone opped, automatically) and Builder (can build in the lobby and use /gamemode on
  * themselves). The rank shows before the name in chat and the tab list, and the tab list is sorted by rank.
+ * An op with a rank whose layer is above OP's shows that rank instead of OP.
  */
 public final class Ranks {
     public enum Rank {
@@ -118,7 +119,7 @@ public final class Ranks {
     private static final Map<String, Custom> CUSTOM = new java.util.LinkedHashMap<>();
     private static final Map<UUID, String> CUSTOM_SET = new HashMap<>();
 
-    /** The custom rank this player has (only shows when they're not an op or the Owner), or null. */
+    /** The custom rank this player has (shows unless they're the Owner, or an op and it isn't above OP), or null. */
     static Custom customOf(ServerPlayer p) {
         String id = CUSTOM_SET.get(p.getUUID());
         return id == null ? null : CUSTOM.get(id);
@@ -206,9 +207,29 @@ public final class Ranks {
         return c == null ? 0 : Math.max(1, c.layer);
     }
 
-    /** The rank others see: none while disguised (permissions still follow the real rank). */
+    /**
+     * The built-in rank others see: none while disguised, or when the rank that shows is one the Owner made
+     * (permissions still follow the real rank).
+     */
     static Rank shown(ServerPlayer p) {
-        return Disguise.nameOf(p) != null && !Disguise.keepsRank(p) ? Rank.NONE : of(p);
+        if (Disguise.nameOf(p) != null && !Disguise.keepsRank(p)) {
+            return Rank.NONE;
+        }
+        Rank r = of(p);
+        if (r == Rank.OP) {
+            // a rank they were given shows instead of OP when its layer is above OP's
+            if (SET.get(p.getUUID()) == Rank.BUILDER && aboveOp(BUILTIN.get(Rank.BUILDER))) {
+                return Rank.BUILDER;
+            }
+            if (aboveOp(customOf(p))) {
+                return Rank.NONE;
+            }
+        }
+        return r;
+    }
+
+    private static boolean aboveOp(Custom c) {
+        return c != null && c.layer > BUILTIN.get(Rank.OP).layer;
     }
 
     /** Takes a (former disguise) name out of any rank team. */
@@ -723,7 +744,8 @@ public final class Ranks {
                             SET.put(id, r);
                         }
                         return ok(c, name + " is now " + (custom != null ? "[" + custom.tag + "]" : r == Rank.NONE ? "unranked" : r.name().toLowerCase(java.util.Locale.ROOT))
-                            + (p != null && custom != null && of(p) == Rank.OP ? " (it shows once they're not an op)" : ""));
+                            + (p != null && of(p) == Rank.OP && (custom != null ? !aboveOp(custom) : r == Rank.BUILDER && !aboveOp(BUILTIN.get(Rank.BUILDER)))
+                                ? " (they show OP until this rank is above OP: /solsmod-rank order)" : ""));
                     }))));
     }
 
