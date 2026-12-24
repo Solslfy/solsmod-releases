@@ -108,9 +108,10 @@ import org.joml.Vector3fc;
  * Actions do what the real client does with that, so a client and server that disagree show up as a failing test.
  */
 public final class TestClient {
-    /** The numbers a display entity's translation and scale are sent under. */
+    /** The numbers a display entity's translation, scale and view range are sent under. */
     private static final int DISPLAY_MOVE = 11;
     private static final int DISPLAY_SCALE = 12;
+    private static final int DISPLAY_VIEW_RANGE = 17;
     /** Where the hotbar starts in the player's own inventory screen. */
     private static final int HOTBAR = 36;
 
@@ -251,14 +252,16 @@ public final class TestClient {
     }
 
     /** A block display in view: where it is, the block it shows and how that block is moved and stretched. */
-    public record BlockDisplay(Vec3 pos, BlockState block, Vector3fc move, Vector3fc scale) {
+    public record BlockDisplay(Vec3 pos, BlockState block, Vector3fc move, Vector3fc scale, float viewRange) {
         private BlockDisplay with(SynchedEntityData.DataValue<?> v) {
             if (v.value() instanceof BlockState s) {
-                return new BlockDisplay(this.pos, s, this.move, this.scale);
+                return new BlockDisplay(this.pos, s, this.move, this.scale, this.viewRange);
             } else if (v.id() == DISPLAY_MOVE) {
-                return new BlockDisplay(this.pos, this.block, (Vector3fc)v.value(), this.scale);
+                return new BlockDisplay(this.pos, this.block, (Vector3fc)v.value(), this.scale, this.viewRange);
             } else if (v.id() == DISPLAY_SCALE) {
-                return new BlockDisplay(this.pos, this.block, this.move, (Vector3fc)v.value());
+                return new BlockDisplay(this.pos, this.block, this.move, (Vector3fc)v.value(), this.viewRange);
+            } else if (v.id() == DISPLAY_VIEW_RANGE) {
+                return new BlockDisplay(this.pos, this.block, this.move, this.scale, (Float)v.value());
             }
             return this;
         }
@@ -553,7 +556,7 @@ public final class TestClient {
                     this.pearlsSeen++;
                 } else if (type.equals("block_display")) {
                     this.blockDisplays.put(a.getId(), new BlockDisplay(new Vec3(a.getX(), a.getY(), a.getZ()),
-                        Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F)));
+                        Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F), 1.0F));
                 }
             }
             case ClientboundSetEntityDataPacket d when this.itemEntities.contains(d.id()) -> d.packedItems().forEach(v -> {

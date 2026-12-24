@@ -268,7 +268,7 @@ public final class CodeAgent {
         boolean[] hadIt = new boolean[1];
         // sent again before it's known whether it got there. It may be looking for it already, so this is about that one
         Unsure same = unsure != null && unsure.text.equals(text) ? unsure : null;
-        inOrder(server, () -> settle(server, same != null && same == unsure).thenComposeAsync(x -> {
+        inOrder(server, () -> settle(server).thenComposeAsync(x -> {
             hadIt[0] = same != null && same == found;
             started[0] = asNew || !continues();
             return hadIt[0] ? CompletableFuture.completedFuture(null) : started[0] ? start(server, m) : reply(server, m);
@@ -414,10 +414,10 @@ public final class CodeAgent {
     }
 
     /**
-     * Finds out about a message that got no answer, before anything else is sent. `again`: it's being sent again right now,
-     * so it isn't kept.
+     * Finds out about a message that got no answer, before anything else is sent. When it didn't get there it's kept, unless
+     * Solslfy typed it again meanwhile: then it's already waiting to be sent.
      */
-    private static CompletableFuture<Void> settle(MinecraftServer server, boolean again) {
+    private static CompletableFuture<Void> settle(MinecraftServer server) {
         Unsure u = unsure;
         return u == null ? CompletableFuture.completedFuture(null) : lookUp().thenAcceptAsync(in -> {
             String what = u.task.isEmpty() ? "task" : "message";
@@ -429,7 +429,7 @@ public final class CodeAgent {
                 tell(server, Component.literal("It did get your last " + what + ", and answers here.").withStyle(ChatFormatting.GREEN));
             } else {
                 unsure = null;
-                if (!again) {
+                if (WAITING.stream().noneMatch(m -> m.text.equals(u.text))) {
                     DRAFTS.remove(u.text);
                     DRAFTS.addFirst(u.text); // it came before what was kept since
                     tell(server, Component.literal("It didn't get your last " + what + ": /agent opens it again.").withStyle(ChatFormatting.YELLOW));
@@ -559,7 +559,7 @@ public final class CodeAgent {
         if (unsure != null) {
             if (sending.isDone()) {
                 nextRead = now + QUIET_MS;
-                inOrder(server, () -> settle(server, false), () -> nextRead = 0L, e -> {
+                inOrder(server, () -> settle(server), () -> nextRead = 0L, e -> {
                     if (e.status == 401) {
                         refused(server, e);
                     } // else the website is still away: again in a bit
