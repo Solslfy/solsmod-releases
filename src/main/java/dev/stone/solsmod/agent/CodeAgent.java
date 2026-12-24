@@ -84,16 +84,39 @@ public final class CodeAgent {
     /** The task's answers and questions that were already shown: which message, and what it said. */
     private static final Map<String, String> SEEN = new LinkedHashMap<>();
     /** What couldn't be sent, for the next window. */
-    private static String draft = "";
-    /** While a new task is being sent: the newest task before it, or "-" when there was none. If no answer came, that finds it. */
-    private static String starting = "";
-    /** What that new task says. */
-    private static String startingText = "";
+    private static final List<String> DRAFTS = new ArrayList<>();
+    /** What's still to be sent. After a restart it's for the next window too. */
+    private static final List<Message> WAITING = new ArrayList<>();
+    /** What was sent and has no answer yet: it may have got there, so it's looked up before it's ever sent again. */
+    private static Unsure unsure;
+
+    /** The last one of those that had got there after all. */
+    private static Unsure found;
+
+    /** Something Solslfy wrote. Not a record: the same words twice are two messages. */
+    private static final class Message {
+        final String text;
+
+        Message(String text) {
+            this.text = text;
+        }
+    }
+
+    /**
+     * How to find out whether a message got there. A new task (`task` is ""): one that's newer than `newest` starts with it.
+     * Else the task has `shown` (how the website shows it) more than `times` times now.
+     */
+    private record Unsure(String text, String task, String newest, String shown, int times) {
+    }
 
     private static String nowDoing = "";
     private static String lastShown = "";
-    /** How many messages of Solslfy's the task had when it was last read. */
-    private static int mine;
+    /** Solslfy just joined: a question that's still open is asked again, the one from before may be gone from their chat. */
+    private static boolean askAgain;
+    /** They still have to hear that something wasn't sent. */
+    private static boolean remind;
+    /** Counts the times this started: what was still on its way from before is dropped. */
+    private static int life;
     /** The server this belongs to: an answer that comes after it closed (or in the next world) is dropped. */
     private static volatile MinecraftServer current;
     /** One thing is sent at a time, so two quick messages land in one task in the right order. */
@@ -126,6 +149,8 @@ public final class CodeAgent {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             if (handler.getPlayer().getUUID().equals(owner)) {
                 nextRead = System.currentTimeMillis() + 3000L; // what it said meanwhile
+                askAgain = true;
+                remind = true;
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(CodeAgent::tick);
@@ -166,7 +191,7 @@ public final class CodeAgent {
             actions.set(i, withDraft(actions.get(i)));
         }
         actions.add(button("Access code", "Change the code this server uses", "code"));
-        show(p, "Code agent", body, new Input("text", new TextInput(WIDTH, Component.literal(going ? "Your message" : "What do you want done?"), true, draft,
+        show(p, "Code agent", body, new Input("text", new TextInput(WIDTH, Component.literal(going ? "Your message" : "What do you want done?"), true, draft(),
             AgentApi.MAX_CHARS, Optional.of(new TextInput.MultilineOptions(Optional.empty(), Optional.of(100))))), actions);
         return 1;
     }
@@ -186,8 +211,9 @@ public final class CodeAgent {
         String text = tag.getStringOr("text", "");
         switch (tag.getStringOr("do", "")) {
             case "send", "new" -> {
-                if (tag.getStringOr("draft", "").equals(key(draft))) {
-                    draft = ""; // it was in this window
+                String draft = draft();
+                if (!draft.isEmpty() && canSend(text) && tag.getStringOr("draft", "").equals(key(draft))) {
+                    DRAFTS.subList(0, inWindow()).clear(); // they were in this window
                 }
                 say(p, text, tag.getStringOr("do", "").equals("new"));
             }
@@ -213,7 +239,7 @@ public final class CodeAgent {
             nextRead = 0L;
             tell(server, Component.literal("Connected to your code agent. Tell it something: /agent <message>").withStyle(ChatFormatting.GREEN));
             ServerPlayer now = player(server);
-            if (!draft.isEmpty() && now != null) {
+            if (!DRAFTS.isEmpty() && now != null) {
                 open(now); // what they wanted to say before it asked for the code
             }
         }, e -> tell(server, Component.literal(e.getMessage()).withStyle(ChatFormatting.RED)
@@ -224,157 +250,229 @@ public final class CodeAgent {
     private static int say(ServerPlayer p, String typed, boolean asNew) {
         MinecraftServer server = p.level().getServer();
         String text = typed.strip();
-        if (text.isEmpty() || text.length() > AgentApi.MAX_CHARS) {
+        if (!canSend(text)) {
             tell(server, Component.literal(text.isEmpty() ? "Type a message first: /agent <message>" : "That's too long for one message.").withStyle(ChatFormatting.RED));
             return 0;
         }
         if (code.isEmpty()) {
             keep(text);
+            save();
             askCode(p);
             return 0;
         }
+        Message m = new Message(text);
+        WAITING.add(m);
+        save();
         // decided when it's its turn: the message before it may have started the task
         boolean[] started = new boolean[1];
-        inOrder(server, () -> {
-            String before = task;
-            boolean again = !starting.isEmpty() && text.equals(startingText);
-            return settle(server).thenComposeAsync(x -> {
-                if (again && !task.equals(before)) {
-                    return CompletableFuture.completedFuture(null); // it had got there after all
-                }
-                started[0] = asNew || !continues();
-                return started[0] ? start(server, text) : reply(server, text);
-            }, on(server));
-        }, () -> {
+        boolean[] hadIt = new boolean[1];
+        // sent again before it's known whether it got there. It may be looking for it already, so this is about that one
+        Unsure same = unsure != null && unsure.text.equals(text) ? unsure : null;
+        inOrder(server, () -> settle(server, same != null && same == unsure).thenComposeAsync(x -> {
+            hadIt[0] = same != null && same == found;
+            started[0] = asNew || !continues();
+            return hadIt[0] ? CompletableFuture.completedFuture(null) : started[0] ? start(server, m) : reply(server, m);
+        }, on(server)), () -> {
+            WAITING.remove(m);
+            DRAFTS.remove(text); // typed again instead of opening the window
             lastShown = "";
             status = "working";
             save();
             nextRead = System.currentTimeMillis() + 1500L;
-            tell(server, started[0]
-                ? Component.literal("Sent. It answers here when it's done or has a question.").withStyle(ChatFormatting.GREEN)
-                : Component.literal("Sent to this task. ").withStyle(ChatFormatting.GREEN)
-                    .append(Component.literal("Something new? /agent-new <task>").withStyle(ChatFormatting.GRAY)));
+            if (!hadIt[0]) {
+                tell(server, started[0]
+                    ? Component.literal("Sent. It answers here when it's done or has a question.").withStyle(ChatFormatting.GREEN)
+                    : Component.literal("Sent to this task. ").withStyle(ChatFormatting.GREEN)
+                        .append(Component.literal("Something new? /agent-new <task>").withStyle(ChatFormatting.GRAY)));
+            }
         }, e -> {
-            boolean kept = keep(text);
+            boolean look = unsure != null && unsure.text.equals(text);
+            WAITING.remove(m);
+            if (!look) {
+                keep(text);
+            }
+            save();
             refused(server, e);
-            tell(server, Component.literal(!starting.isEmpty() && text.equals(startingText) ? "I'll look whether it got that once the website is back."
-                : kept ? "Your message is kept: /agent opens it again." : "There's no room to keep this message too, so send it again later.").withStyle(ChatFormatting.GRAY));
+            tell(server, Component.literal(!look ? "Your message is kept: /agent opens it again."
+                : code.isEmpty() ? "Connect again with /agent, then I'll look whether it got that."
+                : "I'll look whether it got that once the website is back.").withStyle(ChatFormatting.GRAY));
         });
         return 1;
     }
 
-    /** Keeps what couldn't be sent, together with what's already there. */
-    private static boolean keep(String text) {
-        String all = draft.isEmpty() ? text : draft + "\n\n" + text;
-        if (all.length() > AgentApi.MAX_CHARS) {
-            return false;
-        }
-        draft = all;
-        save();
-        return true;
+    private static boolean canSend(String text) {
+        return !text.isBlank() && text.strip().length() <= AgentApi.MAX_CHARS;
     }
 
-    /** Sends a new task. When no clear answer comes, it looks whether the task is there after all, so it isn't lost or sent twice. */
-    private static CompletableFuture<Void> start(MinecraftServer server, String text) {
+    /** Keeps what couldn't be sent for the next window. */
+    private static void keep(String text) {
+        if (!DRAFTS.contains(text)) {
+            DRAFTS.add(text);
+        }
+    }
+
+    /** How many of the kept messages fit in one window. The rest come in the next one. */
+    private static int inWindow() {
+        int n = 0;
+        int length = 0;
+        for (String d : DRAFTS) {
+            length += d.length() + (n == 0 ? 0 : 2);
+            if (length > AgentApi.MAX_CHARS) {
+                break;
+            }
+            n++;
+        }
+        return n;
+    }
+
+    private static String draft() {
+        return String.join("\n\n", DRAFTS.subList(0, inWindow()));
+    }
+
+    private static CompletableFuture<Void> start(MinecraftServer server, Message m) {
         String with = code;
-        return AgentApi.newest(with, null).thenComposeAsync(before -> {
-            starting = before.isEmpty() ? "-" : before;
-            startingText = text;
-            save();
-            return AgentApi.start(with, text);
-        }, on(server)).handleAsync((id, e) -> {
+        return AgentApi.since(with, "").thenComposeAsync(all -> {
+            onItsWay(m, new Unsure(m.text, "", all.isEmpty() ? "" : all.getLast(), m.text, 0));
+            return answered(server, m, AgentApi.start(with, m.text));
+        }, on(server));
+    }
+
+    private static CompletableFuture<Void> reply(MinecraftServer server, Message m) {
+        String with = code;
+        String to = task;
+        return AgentApi.read(with, to).thenComposeAsync(t -> {
+            String shown = shown(t, m.text);
+            onItsWay(m, new Unsure(m.text, to, "", shown, times(t, shown)));
+            return answered(server, m, AgentApi.reply(with, to, m.text).thenApply(x -> to));
+        }, on(server));
+    }
+
+    /** Saved before it's sent, so a restart from here on finds out what became of it. */
+    private static void onItsWay(Message m, Unsure u) {
+        WAITING.remove(m);
+        unsure = u;
+        save();
+    }
+
+    /** Takes the answer about a message (its task's id). When no clear one comes, it looks whether the message is there after all. */
+    private static CompletableFuture<Void> answered(MinecraftServer server, Message m, CompletableFuture<String> answer) {
+        return answer.handleAsync((id, e) -> {
             if (e == null) {
-                begin(id);
-                return CompletableFuture.completedFuture(id);
+                arrived(id);
+                return CompletableFuture.<Void>completedFuture(null);
             }
             AgentApi.Refused r = AgentApi.refused(e);
-            if (!r.unsure() || starting.isEmpty()) {
-                starting = "";
-                return CompletableFuture.<String>failedFuture(r);
+            if (!r.unsure()) {
+                notArrived(m);
+                return CompletableFuture.<Void>failedFuture(r);
             }
-            return find(server).thenApply(found -> {
-                if (found.isEmpty()) {
+            return lookUp().thenAcceptAsync(in -> {
+                if (in.isEmpty()) {
+                    notArrived(m);
                     throw r;
                 }
-                return found;
-            });
-        }, on(server)).thenCompose(f -> f).thenApply(id -> null);
-    }
-
-    /** The task that was being sent when no answer came, which it goes on with; "" when it never got there. */
-    private static CompletableFuture<String> find(MinecraftServer server) {
-        String with = code;
-        String after = starting.equals("-") ? "" : starting;
-        return CompletableFuture.supplyAsync(() -> AgentApi.newest(with, after), CompletableFuture.delayedExecutor(3L, TimeUnit.SECONDS))
-            .thenCompose(f -> f).thenApplyAsync(id -> {
-                starting = "";
-                if (!id.isEmpty()) {
-                    begin(id);
-                }
-                save();
-                return id;
+                arrived(in);
             }, on(server));
+        }, on(server)).thenCompose(f -> f);
     }
 
-    /** Finds out about a new task that got no answer, before anything else is sent. */
-    private static CompletableFuture<Void> settle(MinecraftServer server) {
-        return starting.isEmpty() ? CompletableFuture.completedFuture(null) : find(server).thenAcceptAsync(id -> {
-            if (id.isEmpty()) {
-                if (!draft.contains(startingText)) {
-                    keep(startingText); // the server stopped before it knew
-                }
-                tell(server, Component.literal("It didn't get your last task: /agent opens it again.").withStyle(ChatFormatting.YELLOW));
-            } else {
-                draft = draft.replace(startingText, "").strip();
-                status = "working";
-                save();
-                tell(server, Component.literal("It did get your last task, and answers here.").withStyle(ChatFormatting.GREEN));
+    private static void arrived(String in) {
+        unsure = null;
+        if (!in.equals(task)) {
+            begin(in);
+        }
+        save();
+    }
+
+    private static void notArrived(Message m) {
+        unsure = null;
+        WAITING.addFirst(m);
+        save();
+    }
+
+    /** The id of the task that has the message there's no answer about, or "" when it never got there. */
+    private static CompletableFuture<String> lookUp() {
+        Unsure u = unsure;
+        String with = code;
+        // a moment later: it can still be on its way
+        return CompletableFuture.supplyAsync(() -> u.task.isEmpty()
+            ? AgentApi.since(with, u.newest).thenCompose(ids -> firstWith(with, ids, u))
+            : firstWith(with, List.of(u.task), u), CompletableFuture.delayedExecutor(3L, TimeUnit.SECONDS)).thenCompose(f -> f);
+    }
+
+    private static CompletableFuture<String> firstWith(String with, List<String> ids, Unsure u) {
+        if (ids.isEmpty()) {
+            return CompletableFuture.completedFuture("");
+        }
+        return AgentApi.read(with, ids.getFirst()).handle((t, e) -> {
+            if (e != null && AgentApi.refused(e).status != 404) { // 404: deleted
+                return CompletableFuture.<String>failedFuture(e);
             }
+            return e == null && times(t, u.shown) > u.times ? CompletableFuture.completedFuture(ids.getFirst())
+                : firstWith(with, ids.subList(1, ids.size()), u);
+        }).thenCompose(f -> f);
+    }
+
+    /**
+     * Finds out about a message that got no answer, before anything else is sent. `again`: it's being sent again right now,
+     * so it isn't kept.
+     */
+    private static CompletableFuture<Void> settle(MinecraftServer server, boolean again) {
+        Unsure u = unsure;
+        return u == null ? CompletableFuture.completedFuture(null) : lookUp().thenAcceptAsync(in -> {
+            String what = u.task.isEmpty() ? "task" : "message";
+            if (!in.isEmpty()) {
+                found = u;
+                DRAFTS.remove(u.text);
+                arrived(in);
+                status = "working";
+                tell(server, Component.literal("It did get your last " + what + ", and answers here.").withStyle(ChatFormatting.GREEN));
+            } else {
+                unsure = null;
+                if (!again) {
+                    DRAFTS.remove(u.text);
+                    DRAFTS.addFirst(u.text); // it came before what was kept since
+                    tell(server, Component.literal("It didn't get your last " + what + ": /agent opens it again.").withStyle(ChatFormatting.YELLOW));
+                }
+            }
+            save();
         }, on(server));
+    }
+
+    /** How the website shows a message: an answer typed as the number of an option is that option there. */
+    private static String shown(JsonObject t, String text) {
+        if (t.has("question") && t.get("question").isJsonObject()) {
+            JsonArray options = array(t.getAsJsonObject("question"), "options");
+            String number = text.replaceAll("[.)]$", "");
+            for (int i = 0; i < options.size(); i++) {
+                String option = options.get(i).getAsString();
+                if (number.equals(String.valueOf(i + 1)) || option.equalsIgnoreCase(text)) {
+                    return option;
+                }
+            }
+        }
+        return text;
+    }
+
+    /** How many times Solslfy said this in a task. */
+    private static int times(JsonObject t, String text) {
+        int n = 0;
+        for (JsonElement e : array(t, "messages")) {
+            JsonObject m = e.getAsJsonObject();
+            if (string(m, "from").equals("you") && string(m, "text").strip().equals(text.strip())) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /** From here on this is the task. */
     private static void begin(String id) {
-        starting = "";
         task = id;
         title = "";
         nowDoing = "";
         lastShown = "";
-        mine = 0;
         SEEN.clear();
-        save();
-    }
-
-    /** Sends a message to the task. When no clear answer comes, it looks whether the message is there after all. */
-    private static CompletableFuture<Void> reply(MinecraftServer server, String text) {
-        String with = code;
-        String to = task;
-        int before = mine;
-        return AgentApi.reply(with, to, text).handleAsync((x, e) -> {
-            AgentApi.Refused r = e == null ? null : AgentApi.refused(e);
-            if (r == null || !r.unsure()) {
-                return r == null ? CompletableFuture.<Void>completedFuture(null) : CompletableFuture.<Void>failedFuture(r);
-            }
-            return CompletableFuture.supplyAsync(() -> AgentApi.read(with, to), CompletableFuture.delayedExecutor(3L, TimeUnit.SECONDS))
-                .thenCompose(f -> f).<Void>handle((t, no) -> {
-                    List<String> said = no == null ? said(t) : List.of();
-                    if (said.size() > before && said.getLast().equals(text)) {
-                        return null;
-                    }
-                    throw r;
-                });
-        }, on(server)).thenCompose(f -> f);
-    }
-
-    /** What Solslfy said in a task. */
-    private static List<String> said(JsonObject t) {
-        List<String> said = new ArrayList<>();
-        for (JsonElement e : array(t, "messages")) {
-            if (string(e.getAsJsonObject(), "from").equals("you")) {
-                said.add(string(e.getAsJsonObject(), "text").strip());
-            }
-        }
-        return said;
     }
 
     private static void pick(ServerPlayer p, String of, String question, int option) {
@@ -424,8 +522,9 @@ public final class CodeAgent {
 
     /** The server's thread, as long as it's running: after that its answers would come in on any thread. */
     private static Executor on(MinecraftServer server) {
+        int now = life;
         return r -> server.execute(() -> {
-            if (server == current) {
+            if (server == current && now == life) {
                 r.run();
             }
         });
@@ -447,14 +546,24 @@ public final class CodeAgent {
 
     private static void tick(MinecraftServer server) {
         long now = System.currentTimeMillis();
-        if (reading || now < nextRead || code.isEmpty() || player(server) == null) {
+        if (reading || now < nextRead || player(server) == null) {
             return;
         }
-        if (!starting.isEmpty()) {
+        if (remind && !DRAFTS.isEmpty()) {
+            tell(server, Component.literal("There's a message that wasn't sent: /agent opens it.").withStyle(ChatFormatting.YELLOW));
+        }
+        remind = false;
+        if (code.isEmpty()) {
+            return;
+        }
+        if (unsure != null) {
             if (sending.isDone()) {
                 nextRead = now + QUIET_MS;
-                inOrder(server, () -> settle(server), () -> nextRead = 0L, e -> {
-                }); // the website is still away: again in a bit
+                inOrder(server, () -> settle(server, false), () -> nextRead = 0L, e -> {
+                    if (e.status == 401) {
+                        refused(server, e);
+                    } // else the website is still away: again in a bit
+                });
             }
             return;
         }
@@ -494,7 +603,6 @@ public final class CodeAgent {
         status = string(t, "status");
         nowDoing = doing(t);
         String url = string(t, "url");
-        mine = said(t).size();
         List<JsonObject> answers = new ArrayList<>();
         Map<String, String> all = new LinkedHashMap<>();
         for (JsonElement e : array(t, "messages")) {
@@ -528,10 +636,11 @@ public final class CodeAgent {
             JsonObject q = t.getAsJsonObject("question");
             String id = key("question " + string(q, "id"));
             all.put(id, key(string(q, "text").strip()));
-            if (!SEEN.containsKey(id)) {
+            if (askAgain || !SEEN.containsKey(id)) {
                 ask(server, q);
             }
         }
+        askAgain = false;
         SEEN.clear();
         SEEN.putAll(all);
         save();
@@ -633,7 +742,7 @@ public final class CodeAgent {
     private static ActionButton withDraft(ActionButton b) {
         CustomAll action = (CustomAll)b.action().orElseThrow();
         CompoundTag tag = action.additions().orElseThrow().copy();
-        tag.putString("draft", key(draft));
+        tag.putString("draft", key(draft()));
         return new ActionButton(b.button(), Optional.of(new CustomAll(action.id(), Optional.of(tag))));
     }
 
@@ -679,10 +788,18 @@ public final class CodeAgent {
         if (o.has("seen") && o.get("seen").isJsonObject()) {
             o.getAsJsonObject("seen").entrySet().forEach(e -> SEEN.put(e.getKey(), e.getValue().getAsString()));
         }
-        draft = string(o, "draft");
-        starting = string(o, "starting");
-        startingText = string(o, "starting_text");
-        mine = 0;
+        DRAFTS.clear();
+        array(o, "drafts").forEach(e -> DRAFTS.add(e.getAsString()));
+        array(o, "waiting").forEach(e -> keep(e.getAsString())); // a restart came before they were sent
+        WAITING.clear();
+        unsure = null;
+        found = null;
+        if (o.has("unsure") && o.get("unsure").isJsonObject()) {
+            JsonObject u = o.getAsJsonObject("unsure");
+            unsure = new Unsure(string(u, "text"), string(u, "task"), string(u, "newest"), string(u, "shown"), u.get("times").getAsInt());
+        }
+        life++;
+        remind = true;
         nowDoing = "";
         lastShown = "";
         sending = CompletableFuture.completedFuture(null);
@@ -700,9 +817,21 @@ public final class CodeAgent {
         o.addProperty("task", task);
         o.addProperty("title", title);
         o.addProperty("status", status);
-        o.addProperty("draft", draft);
-        o.addProperty("starting", starting);
-        o.addProperty("starting_text", starting.isEmpty() ? "" : startingText);
+        JsonArray drafts = new JsonArray();
+        DRAFTS.forEach(drafts::add);
+        o.add("drafts", drafts);
+        JsonArray waiting = new JsonArray();
+        WAITING.forEach(m -> waiting.add(m.text));
+        o.add("waiting", waiting);
+        if (unsure != null) {
+            JsonObject u = new JsonObject();
+            u.addProperty("text", unsure.text);
+            u.addProperty("task", unsure.task);
+            u.addProperty("newest", unsure.newest);
+            u.addProperty("shown", unsure.shown);
+            u.addProperty("times", unsure.times);
+            o.add("unsure", u);
+        }
         JsonObject seen = new JsonObject();
         SEEN.forEach(seen::addProperty);
         o.add("seen", seen);

@@ -40,6 +40,9 @@ public final class CodeAgentTest {
         tests.put("code agent: the access code is typed in a window and checked", t -> with(t, CodeAgentTest::accessCode));
         tests.put("code agent: a whole conversation", t -> with(t, CodeAgentTest::conversation));
         tests.put("code agent: nothing is lost, doubled or repeated when answers go missing", t -> with(t, CodeAgentTest::missingAnswers));
+        tests.put("code agent: a restart while messages are being sent", t -> with(t, CodeAgentTest::restartWhileSending));
+        tests.put("code agent: a task that never got there is sent again only once", t -> with(t, CodeAgentTest::sentAgain));
+        tests.put("code agent: the code stops working while it looks for a task", t -> with(t, CodeAgentTest::codeGoneWhileLooking));
         tests.put("code agent: carries on after leaving, a restart and website trouble", t -> with(t, CodeAgentTest::carriesOn));
     }
 
@@ -260,7 +263,7 @@ public final class CodeAgentTest {
         t.waitFor("the task to be found once it's back", () -> has(sols, "It did get your last task"));
         site.task("T2").message("agent", "The pool is ready.", "2026-01-01T00:01:00Z");
         t.waitFor("the found task's answer", () -> has(sols, "The pool is ready."));
-        check(saved().get("draft").getAsString().isEmpty(), "a task that got there was kept to send again");
+        check(inWindow(sols).isEmpty(), "a task that got there was kept to send again");
 
         // sent again from the window before it knew: still only once
         site.lose = true;
@@ -271,9 +274,22 @@ public final class CodeAgentTest {
         site.lose = site.brokenAfterSend = site.broken = false;
         sols.click(again);
         t.waitFor("the zoo to be found", () -> count(sols, "It did get your last task") == 2);
-        t.waitFor("the second one to be done", () -> has(sols, "Sent to this task."));
         sleep(1000);
         check(site.said.stream().filter(s -> s.contains("zoo")).count() == 1, "the zoo was sent twice: " + site.said);
+
+        // the same, sent again while it's already looking
+        site.lose = site.brokenAfterSend = true;
+        sols.command("agent-new build a gym");
+        t.waitFor("that it'll look for the gym", () -> count(sols, "I'll look whether it got that") == 3);
+        site.holdReads = true;
+        site.lose = site.brokenAfterSend = site.broken = false;
+        t.waitFor("it to look for the gym", () -> site.heldReads > 0);
+        sols.command("agent-new build a gym");
+        sleep(500);
+        site.holdReads = false;
+        t.waitFor("the gym to be found", () -> count(sols, "It did get your last task") == 3);
+        sleep(2000);
+        check(site.said.stream().filter(s -> s.contains("gym")).count() == 1, "the gym was sent twice: " + site.said);
 
         // two that couldn't be sent are both kept
         site.broken = true;
@@ -282,15 +298,112 @@ public final class CodeAgentTest {
         t.waitFor("both to be kept", () -> count(sols, "Your message is kept") == 2);
         site.broken = false;
         sols.command("agent three");
-        t.waitFor("the next message", () -> site.said.contains("T3: three"));
+        t.waitFor("the next message", () -> site.said.contains("T4: three"));
         sols.command("agent");
         t.waitFor("the window with both", () -> sols.dialog() != null);
         check(input(sols).initial().equals("one\n\ntwo"), "kept: " + input(sols).initial());
         sols.click(button(t, sols, "Send", input(sols).initial()));
-        t.waitFor("both to be sent", () -> site.said.contains("T3: one\n\ntwo"));
+        t.waitFor("both to be sent", () -> site.said.contains("T4: one\n\ntwo"));
         sols.command("agent");
         t.waitFor("the window after that", () -> sols.dialog() != null);
         check(input(sols).initial().isEmpty(), "what was sent is still in the window");
+    }
+
+    private static void restartWhileSending(ServerTests t, Site site, TestClient sols) throws Exception {
+        connect(t, sols);
+        // the server stops while one is on its way (it never gets there) and another waits for it
+        site.hold = site.drop = true;
+        sols.command("agent-new build a barn");
+        sols.command("agent paint it red");
+        t.waitFor("the first one to be on its way", () -> site.held == 1);
+        sleep(300);
+        t.onServer(CodeAgent::load); // what a restart does
+        site.hold = false;
+        t.waitFor("that the barn never got there", () -> has(sols, "It didn't get your last task: /agent opens it again."));
+        check(site.said.isEmpty(), "it was sent by itself after the restart: " + site.said);
+        site.drop = false;
+        check(inWindow(sols).equals("build a barn\n\npaint it red"), "kept over the restart: " + inWindow(sols));
+        sols.click(button(t, sols, "Send", "build a barn"));
+        t.waitFor("the barn", () -> site.said.equals(List.of("new: build a barn")) && has(sols, "Sent. "));
+
+        // this time it does get there, only the answer about it doesn't come before the restart
+        site.hold = true;
+        sols.command("agent make it blue");
+        sols.command("agent and taller");
+        t.waitFor("the message to be there", () -> site.said.contains("T1: make it blue"));
+        sleep(300);
+        t.onServer(CodeAgent::load);
+        site.hold = false;
+        t.waitFor("the message to be found", () -> has(sols, "It did get your last message"));
+        check(inWindow(sols).equals("and taller"), "only what waited should be kept: " + inWindow(sols));
+        check(site.said.size() == 2, "sent twice: " + site.said);
+
+        // an answer to its question, typed as a number, which the website shows as the option
+        site.task("T1").ask("q1", "Which roof?", "Flat", "Round");
+        t.waitFor("its question", () -> has(sols, "Which roof?"));
+        site.lose = true;
+        sols.command("agent 2");
+        t.waitFor("the answer to be found", () -> has(sols, "Sent to this task."));
+        site.lose = false;
+        check(site.said.size() == 3, "the answer was sent twice: " + site.said);
+        // joining again with a question still open: it's asked again
+        site.task("T1").ask("q2", "Which door?", "Oak", "Iron");
+        t.waitFor("the next question", () -> has(sols, "Which door?"));
+        t.leave(sols);
+        TestClient back = t.join("AgentSols");
+        t.waitFor("the open question again", () -> has(back, "Which door?"));
+        check(!has(back, "Which roof?"), "an answered question was asked again");
+        check(has(back, "There's a message that wasn't sent"), "it doesn't say that something wasn't sent");
+    }
+
+    private static void sentAgain(ServerTests t, Site site, TestClient sols) throws Exception {
+        connect(t, sols);
+        site.drop = site.brokenAfterSend = true;
+        sols.command("agent-new build a mill");
+        t.waitFor("that it'll look later", () -> has(sols, "I'll look whether it got that"));
+        site.drop = site.brokenAfterSend = site.broken = false;
+        sols.command("agent-new build a mill");
+        t.waitFor("the mill", () -> site.said.contains("new: build a mill") && has(sols, "Sent. "));
+        check(!has(sols, "opens it again"), "it offered to send again what was being sent");
+        check(inWindow(sols).isEmpty(), "what was sent is still in the window: " + inWindow(sols));
+        check(site.said.size() == 1, "sent twice: " + site.said);
+
+        // the same when it's clear that it didn't get there
+        site.broken = true;
+        sols.command("agent with sails");
+        t.waitFor("that it's kept", () -> has(sols, "Your message is kept"));
+        site.broken = false;
+        sols.command("agent with sails");
+        t.waitFor("the message", () -> has(sols, "Sent to this task."));
+        check(inWindow(sols).isEmpty(), "what was typed again is still in the window: " + inWindow(sols));
+
+        // more than fits in one window: the rest comes in the next one
+        String a = "a".repeat(5000);
+        String b = "b".repeat(5000);
+        site.broken = true;
+        sols.click(button(t, sols, "Send", a));
+        sols.click(button(t, sols, "Send", b));
+        t.waitFor("both to be kept", () -> count(sols, "Your message is kept") == 3);
+        site.broken = false;
+        check(inWindow(sols).equals(a), "the first window doesn't have the first message");
+        sols.click(button(t, sols, "Send", a));
+        t.waitFor("the first", () -> site.said.contains("T1: " + a));
+        check(inWindow(sols).equals(b), "the second message is gone");
+    }
+
+    private static void codeGoneWhileLooking(ServerTests t, Site site, TestClient sols) throws Exception {
+        connect(t, sols);
+        site.lose = site.brokenAfterSend = true;
+        sols.command("agent-new build a dock");
+        t.waitFor("that it'll look later", () -> has(sols, "I'll look whether it got that"));
+        site.code = "another";
+        site.lose = site.brokenAfterSend = site.broken = false;
+        t.waitFor("being told that the code stopped working", () -> has(sols, "That code doesn't work"));
+        sols.command("agent");
+        t.waitFor("being asked for a new code", () -> sols.dialog() != null && input(sols).label().getString().equals("Access code"));
+        sols.click(button(t, sols, "Connect", "another"));
+        t.waitFor("the dock to be found with the new code", () -> has(sols, "It did get your last task"));
+        check(site.said.equals(List.of("new: build a dock")), "sent twice: " + site.said);
     }
 
     private static void carriesOn(ServerTests t, Site site, TestClient first) throws Exception {
@@ -339,6 +452,14 @@ public final class CodeAgentTest {
         t.waitFor("the window that asks for the code", () -> sols.dialog() != null);
         sols.click(button(t, sols, "Connect", CODE));
         t.waitFor("being connected", () -> has(sols, "Connected to your code agent"));
+    }
+
+    /** What /agent has in its box now. */
+    private static String inWindow(TestClient c) {
+        c.command("agent");
+        sleep(1000);
+        check(c.dialog() != null, "/agent doesn't open its window");
+        return input(c).initial();
     }
 
     private static TextInput input(TestClient c) {
@@ -404,6 +525,14 @@ public final class CodeAgentTest {
         /** Does what it's asked, but the answer about it gets lost. */
         volatile boolean lose;
         volatile boolean brokenAfterSend;
+        /** Never gets what's sent. */
+        volatile boolean drop;
+        /** Doesn't answer about what's sent for now. */
+        volatile boolean hold;
+        volatile int held;
+        /** Doesn't answer what's asked (instead of sent) for now. */
+        volatile boolean holdReads;
+        volatile int heldReads;
         volatile int slow;
         volatile int reads;
 
@@ -427,6 +556,13 @@ public final class CodeAgentTest {
             return this.tasks.get(id);
         }
 
+        private void hold() {
+            this.held++;
+            while (this.hold) {
+                sleep(50);
+            }
+        }
+
         private void answer(HttpExchange x) throws IOException {
             String body = new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             if (this.broken) {
@@ -439,6 +575,16 @@ public final class CodeAgentTest {
             }
             String[] path = x.getRequestURI().getPath().substring("/api/agent/tasks".length()).split("/");
             boolean post = x.getRequestMethod().equals("POST");
+            while (!post && this.holdReads) {
+                this.heldReads++;
+                sleep(50);
+            }
+            if (post && this.drop) {
+                hold();
+                this.broken = this.brokenAfterSend;
+                send(x, 502, LOST);
+                return;
+            }
             if (path.length < 2) {
                 if (post) {
                     String text = JsonParser.parseString(body).getAsJsonObject().get("text").getAsString();
@@ -447,6 +593,7 @@ public final class CodeAgentTest {
                     this.tasks.put(id, new Task(id));
                     this.task(id).message("you", text, null);
                     this.said.add("new: " + text);
+                    hold();
                     this.broken = this.brokenAfterSend;
                     if (this.lose) {
                         send(x, 502, LOST);
@@ -485,8 +632,9 @@ public final class CodeAgentTest {
                     }
                     this.said.add(path[1] + " picked " + o.get("option").getAsInt() + " of " + o.get("questionId").getAsString());
                 } else {
-                    task.message("you", o.get("text").getAsString(), null);
+                    task.message("you", task.answerWith(o.get("text").getAsString()), null);
                     this.said.add(path[1] + ": " + o.get("text").getAsString());
+                    hold();
                     if (this.lose) {
                         send(x, 502, LOST);
                         return;
@@ -565,6 +713,17 @@ public final class CodeAgentTest {
             this.json.add("question", null);
             status("working");
             return true;
+        }
+
+        /** What's typed while it asks something is the answer: the number of an option counts as that option. */
+        synchronized String answerWith(String text) {
+            if (!this.json.get("question").isJsonObject()) {
+                return text;
+            }
+            JsonObject q = this.json.getAsJsonObject("question");
+            JsonArray options = q.getAsJsonArray("options");
+            answer(q.get("id").getAsString());
+            return text.matches("[1-9]") && Integer.parseInt(text) <= options.size() ? options.get(Integer.parseInt(text) - 1).getAsString() : text;
         }
 
         synchronized void working(int percent, String now) {

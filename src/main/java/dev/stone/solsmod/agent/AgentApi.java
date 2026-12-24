@@ -53,18 +53,14 @@ final class AgentApi {
         return call(code, "tasks", null).thenApply(x -> null);
     }
 
-    /** The id of the newest task, or "" when there's none; with `after`, the only one that's newer than it, or "". */
-    static CompletableFuture<String> newest(String code, String after) {
+    /** The ids of the tasks that are newer than this one (all of them for ""), oldest first. */
+    static CompletableFuture<List<String>> since(String code, String task) {
         return call(code, "tasks", null).thenApply(o -> {
             List<String> ids = new ArrayList<>();
             o.getAsJsonArray("tasks").forEach(t -> ids.add(t.getAsJsonObject().get("id").getAsString()));
             // Discord's ids: longer or higher is later
             Comparator<String> byAge = Comparator.comparingInt(String::length).thenComparing(Comparator.naturalOrder());
-            if (after == null) {
-                return ids.stream().max(byAge).orElse("");
-            }
-            List<String> newer = ids.stream().filter(id -> byAge.compare(id, after) > 0).toList();
-            return newer.size() == 1 ? newer.getFirst() : "";
+            return ids.stream().filter(id -> byAge.compare(id, task) > 0).sorted(byAge).toList();
         });
     }
 
