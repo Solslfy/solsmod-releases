@@ -1,5 +1,6 @@
 package dev.stone.solsmod.servertest;
 
+import dev.stone.solsmod.agent.CodeAgentTest;
 import dev.stone.solsmod.galaxy.GalaxyTest;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -41,11 +42,17 @@ public final class ServerTests implements ModInitializer {
         HopperBlinkTest.register(TESTS);
         RestartDetectorTest.register(TESTS);
         CopycatLookTest.register(TESTS);
+        CopycatPanelTest.register(TESTS);
+        CopycatProtectTest.register(TESTS);
+        NpcNameTagTest.register(TESTS);
         GalaxyTest.register(TESTS);
+        CodeAgentTest.register(TESTS);
     }
 
     public final MinecraftServer server;
     private final List<TestClient> clients = new CopyOnWriteArrayList<>();
+    /** When the last test ended (or the first began): one that hangs is noticed, however many tests there are. */
+    private volatile long lastDone = System.nanoTime();
 
     private ServerTests(MinecraftServer server) {
         this.server = server;
@@ -66,13 +73,18 @@ public final class ServerTests implements ModInitializer {
 
     private void runAll() {
         Thread limit = new Thread(() -> {
-            sleep(15 * 60 * 1000);
-            System.out.println("SOLSTEST STOPPED: the tests took over 15 minutes");
+            while (System.nanoTime() - this.lastDone < 5 * 60 * 1_000_000_000L) {
+                sleep(1000);
+            }
+            System.out.println("SOLSTEST STOPPED: one test took over 5 minutes");
             System.out.flush();
             Runtime.getRuntime().halt(1); // never stays running when something hangs
         }, "Server test time limit");
         limit.setDaemon(true);
         limit.start();
+
+        // Gradle was killed: nobody reads the result any more, and a server left behind holds a gigabyte the next run waits for
+        ProcessHandle.current().parent().ifPresent(gradle -> gradle.onExit().thenRun(() -> Runtime.getRuntime().halt(1)));
 
         Thread ticker = new Thread(() -> {
             while (true) {
@@ -104,6 +116,7 @@ public final class ServerTests implements ModInitializer {
                 this.clients.forEach(TestClient::leave);
                 sleep(500);
                 this.clients.clear();
+                this.lastDone = System.nanoTime();
             }
         }
         System.out.println("SOLSTEST DONE " + (ran - failed.size()) + " of " + ran + " passed" + (failed.isEmpty() ? "" : ", failed: " + failed));
@@ -121,7 +134,12 @@ public final class ServerTests implements ModInitializer {
 
     /** A new player joins; back once they're in the world and the server has put them at the lobby's spawn. */
     public TestClient join(String name) {
-        TestClient c = new TestClient(this.server, name);
+        return join(name, true);
+    }
+
+    /** The same for a player who says no to the resource pack. */
+    public TestClient join(String name, boolean takesPack) {
+        TestClient c = new TestClient(this.server, name, takesPack);
         this.clients.add(c);
         waitFor(name + " to join", () -> {
             check(c.disconnected() == null, name + " couldn't join: " + c.disconnected());

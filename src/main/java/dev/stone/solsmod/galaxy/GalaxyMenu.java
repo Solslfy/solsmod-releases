@@ -23,15 +23,31 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.ResolvableProfile;
 
-/** /galaxy: your civilization at the top, the ages below it, then everything the workshop can build. And the map. */
+/** /galaxy: your civilization at the top, the ages below it, then everything the workshop can build. And the map, your visitors, and every planet for ops. */
 final class GalaxyMenu extends ChestMenu {
+    enum Page {
+        MAIN("Your civilization"), MAP("Galaxy map: click to set course"), VISITORS("Visitors: click to let them in"), MOD("Moderator: click to go there");
+
+        final String title;
+
+        Page(String title) {
+            this.title = title;
+        }
+    }
+
+    static final int MOD = 0;
+    static final int GROW = 2;
     private static final int CIV = 4;
-    private static final int MAP = 8;
-    private static final int AGES = 11;
+    static final int VISITORS = 6;
+    static final int MAP = 8;
+    static final int AGES = 9;
     static final int WORKSHOP = 27;
     private static final int BACK = 45;
+    static final int OWNER = 47;
     private static final int EARLIER = 48;
+    static final int EVERYONE = 49;
     private static final int LATER = 50;
     private static final int CLOSE = 53;
     private static final int PER_PAGE = 45;
@@ -39,21 +55,27 @@ final class GalaxyMenu extends ChestMenu {
     private final SimpleContainer box;
     private final ServerPlayer player;
     private final Galaxy galaxy;
-    private final boolean map;
+    private final Page show;
     private final Map<Integer, Planet> shown = new HashMap<>();
+    private final Map<Integer, Civ> people = new HashMap<>();
+    /** Whose visitors this page is about: their own, or those of someone who made them a helper. */
+    private Civ owner;
+    private Civ listed;
+    private List<Civ> list = List.of();
     private int page;
 
-    static void open(ServerPlayer p, Galaxy g, boolean map) {
-        p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new GalaxyMenu(id, inv, new SimpleContainer(54), p, g, map),
-            Component.literal(map ? "Galaxy map: click to set course" : "Your civilization")));
+    static void open(ServerPlayer p, Galaxy g, Page show) {
+        p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new GalaxyMenu(id, inv, new SimpleContainer(54), p, g, show),
+            Component.literal(show.title)));
     }
 
-    private GalaxyMenu(int id, Inventory inv, SimpleContainer box, ServerPlayer player, Galaxy galaxy, boolean map) {
+    private GalaxyMenu(int id, Inventory inv, SimpleContainer box, ServerPlayer player, Galaxy galaxy, Page show) {
         super(MenuType.GENERIC_9x6, id, inv, box, 6);
         this.box = box;
         this.player = player;
         this.galaxy = galaxy;
-        this.map = map;
+        this.show = show;
+        this.owner = galaxy.civ(player);
         this.draw();
     }
 
@@ -69,10 +91,11 @@ final class GalaxyMenu extends ChestMenu {
     private void draw() {
         this.box.clearContent();
         this.shown.clear();
-        if (this.map) {
-            this.drawMap();
-        } else {
-            this.drawMain();
+        this.people.clear();
+        switch (this.show) {
+            case MAIN -> this.drawMain();
+            case MAP, MOD -> this.drawMap(this.show == Page.MOD);
+            case VISITORS -> this.drawVisitors();
         }
     }
 
@@ -93,6 +116,17 @@ final class GalaxyMenu extends ChestMenu {
         this.box.setItem(CIV, named(new ItemStack(Items.RECOVERY_COMPASS), c.name + "'s civilization", ChatFormatting.GOLD, about, false));
         this.box.setItem(MAP, named(new ItemStack(Items.SPYGLASS), "Galaxy map", ChatFormatting.GOLD, List.of(
             Gear.line("Every planet and who owns it.", ChatFormatting.GRAY), Gear.line("Click to open", ChatFormatting.YELLOW)), false));
+        this.box.setItem(VISITORS, named(new ItemStack(Items.PLAYER_HEAD), "Visitors", ChatFormatting.GOLD, List.of(
+            Gear.line(c.open ? "Everyone can visit your planets." : c.friends.isEmpty() ? "Nobody can visit your planets yet." : c.friends.size() + (c.friends.size() == 1 ? " player" : " players") + " can visit your planets.", ChatFormatting.GRAY),
+            Gear.line("Click to choose who can", ChatFormatting.YELLOW)), false));
+        Planet theirs = GalaxyCommands.theirs(this.player, this.galaxy, c);
+        if (theirs != null) {
+            this.drawGrow(theirs);
+        }
+        if (Galaxy.op(this.player)) {
+            this.box.setItem(MOD, named(new ItemStack(Items.ENDER_EYE), "Moderator", ChatFormatting.LIGHT_PURPLE, List.of(
+                Gear.line("Go to any planet. Shields and turrets let ops through.", ChatFormatting.GRAY), Gear.line("Click to open (only ops see this)", ChatFormatting.YELLOW)), false));
+        }
         for (Age a : Age.values()) {
             boolean have = a.ordinal() <= c.age.ordinal();
             boolean next = a == c.age.next();
@@ -124,6 +158,22 @@ final class GalaxyMenu extends ChestMenu {
         this.box.setItem(CLOSE, named(new ItemStack(Items.BARRIER), "Close", ChatFormatting.RED, List.of(), false));
     }
 
+    private void drawGrow(Planet p) {
+        List<Component> lore = new ArrayList<>();
+        int next = p.nextSize();
+        lore.add(Gear.line("It's " + p.radius * 2 + " blocks wide" + (next == 0 ? ", as big as a planet gets." : "."), ChatFormatting.GRAY));
+        if (p.growing()) {
+            lore.add(Gear.line("It's growing right now", ChatFormatting.GREEN));
+        } else if (next > 0) {
+            lore.add(Gear.line("Make it " + next * 2 + " wide: new land and ore around and", ChatFormatting.GRAY));
+            lore.add(Gear.line("below it. What you built stays where it is.", ChatFormatting.GRAY));
+            lore.add(Component.empty());
+            this.costs(lore, p.growCost());
+            lore.add(!Cost.canPay(this.player, p.growCost()) ? Gear.line("You still need the red ones", ChatFormatting.RED) : Gear.line(p.growCost().isEmpty() ? "Free. Click to grow" : "Click to grow", ChatFormatting.YELLOW));
+        }
+        this.box.setItem(GROW, named(new ItemStack(Items.GRASS_BLOCK), "Make " + p.name + " bigger", next == 0 ? ChatFormatting.GREEN : ChatFormatting.GOLD, lore, false));
+    }
+
     private boolean unlocked(Civ c, Gear g) {
         return this.player.isCreative() || g.age.ordinal() <= c.age.ordinal();
     }
@@ -139,20 +189,24 @@ final class GalaxyMenu extends ChestMenu {
 
     // ------------------------------------------------------------------ the map
 
-    private void drawMap() {
+    private void drawMap(boolean mod) {
         Civ c = this.galaxy.civ(this.player);
         List<Planet> all = new ArrayList<>(this.galaxy.planets().stream().filter(p -> !p.destroyed).toList());
-        all.sort(Comparator.<Planet>comparingInt(p -> c.id.equals(p.owner) ? 0 : 1).thenComparingDouble(p -> p.center().distanceToSqr(this.player.position())));
+        if (mod) { // whoever is playing now first, then by name
+            all.sort(Comparator.<Planet>comparingInt(p -> p.owner == null ? 2 : this.galaxy.online(p.owner) != null ? 0 : 1).thenComparing(p -> this.galaxy.ownerName(p), String.CASE_INSENSITIVE_ORDER).thenComparingInt(p -> p.id));
+        } else {
+            all.sort(Comparator.<Planet>comparingInt(p -> c.id.equals(p.owner) ? 0 : 1).thenComparingDouble(p -> p.center().distanceToSqr(this.player.position())));
+        }
         int pages = Math.max(1, (all.size() + PER_PAGE - 1) / PER_PAGE);
         this.page = Math.clamp(this.page, 0, pages - 1);
         int most = this.galaxy.civs().stream().mapToInt(x -> this.galaxy.ownedBy(x.id).size()).max().orElse(0);
         for (int i = 0; i < PER_PAGE && this.page * PER_PAGE + i < all.size(); i++) {
             Planet p = all.get(this.page * PER_PAGE + i);
             boolean mine = c.id.equals(p.owner);
-            boolean course = c.course == p.id;
+            boolean course = !mod && c.course == p.id;
             int empire = p.owner == null ? 0 : this.galaxy.ownedBy(p.owner).size();
             List<Component> lore = new ArrayList<>();
-            lore.add(Gear.line(p.type.title, ChatFormatting.GRAY));
+            lore.add(Gear.line(p.type.title + ", " + p.radius * 2 + " blocks wide", ChatFormatting.GRAY));
             lore.add(Gear.line(mine ? c.home == p.id ? "Your home" : "Yours" : p.owner == null ? "Nobody lives here" : "Owner: " + this.galaxy.ownerName(p), mine ? ChatFormatting.GREEN : ChatFormatting.WHITE));
             if (empire > 1) {
                 lore.add(Gear.line("Empire of " + empire + " planets" + (empire == most ? ", the biggest here" : ""), ChatFormatting.LIGHT_PURPLE));
@@ -160,18 +214,42 @@ final class GalaxyMenu extends ChestMenu {
             if (p.owner != null && !mine && this.galaxy.online(p.owner) != null) {
                 lore.add(Gear.line("Its owner is here now", ChatFormatting.YELLOW));
             }
-            if (this.galaxy.shielded(p)) {
-                lore.add(Gear.line("Shielded: nobody can land yet", ChatFormatting.AQUA));
+            String landing = this.landing(p, mine);
+            if (landing != null) {
+                lore.add(Gear.line(landing, ChatFormatting.AQUA));
             }
             if (this.galaxy.invasionOf(p) != null) {
                 lore.add(Gear.line("Under attack right now", ChatFormatting.RED));
             }
             lore.add(Gear.line(Math.round(p.center().distanceTo(this.player.position())) + " blocks away", ChatFormatting.GRAY));
-            lore.add(Gear.line(course ? "Your course: click to clear it" : "Click: your ship shows the way", ChatFormatting.YELLOW));
+            lore.add(mod ? Gear.line("Click to teleport there", ChatFormatting.YELLOW) : Gear.line(course ? "Your course: click to clear it" : "Click: your ship shows the way", ChatFormatting.YELLOW));
             Item look = PlanetType.block(p.type.ground).getBlock().asItem();
-            this.box.setItem(i, named(new ItemStack(look == Items.AIR ? Items.STONE : look), p.name, mine ? ChatFormatting.GREEN : p.owner == null ? ChatFormatting.GRAY : ChatFormatting.RED, lore, course));
+            this.box.setItem(i, named(mod && p.owner != null ? head(this.galaxy.civ(p.owner)) : new ItemStack(look == Items.AIR ? Items.STONE : look), mod && p.owner != null ? this.galaxy.ownerName(p) + ": " + p.name : p.name, mine ? ChatFormatting.GREEN : p.owner == null ? ChatFormatting.GRAY : ChatFormatting.RED, lore, course));
             this.shown.put(i, p);
         }
+        this.buttons(pages);
+    }
+
+    /** What this planet's shield and its owner's visitors mean for whoever looks at the map, or null when it's like any other. */
+    private String landing(Planet p, boolean mine) {
+        boolean shielded = this.galaxy.shielded(p);
+        Civ owner = p.owner == null ? null : this.galaxy.civ(p.owner);
+        if (owner == null) {
+            return null;
+        }
+        if (mine) {
+            return shielded ? owner.open ? "Shielded, but open: everyone can visit" : "Shielded: only your visitors can land" : owner.open ? "Open: everyone can visit" : null;
+        }
+        if (owner.friends.contains(this.player.getUUID())) {
+            return (shielded ? "Shielded, but you" : "You") + " can visit and build here";
+        }
+        if (!this.galaxy.mayVisit(p, this.player)) {
+            return shielded ? "Shielded: you can't land yet" : null;
+        }
+        return owner.open ? shielded ? "Shielded, but open: you can visit" : "Open: you can visit" : shielded ? "Shielded, but ops can land" : null;
+    }
+
+    private void buttons(int pages) {
         this.box.setItem(BACK, named(new ItemStack(Items.ARROW), "Back", ChatFormatting.YELLOW, List.of(), false));
         if (this.page > 0) {
             this.box.setItem(EARLIER, named(new ItemStack(Items.PAPER), "Previous page", ChatFormatting.YELLOW, List.of(), false));
@@ -180,6 +258,72 @@ final class GalaxyMenu extends ChestMenu {
             this.box.setItem(LATER, named(new ItemStack(Items.PAPER), "Next page", ChatFormatting.YELLOW, List.of(), false));
         }
         this.box.setItem(CLOSE, named(new ItemStack(Items.BARRIER), "Close", ChatFormatting.RED, List.of(), false));
+    }
+
+    // ------------------------------------------------------------------ visitors
+
+    private ItemStack head(Civ of) {
+        ItemStack s = new ItemStack(Items.PLAYER_HEAD);
+        ServerPlayer online = this.galaxy.server.getPlayerList().getPlayer(of.id);
+        s.set(DataComponents.PROFILE, online != null ? ResolvableProfile.createResolved(online.getGameProfile()) : ResolvableProfile.createUnresolved(of.name));
+        return s;
+    }
+
+    /** Everyone whose visitors this player can choose, themselves first. */
+    private List<Civ> owners() {
+        List<Civ> all = new ArrayList<>();
+        all.add(this.galaxy.civ(this.player));
+        this.galaxy.civs().stream().filter(x -> x != all.get(0) && GalaxyCommands.manages(this.player, x)).forEach(all::add);
+        return all;
+    }
+
+    private void drawVisitors() {
+        List<Civ> owners = this.owners();
+        if (!owners.contains(this.owner)) {
+            this.owner = owners.get(0);
+        }
+        Civ of = this.owner;
+        boolean mine = of == owners.get(0);
+        if (this.listed != of) { // sorted once, so nobody moves under the mouse while they click
+            this.listed = of;
+            this.list = new ArrayList<>(this.galaxy.civs().stream().filter(x -> x != of && !x.id.equals(this.player.getUUID())).toList());
+            this.list.sort(Comparator.<Civ>comparingInt(x -> of.friends.contains(x.id) ? 0 : this.galaxy.online(x.id) != null ? 1 : 2).thenComparing(x -> x.name, String.CASE_INSENSITIVE_ORDER));
+        }
+        List<Civ> all = this.list;
+        int pages = Math.max(1, (all.size() + PER_PAGE - 1) / PER_PAGE);
+        this.page = Math.clamp(this.page, 0, pages - 1);
+        for (int i = 0; i < PER_PAGE && this.page * PER_PAGE + i < all.size(); i++) {
+            Civ x = all.get(this.page * PER_PAGE + i);
+            boolean can = of.friends.contains(x.id);
+            boolean helps = of.helpers.contains(x.id);
+            List<Component> lore = new ArrayList<>();
+            lore.add(Gear.line(helps ? "Can visit and build, and let others in" : can ? "Can visit and build" : of.open ? "Can visit, like everyone" : "Can't visit", can || of.open ? ChatFormatting.GREEN : ChatFormatting.GRAY));
+            if (this.galaxy.online(x.id) != null) {
+                lore.add(Gear.line("Here now", ChatFormatting.YELLOW));
+            }
+            lore.add(Component.empty());
+            if (mine || !helps) {
+                lore.add(Gear.line(can ? "Click: stop letting them visit" : "Click: let them visit", ChatFormatting.YELLOW));
+            }
+            if (mine) {
+                lore.add(Gear.line(helps ? "Right-click: don't let them invite others" : "Right-click: let them invite others too", ChatFormatting.YELLOW));
+            }
+            this.box.setItem(i, named(this.head(x), x.name, can ? ChatFormatting.GREEN : ChatFormatting.WHITE, lore, false));
+            this.people.put(i, x);
+        }
+        if (all.isEmpty()) {
+            this.box.setItem(22, named(new ItemStack(Items.PAPER), "Nobody else has been here yet", ChatFormatting.GRAY, List.of(), false));
+        }
+        this.buttons(pages);
+        if (mine) {
+            this.box.setItem(EVERYONE, named(new ItemStack(of.open ? Items.OAK_DOOR : Items.IRON_DOOR), of.open ? "Open to everyone" : "Only the visitors you choose", of.open ? ChatFormatting.GREEN : ChatFormatting.GRAY, List.of(
+                Gear.line("Open: anyone can visit. While your shield is up they", ChatFormatting.GRAY), Gear.line("can't break, build or hurt anything there.", ChatFormatting.GRAY),
+                Gear.line(of.open ? "Click to close" : "Click to open", ChatFormatting.YELLOW)), false));
+        }
+        if (owners.size() > 1) {
+            this.box.setItem(OWNER, named(this.head(of), mine ? "Your planets" : of.name + "'s planets", ChatFormatting.GOLD, List.of(
+                Gear.line("You can choose visitors for " + (owners.size() - 1) + (owners.size() == 2 ? " other player" : " other players"), ChatFormatting.GRAY), Gear.line("Click to switch", ChatFormatting.YELLOW)), false));
+        }
     }
 
     // ------------------------------------------------------------------ clicks
@@ -196,18 +340,25 @@ final class GalaxyMenu extends ChestMenu {
                 this.player.closeContainer();
                 return;
             }
-            if (this.map) {
-                if (slot == BACK) {
-                    open(this.player, this.galaxy, false);
-                    return;
-                }
-                this.mapClick(slot);
-            } else {
-                if (slot == MAP) {
-                    open(this.player, this.galaxy, true);
+            if (this.show == Page.MAIN) {
+                Page to = slot == MAP ? Page.MAP : slot == VISITORS ? Page.VISITORS : slot == MOD && Galaxy.op(this.player) ? Page.MOD : null;
+                if (to != null) {
+                    open(this.player, this.galaxy, to);
                     return;
                 }
                 this.mainClick(slot);
+            } else if (slot == BACK) {
+                open(this.player, this.galaxy, Page.MAIN);
+                return;
+            } else if (this.show == Page.VISITORS) {
+                this.visitorClick(slot, button == 1);
+            } else if (this.show == Page.MOD && this.shown.get(slot) != null) {
+                Planet to = this.shown.get(slot);
+                this.player.closeContainer();
+                this.galaxy.inspect(this.player, to);
+                return;
+            } else {
+                this.mapClick(slot);
             }
         }
         this.draw(); // what they have may have changed too
@@ -219,7 +370,7 @@ final class GalaxyMenu extends ChestMenu {
             this.page--;
         } else if (slot == LATER) {
             this.page++;
-        } else if (this.shown.get(slot) != null) {
+        } else if (this.show == Page.MAP && this.shown.get(slot) != null) {
             Civ c = this.galaxy.civ(this.player);
             Planet p = this.shown.get(slot);
             c.course = c.course == p.id ? -1 : p.id;
@@ -228,9 +379,38 @@ final class GalaxyMenu extends ChestMenu {
         }
     }
 
+    private void visitorClick(int slot, boolean right) {
+        Civ me = this.galaxy.civ(this.player);
+        Civ x = this.people.get(slot);
+        if (x != null) {
+            if (right && this.owner == me) {
+                GalaxyCommands.helper(this.player, this.galaxy, me, x);
+            } else {
+                GalaxyCommands.friend(this.player, this.galaxy, this.owner, x); // checks again whether they (still) may
+            }
+        } else if (slot == EVERYONE && this.owner == me) {
+            GalaxyCommands.open(this.player, this.galaxy, me, !me.open);
+        } else if (slot == OWNER) {
+            List<Civ> owners = this.owners();
+            this.owner = owners.get((owners.indexOf(this.owner) + 1) % owners.size());
+            this.page = 0;
+        } else {
+            this.mapClick(slot);
+            return;
+        }
+        this.click(1.4F);
+    }
+
     private void mainClick(int slot) {
         Civ c = this.galaxy.civ(this.player);
         if (c.startOver) {
+            return;
+        }
+        Planet theirs = GalaxyCommands.theirs(this.player, this.galaxy, c);
+        if (slot == GROW && theirs != null) {
+            if (!this.galaxy.grow(this.player, theirs)) {
+                this.click(0.5F);
+            }
             return;
         }
         if (slot >= AGES && slot < AGES + Age.values().length) {

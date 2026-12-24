@@ -125,6 +125,9 @@ final class Invasion {
         if (g.invasionOf(planet) != null) {
             return planet.name + " is already under attack";
         }
+        if (planet.generator != null) {
+            return "A Shield Generator protects " + planet.name + ": shoot it down first";
+        }
         if (!g.offlineRaids && g.online(planet.owner) == null) {
             return g.ownerName(planet) + " isn't here: you can only attack while they are";
         }

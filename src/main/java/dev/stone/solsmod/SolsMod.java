@@ -358,6 +358,9 @@ public class SolsMod implements ModInitializer {
     private static final java.util.Set<String> VANILLA_COMMANDS = new java.util.HashSet<>();
     /** Descriptions for commands that aren't in HELP (keyed by command name). */
     private static final java.util.Map<String, String> MORE_HELP = java.util.Map.ofEntries(
+        java.util.Map.entry("agent", "Talk to your code agent: /agent opens it, /agent <message> sends it something. It answers in your chat"),
+        java.util.Map.entry("agent-new", "Give your code agent a new task: /agent-new <task>"),
+        java.util.Map.entry("agent-stop", "Stop what your code agent is doing"),
         java.util.Map.entry("lobby", "Go back to the lobby from a sub server"),
         java.util.Map.entry("os", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-world-export", "Save this world as a file you can import as a sub server (/solsmod-sub import <name>)"),
@@ -377,8 +380,8 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("spawnzone", "Ops and Builders: show or hide the spawn protection circle of the sub server you're in"),
         java.util.Map.entry("solsmod-backup", "Back up the lobby or a sub server: /solsmod-backup <all|lobby|name>, list, restore, auto <hours|off>, onrestart on|off"),
         java.util.Map.entry("strike", "Short for /orbitalstrike"),
-        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create <name> <normal|flat|void|galaxy>, import, delete, npc, npcskin, setspawn, unban, lobby on|off, copy <from> <to|all>. rtp, gamemode, difficulty, home, returnspot, locatorbar, spawnprotect, lock and settings take a name or all. settings <name|all> deathban <on|off|kick|permanent|30m|1h|1d> sets the death ban. galaxy <name> protection <minutes> | offlineraids on|off changes a galaxy"),
-        java.util.Map.entry("galaxy", "In a galaxy sub server: your civilization, workshop and ships. map, friend <player>, friends, rename <name>, shield off, giveup"),
+        java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create <name> <normal|flat|void|galaxy>, import, delete, npc, npcskin, setspawn, unban, lobby on|off, copy <from> <to|all>. rtp, gamemode, difficulty, home, returnspot, locatorbar, spawnprotect, lock and settings take a name or all. settings <name|all> deathban <on|off|kick|permanent|30m|1h|1d> sets the death ban. galaxy <name> protection <minutes> sets how long new players in a galaxy are shielded, shield <player> off|<minutes> changes one player's shield, offlineraids on|off"),
+        java.util.Map.entry("galaxy", "In a galaxy sub server: your civilization, workshop and ships. grow makes your planet bigger, visitors shows who can visit (friend <player>, helper <player> lets them invite others too, open on|off for everyone), map, rename <name>, shield off, giveup. Ops: mod teleports to any planet"),
         java.util.Map.entry("solsmod-rank", "Give a player a rank: owner, builder or none (ops show OP). /solsmod-rank order opens a menu to reorder ranks, change color and bold, and see who has each"),
         java.util.Map.entry("solsmod-give", "Give yourself a Solsmod block or item"),
         java.util.Map.entry("solsmod-soundrange", "Show how far nearby sound blocks can be heard"),
@@ -559,10 +562,6 @@ public class SolsMod implements ModInitializer {
         CreativeModeTabEvents.modifyOutputEvent(BUILDING_TAB).register(output -> ImmovableGlass.ITEMS.values().forEach(output::accept));
         PearlDrop.register();
         ServerTickEvents.END_SERVER_TICK.register(server -> CopycatPanelBlockEntity.processLegacyFixes());
-        PlayerBlockBreakEvents.BEFORE
-            .register(
-                (level, player, pos, state, be) -> !(state.getBlock() instanceof CopycatPanelBlock) || !CopycatPanelBlock.breakOne(level, pos, state, player)
-            );
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (!source.is(DamageTypeTags.IS_FALL)) {
                 return true;
@@ -628,6 +627,11 @@ public class SolsMod implements ModInitializer {
         SoundRange.register();
         dev.stone.solsmod.sub.SubServers.register();
         dev.stone.solsmod.galaxy.GalaxyEvents.registerClicks();
+        // after every protection above (lobby, build lock, spawn, planet shields): this one breaks the side itself
+        PlayerBlockBreakEvents.BEFORE
+            .register(
+                (level, player, pos, state, be) -> !(state.getBlock() instanceof CopycatPanelBlock) || !CopycatPanelBlock.breakOne(level, pos, state, player)
+            );
         dev.stone.solsmod.sub.Ranks.register();
         dev.stone.solsmod.sub.KillStick.register(KILL_STICK);
         CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("op_blocks")))
@@ -650,6 +654,7 @@ public class SolsMod implements ModInitializer {
                 }
             );
         Assistant.register();
+        dev.stone.solsmod.agent.CodeAgent.register();
         SolsLog.init();
         LOGGER.info("Solsmod loaded");
         // last: let players without Solsmod join dedicated servers (Polymer)

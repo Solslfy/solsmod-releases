@@ -51,6 +51,9 @@ final class PearlDropBigTest {
                 b.landed(ALL);
                 check(b.mostPearls > 0 && b.mostPearls <= 600, "at most 600 pearls should fly at once, not " + b.mostPearls);
                 b.oneOnEachSpot();
+                // the ones without a pearl of their own don't come out of nowhere
+                check(b.watcher.pearlsSeen() >= 800, "PearlB should also see pearls for the NPCs that land without one, but saw " + b.watcher.pearlsSeen());
+                t.waitFor("the pearls to be gone from PearlB's screen", () -> b.watcher.sees("ender_pearl") == 0);
                 Set<String> names = t.fromServer(() -> new HashSet<>(b.npcs().stream().map(n -> n.getCustomName().getString()).toList()));
                 check(names.size() == ALL && names.contains("NPC 1") && names.contains("NPC " + ALL), "every NPC should have its own number, there are " + names.size() + " names");
                 t.waitFor("nearly everyone to rest", () -> b.resting() >= ALL * 0.95);

@@ -24,8 +24,8 @@ final class CopycatLookTest {
     private static final double IN_FRONT = 0.008;
 
     static void register(Map<String, ServerTests.Test> tests) {
-        // stone bricks have their own stairs, obsidian doesn't
-        for (Block copied : List.of(Blocks.STONE_BRICKS, Blocks.OBSIDIAN)) {
+        // stone bricks and quartz blocks have their own stairs, obsidian doesn't, and bamboo stairs are made of bamboo planks
+        for (Block copied : List.of(Blocks.STONE_BRICKS, Blocks.QUARTZ_BLOCK, Blocks.OBSIDIAN, Blocks.BAMBOO_BLOCK)) {
             tests.put("copycat: the oak stand-in never shows through " + copied.getName().getString(), t -> covers(t, copied.defaultBlockState()));
         }
     }
@@ -47,25 +47,47 @@ final class CopycatLookTest {
             }
         });
         try {
-            t.waitFor("the copied blocks to show", () -> placed.keySet().stream().allMatch(pos -> c.block(pos) != null && !c.displays(pos).isEmpty()
-                && c.displays(pos).stream().noneMatch(d -> d.block().isAir())));
-            ServerTests.sleep(500);
-            List<String> wrong = new ArrayList<>();
-            placed.forEach((pos, state) -> {
-                String shows = showsThrough(c, pos);
-                if (shows != null) {
-                    wrong.add(state + " at " + shows);
-                }
-            });
-            check(wrong.isEmpty(), wrong.size() + " of " + placed.size() + " show the stand-in, like " + (wrong.isEmpty() ? "" : wrong.getFirst()));
+            looksRight(t, c, placed, copied, "after placing them");
+            // like clicking one: the server sends the block again
+            t.onServer(() -> placed.forEach((pos, state) -> level.sendBlockUpdated(pos, state, state, Block.UPDATE_ALL)));
+            looksRight(t, c, placed, copied, "after the server sent them again");
+            // someone who gets them with the chunk instead of as a change
+            looksRight(t, t.join("Copycat2"), placed, copied, "for someone who joined later");
         } finally {
             t.onServer(() -> placed.keySet().forEach(pos -> level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS)));
         }
     }
 
-    /** A spot on the outside of the stand-in that no display is in front of, or null when it's all covered. */
-    private static String showsThrough(TestClient c, BlockPos pos) {
-        List<AABB> standIn = boxes(c.block(pos));
+    private static void looksRight(ServerTests t, TestClient c, Map<BlockPos, BlockState> placed, BlockState copied, String when) {
+        Block stairs = copied.is(Blocks.STONE_BRICKS) ? Blocks.STONE_BRICK_STAIRS : copied.is(Blocks.QUARTZ_BLOCK) ? Blocks.QUARTZ_STAIRS : null;
+        ServerTests.sleep(1500);
+        List<String> wrong = new ArrayList<>();
+        placed.forEach((pos, state) -> {
+            if (stairs != null && state.is(SolsMod.COPYCAT_STAIRS)) {
+                // the real stairs in the world itself: nothing under them to flicker, from any distance
+                if (!stairs.withPropertiesOf(state).equals(c.block(pos)) || !c.displays(pos).isEmpty()) {
+                    wrong.add(state + " is " + c.block(pos) + " with " + c.displays(pos).size() + " displays");
+                }
+                return;
+            }
+            // the stand-in comes with the chunk, which isn't kept here
+            BlockState standIn = (state.is(SolsMod.COPYCAT_STAIRS) ? Blocks.OAK_STAIRS : Blocks.OAK_TRAPDOOR).withPropertiesOf(state);
+            String shows = showsThrough(c, pos, boxes(standIn));
+            if (c.block(pos) != null && !c.block(pos).equals(standIn)) {
+                wrong.add(state + " is " + c.block(pos));
+            } else if (c.displays(pos).stream().anyMatch(d -> !d.block().equals(copied))) {
+                wrong.add(state + " shows " + c.displays(pos));
+            } else if (shows != null) {
+                wrong.add(state + " at " + shows);
+            } else if (c.displays(pos).stream().anyMatch(d -> d.viewRange() < 2.5F)) {
+                wrong.add(state + " turns into the stand-in when you're a few chunks away");
+            }
+        });
+        check(wrong.isEmpty(), wrong.size() + " of " + placed.size() + " show the stand-in " + when + ", like " + (wrong.isEmpty() ? "" : wrong.getFirst()));
+    }
+
+    /** A spot on the outside of the stand-in (drawn as these boxes) that no display is in front of, or null when it's all covered. */
+    static String showsThrough(TestClient c, BlockPos pos, List<AABB> standIn) {
         List<AABB> shown = new ArrayList<>();
         for (TestClient.BlockDisplay d : c.displays(pos)) {
             Vec3 at = d.pos().subtract(Vec3.atLowerCornerOf(pos)).add(d.move().x(), d.move().y(), d.move().z());

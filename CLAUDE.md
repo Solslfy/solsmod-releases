@@ -22,7 +22,8 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `/tpa`, backups, disguise, world export/import, per-sub settings), `pearl/` (Pearl Drop, NPCs),
   `copycat/`, `sorter/` (sorter hopper), `autodropper/`, `sensor/`, `glass/`, `guardian/`, `pulse/`,
   `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions),
-  `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players).
+  `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players),
+  `agent/` (`/agent`: the owner talks to their code agent from the game, only the account Solslfy).
 - `dev/stone/eventdetector/`: Event Detector. `com/stone/wirelessredstone/`: Wireless Redstone.
 - `com/zack858/orbitalstrikewemmbu/`: Orbital Strike, and **`OrbitalStrikeConfig`**, which holds
   every server setting (`config/carpetfix.json`; field, `ConfigData` key, `load`, `save`,
@@ -38,29 +39,46 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   block state changes the fingerprint, so old clients see stand-ins until they update. Keep new client
   features working when the server doesn't have them (and the other way round): check
   `ServerPlayNetworking.canSend` before sending a payload.
+- **Stand-ins and walking**: Polymer checks a vanilla player's movement against the stand-in's shape, not the real
+  block's `getCollisionShape`. A stand-in must be about as thin as the block; what it can't be solid for (copycat panels
+  on several sides) goes in `copycat/PanelWalls`, which puts players back who go through it.
+  What a stand-in can't look like by its state alone (copycat stairs of a material with its own stairs) is sent as that
+  block right after it, in `Shown.onPolymerBlockSend`, never as a display over a visible stand-in: those flicker.
 - **Sub servers** are Fantasy runtime worlds `solsmod:sub_<name>[_nether|_end]`, each with its own player
   state and its own settings file (`world/solsmod/subservers/settings/<name>.json`). `getConfig()` returns
   the settings of the sub server in context: wrap code that runs outside a level tick or packet in
   `SubSettings.enter(level)` / `restore(before)`. The lobby is protected (no break/place/damage/hunger
-  for non-builders).
+  for non-builders). A `PlayerBlockBreakEvents.BEFORE` listener that changes blocks itself (copycat panels lose one side)
+  must be registered after `SubServers.register()` and `GalaxyEvents.registerClicks()`, or it skips every protection.
 - **Big crowds** (`pearl/NpcCrowd`, `pearl/BigDrop`): a drop of over 1,000 throws 600 pearls and lands everyone else a
-  few at a time (saved in `world/solsmod/pearl_drops/` until it's done). With over 500 NPCs loaded, the ones that only
+  few at a time (saved in `world/solsmod/pearl_drops/` until it's done). Players near those see pearls too (`PearlRain`), which are
+  only on their screens, never in the world. With over 500 NPCs loaded, the ones that only
   stand there rest: they're out of the world's tick list and entity tracker until something happens to them. Anything
   new that changes an NPC without `hurtServer`, a push, a move, new gear, an effect or synced data must call
   `NpcCrowd.Member.solsmod$happened()`, or it only shows about a minute later. Players are sent the nearest
   `npc-view-limit` NPCs. Test pearl drops with a big one too.
-- **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a round planet per player, each in
+- **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a planet per player, each in
   the middle of its own 400 block square. Everything about one is in `solsmod_galaxy.dat` in that world's folder, so
   backups, restores and deleting include it. It adds **no blocks, items or entities** (vanilla players use all of it):
   gear is vanilla items with a hidden tag (`Gear.of`), vehicles and machines (`Rig`) are one saved item display plus
   looks, a hit box and seats that are made again whenever it loads. Never take entities out of the world inside
   `ENTITY_LOAD`/`ENTITY_UNLOAD` (it crashes the server while a chunk unloads): schedule it. Anything shot from a rig must
-  pass that rig to `Arms.shoot`, or it hits its own box. A planet's shape comes only from its seed (`PlanetShape`):
+  pass that rig to `Arms.shoot`, or it hits its own box. A planet's shape comes only from its seed and size (`PlanetShape`):
   changing that code changes the planets of galaxies that already exist, in the chunks nobody has seen yet.
+  `IslandShape` is every planet since 1.92.0. It's worked out for the biggest size, and a smaller planet shows less of it,
+  so growing (`Galaxy.growMore`) only adds blocks where the old size had none (`covers`) and never touches what people
+  built. `BallShape` is the small planets of before that, which stay the middle of the bigger one. Who may be on a
+  planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
+  `LICENSE-GALAXY.md`, which is in every jar.
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved
   and survive a restart or crash.
+- **Code agent** (`agent/`): `/agent`, `/agent-new` and `/agent-stop` talk to SolsBot's code agent website
+  (`/api/agent/...`, the same calls its page makes). Its access code lets whoever has it use the code agent, so it's only
+  typed in a window (never a command or chat), saved in `config/solsmod-agent.json`, and never logged. Only the account
+  Solslfy, by UUID, can use any of it, and `CodeAgent.isOwner` also refuses commands run in their name (`/execute as`,
+  signs, the assistant). Keep it that way for anything new there.
 
 ## Rules
 
@@ -92,15 +110,15 @@ The jar is `build/libs/Solsmod-26.2-fabric-<version>.jar`.
 
 `src/servertest/` holds the server tests: a real server on a new flat world, with players that connect over TCP and
 only know what the server sent them (`TestClient`). It's its own mod and is never in the released jar. Run all of them
-before every PR (2 to 5 minutes), or only the ones with a word in their name:
+before every PR (about 15 minutes), or only the ones with a word in their name:
 
 ```
 ./gradlew runServerTest --no-daemon > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
 ./gradlew runServerTest --no-daemon -Ponly=drop > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
 ```
 
-Give it at least 10 minutes (the VPS can be busy), and run it in the background when that's longer than your shell
-allows. It exits with 0 only when every test passed. It stops itself after 15 minutes.
+Give it at least 30 minutes (the VPS can be busy), and run it in the background when that's longer than your shell
+allows. It exits with 0 only when every test passed. It stops itself when one test takes over 5 minutes.
 
 - **Every bug gets a test that fails first**, every feature gets one too: add a class like `DropTest` and list it in
   `ServerTests`. Look at both sides: what the server has (`t.player(c)`) and what the player sees (`TestClient`: slot,

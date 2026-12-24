@@ -44,8 +44,8 @@ import net.minecraft.world.phys.Vec3;
  * (1-30). Nobody takes fall damage from the launch, and the portals disappear afterwards, putting back whatever
  * blocks were there. A drop of more than {@link BigDrop#FROM}, or onto spots further than {@link BigDrop#PEARL_RADIUS}
  * from their middle, falls as pearls instead. What the portals replace is written down first ({@link PortalBlocks}), so a
- * crash doesn't leave them in the world. A restart while people are still
- * waiting brings them all out at once and takes the portals away first.
+ * crash doesn't leave them in the world. A restart while people are still waiting brings them all out at once and takes
+ * the portals away first.
  */
 public final class PortalDrop {
     /** Tag on NPCs that are still flying out of a portal: their brain leaves them alone until they land. */

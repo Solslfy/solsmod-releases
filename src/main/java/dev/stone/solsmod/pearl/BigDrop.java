@@ -35,6 +35,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Util;
@@ -42,14 +43,15 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * The part of a very big (or very wide) pearl drop that has no pearls of its own. {@link #PEARLS} pearls come down in the
  * middle; once they land, everyone else lands around them, chunk by chunk from the middle outwards, as many a tick as
- * the server can take. Chunks load in the background and are let go again once their NPCs are in them.
+ * the server can take. Players near them see pearls come down for those too ({@link PearlRain}). Chunks load in the
+ * background and are let go again once their NPCs are in them.
  * <p>
  * What's still to land is kept in world/solsmod/pearl_drops/, so a restart or crash carries on with it.
  */
@@ -60,12 +62,16 @@ final class BigDrop {
     static final int PEARLS = 600;
     /** Pearls only go this far from the middle (drops wider than this land in the background too). */
     static final double PEARL_RADIUS = 64.0;
-    /** The rest starts landing when the first pearls do: about as long as they fly. */
-    private static final int WAIT = 60;
+    /** The rest starts landing when the first pearls do: about as long as they fly, less what the others' pearls take. */
+    private static final int WAIT = 60 - PearlRain.TICKS;
     /** Chunks loading at the same time. */
     private static final int LOADING = 16;
+    /** Chunks in use at the same time, also those with pearls on their way down. */
+    private static final int IN_USE = 64;
     /** Once this many landed in finished chunks, the next chunks wait a tick: writing down the ones that unload takes time too. */
     private static final int A_TICK = 400;
+    /** However slow the server is, pearls come down for this many a tick (while the ones before are down in time). */
+    private static final double LEAST_PACE = 10.0;
     /** A chunk that takes longer than this (ticks) is skipped, so the drop always ends. */
     private static final int CHUNK_TIMEOUT = 1200;
     /** A sub server's worlds can open after the server has started: a saved drop waits this long for them. */
@@ -139,6 +145,11 @@ final class BigDrop {
     /** The chunks being loaded, in the order they're needed: where each one's NPCs end, and when it was asked for. */
     private final ArrayDeque<Part> loading = new ArrayDeque<>();
     private int asked;
+    /** Where its pearls come from: the thrower's side. */
+    private Vec3 from;
+    /** How many NPCs a tick get pearls now, and how many may get them right away. */
+    private double pace = 50.0;
+    private double mayThrow;
     private int missed;
     private int waitedForWorld;
     private boolean cancelled;
@@ -150,12 +161,16 @@ final class BigDrop {
 
     private static final class Part {
         final ChunkPos chunk;
+        final int start;
         final int end;
         final int since;
-        boolean looked;
+        /** When its NPCs land (their pearls are on the way down until then), or -1 while it's loading. */
+        int landsAt = -1;
+        boolean pearls;
 
-        Part(ChunkPos chunk, int end, int since) {
+        Part(ChunkPos chunk, int start, int end, int since) {
             this.chunk = chunk;
+            this.start = start;
             this.end = end;
             this.since = since;
         }
@@ -202,6 +217,7 @@ final class BigDrop {
         BigDrop big = new BigDrop(
             new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, inOrder(rest, cx, cz)), level.getServer().getTickCount() + WAIT, false, total
         );
+        big.from = PearlDrop.towardsThrower(level, owner, cx, cz);
         LANDING.add(big);
         big.save(level.getServer(), new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, inOrder(rest.and(pearls), cx, cz)), 0, true);
     }
@@ -234,7 +250,7 @@ final class BigDrop {
     /** Runs this (on the server thread) once the terrain around the middle of a drop is there, right away if it is already. */
     static void whenLoaded(ServerLevel level, double cx, double cz, double radius, Runnable then) {
         ChunkPos middle = new ChunkPos((int) Math.floor(cx) >> 4, (int) Math.floor(cz) >> 4);
-        // at least as far as the stream comes from
+        // at least as far as the pearls come from
         int around = (int) Math.ceil(Math.max(radius + 8.0, 64.0) / 16.0);
         THROWING.add(then);
         level.getChunkSource().addTicketAndLoadWithRadius(TICKET, middle, around).handleAsync((done, error) -> {
@@ -339,17 +355,19 @@ final class BigDrop {
         String before = SubSettings.enter(level);
         try {
             int first = this.next;
+            int tick = server.getTickCount();
+            this.loadAhead(level, tick);
+            this.throwPearls(level, tick, until);
             while (this.next - first < A_TICK) {
-                this.loadAhead(level, server.getTickCount());
+                this.loadAhead(level, tick);
                 Part part = this.loading.peek();
                 if (part == null) {
                     this.finished = true;
                     this.tell(server, true);
                     return true;
                 }
-                LevelChunk chunk = level.getChunkSource().getChunkNow(part.chunk.x(), part.chunk.z());
-                if (chunk == null || this.resumed && !level.areEntitiesLoaded(part.chunk.pack())) {
-                    int waited = server.getTickCount() - part.since;
+                if (!this.ready(level, part)) { // (or not any more: its ticket ran out)
+                    int waited = tick - Math.max(part.since, part.landsAt);
                     if (waited > CHUNK_TIMEOUT) {
                         SolsMod.LOGGER.warn("Pearl drop: chunk {} didn't load, {} NPCs skipped", part.chunk, part.end - this.next);
                         this.missed += part.end - this.next;
@@ -360,15 +378,14 @@ final class BigDrop {
                     if (waited > 0 && waited % ASK_AGAIN == 0) {
                         level.getChunkSource().addTicketWithRadius(TICKET, part.chunk, 0);
                     }
-                    break; // still loading: carry on next tick
+                    break;
+                }
+                if (part.landsAt < 0 || part.landsAt > tick) {
+                    break; // still loading, or its pearls are still in the air: carry on in a later tick
                 }
                 if (!this.lookedUp) {
                     this.block = PearlDrop.blockFromTag(level, this.plan.blockTag) instanceof PearlDropBlockEntity be ? be : null;
                     this.lookedUp = true;
-                }
-                if (this.resumed && !part.looked) {
-                    part.looked = true;
-                    this.alreadyThere(level, part.chunk);
                 }
                 while (this.next < part.end) {
                     if (this.next > first && System.nanoTime() >= until) { // (at least one a tick, however slow the server is)
@@ -386,8 +403,69 @@ final class BigDrop {
         }
     }
 
+    private boolean ready(ServerLevel level, Part part) {
+        return level.getChunkSource().getChunkNow(part.chunk.x(), part.chunk.z()) != null
+            && (!this.resumed || level.areEntitiesLoaded(part.chunk.pack()));
+    }
+
+    /**
+     * Lets go of the pearls for the next chunks that are there, where someone sees them: their NPCs land when those do. No
+     * more of them than have been landing in time lately, or the pearls would be gone long before their NPCs are there.
+     */
+    private void throwPearls(ServerLevel level, int tick, long until) {
+        Part head = this.loading.peek();
+        if (head != null && head.landsAt >= 0 && head.landsAt < tick) {
+            if (head.pearls) {
+                this.pace = Math.max(LEAST_PACE, this.pace * 0.9);
+            }
+            return; // the server can't keep up: first the ones that should be down already
+        }
+        this.pace = Math.min(A_TICK, this.pace + 1.0);
+        this.mayThrow = Math.min(A_TICK, this.mayThrow + this.pace);
+        boolean any = false;
+        for (Part part : this.loading) {
+            if (part.landsAt >= 0) {
+                continue;
+            }
+            if (!this.ready(level, part) || any && System.nanoTime() >= until) {
+                return;
+            }
+            List<ServerGamePacketListenerImpl> seenBy = PearlRain.seenBy(level, part.chunk);
+            if (!seenBy.isEmpty() && this.mayThrow <= 0.0) {
+                return;
+            }
+            any = true;
+            if (this.resumed) {
+                this.alreadyThere(level, part.chunk);
+            }
+            if (seenBy.isEmpty()) {
+                part.landsAt = tick;
+                continue;
+            }
+            if (this.from == null) { // (it carries on after a restart)
+                this.from = PearlDrop.towardsThrower(level, this.plan.owner, this.plan.xs[part.start], this.plan.zs[part.start]);
+            }
+            List<double[]> places = new ArrayList<>();
+            for (int i = part.start; i < part.end; i++) {
+                if (!this.isDown(i)) {
+                    places.add(new double[]{this.plan.xs[i], this.plan.zs[i]});
+                }
+            }
+            PearlRain.show(level, this.from, seenBy, places);
+            part.landsAt = tick + PearlRain.TICKS;
+            part.pearls = true;
+            this.mayThrow -= part.end - part.start;
+        }
+    }
+
+    /** Whether this one landed before the restart or crash. */
+    private boolean isDown(int i) {
+        return !this.seen.isEmpty() && this.plan.who[i] >= 0 && this.seen.containsKey(this.plan.slots.get(this.plan.who[i]).id());
+    }
+
     private void loadAhead(ServerLevel level, int tick) {
-        while (this.loading.size() < LOADING && this.asked < this.plan.xs.length) {
+        while (this.loading.size() < IN_USE && this.asked < this.plan.xs.length
+            && this.loading.stream().filter(p -> p.landsAt < 0).count() < LOADING) {
             int from = this.asked;
             int cx = (int) Math.floor(this.plan.xs[from]) >> 4;
             int cz = (int) Math.floor(this.plan.zs[from]) >> 4;
@@ -397,7 +475,7 @@ final class BigDrop {
             }
             ChunkPos chunk = new ChunkPos(cx, cz);
             hold(level, chunk);
-            this.loading.add(new Part(chunk, end, tick));
+            this.loading.add(new Part(chunk, from, end, tick));
             this.asked = end;
         }
     }
@@ -433,7 +511,7 @@ final class BigDrop {
         if (id != null && this.seen.containsKey(id)) {
             return;
         }
-        net.minecraft.world.phys.Vec3 at = PearlDrop.landingFrom(level, this.plan.xs[i], this.plan.zs[i]);
+        Vec3 at = PearlDrop.landingFrom(level, this.plan.xs[i], this.plan.zs[i]);
         if (at == null) {
             this.missed++; // nothing to land on (the void)
             return;

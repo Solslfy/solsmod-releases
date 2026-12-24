@@ -11,13 +11,10 @@ import dev.stone.solsmod.pearl.SpawnMap;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
-
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -37,7 +34,7 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * A Pearl Drop's stream comes in from the thrower's side (z 60, the spots are around z 14), or from straight above when
+ * A Pearl Drop's pearls come in from the thrower's side (z 60, the spots are around z 14), or from straight above when
  * something is in its way, and every NPC ends up on a picked spot either way.
  */
 final class PearlDropTest {
@@ -55,7 +52,7 @@ final class PearlDropTest {
         });
         tests.put("pearl drop thrown from a cliff top", t -> {
             Drop d = new Drop(t, MAIN);
-            // low enough for the beam to pass over it, but the way down from there to the spots goes through its edge
+            // low enough for the pearls to start above it, but their way down to the spots goes through its edge
             d.throwerUp = 16;
             d.build(-15, 30, 0, 15, 20, 62, Blocks.STONE);
             d.pull(false);
@@ -65,18 +62,24 @@ final class PearlDropTest {
             d.build(-20, 35, 0, 100, 35, 35, Blocks.STONE);
             d.pull(false);
         });
-        tests.put("pearl drop fans out exactly when planned", t -> {
-            // a tick early and it flies another way than the one that was checked for walls: now and then one hit a tower
-            Map<Entity, Integer> flown = new ConcurrentHashMap<>();
-            ServerTickEvents.END_SERVER_TICK.register(server -> {
-                for (Entity e : server.overworld().getAllEntities()) {
-                    if (e instanceof ThrownEnderpearl && e.entityTags().stream().anyMatch(tag -> tag.startsWith(PearlDrop.AIM_PREFIX))) {
-                        flown.put(e, e.tickCount);
-                    }
+        tests.put("pearl drop flies smoothly and lands as a wave", t -> {
+            Drop d = new Drop(t, MAIN);
+            // far enough apart that who's first is clear
+            d.radius = 15;
+            List<Double> order = java.util.Collections.synchronizedList(new ArrayList<>());
+            ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
+                if (e instanceof Mannequin && level == d.level) {
+                    order.add(e.getZ());
                 }
             });
-            new Drop(t, MAIN).pull(true);
-            check(!flown.isEmpty() && flown.values().stream().allMatch(n -> n == PearlDrop.BEAM_TICKS), "the pearls should fan out after " + PearlDrop.BEAM_TICKS + " ticks, not " + new HashSet<>(flown.values()));
+            d.pull(true);
+            // they used to fly in a line, then all turn off at once in mid-air
+            check(d.watcher.pearlsSeen() > 0 && d.watcher.pearlTurn() < 0.05, "a pearl changed its speed by " + d.watcher.pearlTurn() + " blocks a tick in mid-air");
+            // the thrower is at the high z: the nearest to them land first, the farthest last
+            int half = order.size() / 2;
+            double first = order.subList(0, half).stream().mapToDouble(z -> z).average().orElseThrow();
+            double last = order.subList(half, order.size()).stream().mapToDouble(z -> z).average().orElseThrow();
+            check(first > last + 8.0, "the first half landed around z " + first + " and the second around z " + last);
         });
         tests.put("pearl drop with a tower between the spots", t -> {
             Drop d = new Drop(t, MAIN);
