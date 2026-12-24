@@ -385,7 +385,7 @@ public final class NpcCrowd {
 
     /** Whether this NPC has something to do, or could any moment, so it mustn't rest. */
     public static boolean needed(Mannequin npc) {
-        if (NpcBrain.hasWork(npc)) {
+        if (NpcBrain.hasWork(npc) || npc.entityTags().contains(PortalDrop.FLYING)) {
             return true;
         }
         if (!(npc.level() instanceof ServerLevel level) || !BUSY.contains(level)) {
@@ -421,9 +421,9 @@ public final class NpcCrowd {
         double dz = sight == null ? 0.0 : player.getZ() - sight.z;
         if (sight == null || sight.level != player.level() || dx * dx + dz * dz > FRESH * FRESH) {
             // they just joined or teleported: not the whole crowd until the next look
-            if (sight != null) {
-                LEFT.computeIfAbsent(player.getUUID(), id -> new ArrayList<>()).add(sight);
-            }
+            // with no look of them yet they may see anything from before the crowd: the next look goes over all of it
+            LEFT.computeIfAbsent(player.getUUID(), id -> new ArrayList<>())
+                .add(sight != null ? sight : new Sight(player.level(), Double.MAX_VALUE, Double.MAX_VALUE, player.getX(), player.getZ()));
             sight = sight(player);
             SIGHTS.put(player.getUUID(), sight);
         }
@@ -503,7 +503,8 @@ public final class NpcCrowd {
             int[] rings = new int[(int) Math.min(r, most) + 1];
             int n = 0;
             for (Mannequin m : around(player, rings.length)) {
-                int d = (int) Math.sqrt(flat(m, player));
+                // rounded up: ring r is everything further than r - 1 and at most r away, as the game measures it
+                int d = (int) Math.ceil(Math.sqrt(flat(m, player)));
                 if (d < rings.length) {
                     rings[d]++;
                     n++;
@@ -521,7 +522,7 @@ public final class NpcCrowd {
         for (int r = 0; r < rings.length; r++) {
             n += rings[r];
             if (n > limit) {
-                return Math.max(1, r); // a player standing in a pile of them still sees that pile
+                return Math.max(1, r - 1); // a player standing in a pile of them still sees that pile
             }
         }
         return Double.MAX_VALUE;

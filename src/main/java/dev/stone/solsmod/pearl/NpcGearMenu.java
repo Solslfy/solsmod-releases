@@ -44,6 +44,7 @@ public class NpcGearMenu extends ChestMenu {
         // on a Polymer server players without Solsmod need a vanilla menu type (same 9x4 layout)
         return dev.stone.solsmod.SolsPolymer.active() ? net.minecraft.world.inventory.MenuType.GENERIC_9x4 : super.getType();
     }
+    private static final int PORTAL = 6;
     private static final int SKIN = 15;
     private static final int NAME = 14;
     private static final int LOCK = 17;
@@ -91,6 +92,7 @@ public class NpcGearMenu extends ChestMenu {
     public static NpcGearMenu create(int id, Inventory inv, PearlDropBlockEntity be) {
         SimpleContainer box = new SimpleContainer(36);
         fillButtons(box);
+        box.setItem(PORTAL, portalButton(be.isPortalDrop()));
         box.setItem(SKIN, skinButton(be.getSkinName()));
         box.setItem(NAMES, namesButton(be.isRandomNames()));
         box.setItem(NAME, nameButton(be.getNpcName()));
@@ -288,6 +290,21 @@ public class NpcGearMenu extends ChestMenu {
         );
     }
 
+    private static ItemStack portalButton(boolean on) {
+        return named(
+            on ? Items.CRYING_OBSIDIAN : Items.OBSIDIAN,
+            "Portal drop: " + (on ? "ON" : "OFF"),
+            on ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
+            line("ON: NPCs and players fly out of nether"),
+            line("portals where you aim (like the Portal"),
+            line("Cannon's TNT carts) instead of falling"),
+            line("as pearls. No fall damage. The portals"),
+            line("vanish afterwards."),
+            line(""),
+            line("Click to turn " + (on ? "off" : "on"))
+        );
+    }
+
     private static Item glass(boolean purple) {
         return purple ? Items.STAINED_GLASS_PANE.purple() : Items.STAINED_GLASS_PANE.black();
     }
@@ -411,6 +428,11 @@ public class NpcGearMenu extends ChestMenu {
                     this.be.setRandomNames(on);
                     this.box.setItem(NAMES, namesButton(on));
                     this.box.setItem(NAME, nameButton(this.be.getNpcName()));
+                    this.click(player);
+                } else if (slotId == PORTAL && this.be != null) {
+                    boolean on = !this.be.isPortalDrop();
+                    this.be.setPortalDrop(on);
+                    this.box.setItem(PORTAL, portalButton(on));
                     this.click(player);
                 } else if (slotId == 4) {
                     for (int g = 0; g < SLOTS.length; g++) {

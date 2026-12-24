@@ -495,6 +495,9 @@ public final class NpcBrain {
                 LivingEntity npc = ex.getKey();
                 if (npc.level() == level && npc.isAlive() && !npc.isRemoved()) {
                     NpcBrain.State s = ex.getValue();
+                    if (PortalDrop.stillFlying(npc)) {
+                        continue; // shot out of a portal: let it fly until it lands
+                    }
                     if (s.owner == null && npc.tickCount % 20 == 0) {
                         s.owner = ownerOf(npc);
                     }

@@ -197,7 +197,7 @@ public final class PearlDrop {
                             c -> {
                                 MinecraftServer all = ((CommandSourceStack)c.getSource()).getServer();
                                 // the ones still landing don't come, and the ones in chunks that aren't loaded go when they load
-                                int removed = BigDrop.cancel(all, null);
+                                int removed = BigDrop.cancel(all, null) + PortalDrop.cancel(null);
                                 NpcDrops.allGone(all, null);
                                 List<Entity> npcs = new ArrayList<>();
 
@@ -365,6 +365,7 @@ public final class PearlDrop {
                     if (OrbitalStrikeWemmbuMod.getConfig().isPearlDropReplaceNpcs()) {
                         List<Entity> old = new ArrayList<>();
                         BigDrop.cancel(server, blockTag);
+                        PortalDrop.cancel(blockTag);
                         NpcDrops.allGone(server, blockTag);
                         for (ServerLevel level : server.getAllLevels()) {
 
@@ -380,11 +381,20 @@ public final class PearlDrop {
                     List<Long> spots = be.getSpots();
                     ServerLevel dropLevel = spots.isEmpty() ? puller.level() : blockLevel;
                     BlockPos aim = spots.isEmpty() ? OrbitalStrikeLogic.aimOrSelf(puller, 1000.0) : centre(blockLevel, spots);
-                    drop(dropLevel, aim, targets.subList(0, players), slots, blockTag, puller.getUUID().toString(), fresh, spots);
+                    boolean portals = be.isPortalDrop() && total <= BigDrop.FROM
+                        && spots.stream().allMatch(s -> Math.hypot(SpawnMap.x(s) - aim.getX(), SpawnMap.z(s) - aim.getZ()) <= BigDrop.PEARL_RADIUS);
+                    if (portals) {
+                        PortalDrop.start(dropLevel, aim, targets.subList(0, players), slots, blockTag, puller.getUUID().toString(), fresh,
+                            NpcDrops.next(server), spots);
+                    } else {
+                        drop(dropLevel, aim, targets.subList(0, players), slots, blockTag, puller.getUUID().toString(), fresh, spots);
+                    }
                     String extra = (offline > 0 ? ", " + offline + " offline" : "")
                         + (banned > 0 ? ", " + banned + " NPC" + (banned == 1 ? "" : "s") + " death-banned" : "");
                     puller.sendOverlayMessage(
-                        Component.literal("Dropped " + String.format("%,d", total) + (total == 1 ? " pearl" : " pearls") + extra)
+                        Component.literal((portals ? "Portal drop: " + String.format("%,d", total) + " coming"
+                            : "Dropped " + String.format("%,d", total) + (total == 1 ? " pearl" : " pearls")
+                                + (be.isPortalDrop() ? " (too big for portals)" : "")) + extra)
                             .withStyle(ChatFormatting.LIGHT_PURPLE)
                     );
                 }
@@ -887,6 +897,7 @@ public final class PearlDrop {
     /** These worlds are put back from a backup, before they load: drops that were still landing in them stop. */
     public static void restored(MinecraftServer server, Set<Identifier> worlds) {
         BigDrop.forget(server, worlds);
+        PortalBlocks.forget(server, worlds);
     }
 
     static BlockEntity blockFromTag(ServerLevel any, String blockTag) {
