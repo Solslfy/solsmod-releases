@@ -119,6 +119,51 @@ final class PearlDropBigTest {
                 t.onServer(() -> made.forEach(Entity::discard));
             }
         });
+        tests.put("npc view limit: it holds when the game asks before the crowd's first look", t -> {
+            TestClient c = t.join("PearlB");
+            t.safe(c);
+            List<Mannequin> made = new ArrayList<>();
+            t.command("solsmod-setting npc-view-limit 2000");
+            try {
+                t.command("tp PearlB 8.5 -60 14.5");
+                sleep(1000);
+                t.onServer(() -> {
+                    ServerPlayer p = t.player(c);
+                    for (int i = 0; i < 600; i++) {
+                        Mannequin m = new Mannequin(EntityTypes.MANNEQUIN, p.level());
+                        // all within 30 blocks: further ones are not sent to anyone
+                        m.setPos(p.getX() - 15 + i % 30, p.getY(), p.getZ() + 6 + i / 30);
+                        m.addTag(PearlDrop.NPC_TAG);
+                        p.level().addFreshEntity(m);
+                        made.add(m);
+                    }
+                });
+                try {
+                    t.waitFor("nearly all of them to rest, and to be seen", () -> c.sees("mannequin") > 590
+                        && made.stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).count() > 590);
+                } catch (AssertionError e) {
+                    throw new AssertionError(e.getMessage() + ": they see " + c.sees("mannequin") + ", "
+                        + t.fromServer(() -> made.stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).count()) + " rest");
+                }
+                sleep(1000);
+                // the crowd has no look of them yet, and the game asks first
+                t.onServer(() -> {
+                    t.server.getCommands().performPrefixedCommand(t.server.createCommandSourceStack(), "solsmod-setting npc-view-limit 100");
+                    try {
+                        var sights = NpcCrowd.class.getDeclaredField("SIGHTS");
+                        sights.setAccessible(true);
+                        ((Map<?, ?>)sights.get(null)).remove(c.uuid());
+                    } catch (ReflectiveOperationException e) {
+                        throw new AssertionError(e);
+                    }
+                    NpcCrowd.viewRange(made.get(0), t.player(c), 512);
+                });
+                t.waitFor("only the nearest 100 to be seen", () -> c.sees("mannequin") <= 100);
+            } finally {
+                t.command("solsmod-setting npc-view-limit 2000");
+                t.onServer(() -> made.forEach(Entity::discard));
+            }
+        });
         tests.put("big pearl drop: a resting NPC falls, gets hurt, moves and dresses", t -> {
             Big b = new Big(t);
             try {

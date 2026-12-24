@@ -419,9 +419,9 @@ public final class NpcCrowd {
         double dz = sight == null ? 0.0 : player.getZ() - sight.z;
         if (sight == null || sight.level != player.level() || dx * dx + dz * dz > FRESH * FRESH) {
             // they just joined or teleported: not the whole crowd until the next look
-            if (sight != null) {
-                LEFT.computeIfAbsent(player.getUUID(), id -> new ArrayList<>()).add(sight);
-            }
+            // with no look of them yet they may see anything from before the crowd: the next look goes over all of it
+            LEFT.computeIfAbsent(player.getUUID(), id -> new ArrayList<>())
+                .add(sight != null ? sight : new Sight(player.level(), Double.MAX_VALUE, Double.MAX_VALUE, player.getX(), player.getZ()));
             sight = sight(player);
             SIGHTS.put(player.getUUID(), sight);
         }
