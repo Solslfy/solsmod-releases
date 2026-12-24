@@ -368,6 +368,22 @@ public final class CodeAgentTest {
         check(inWindow(sols).isEmpty(), "what was sent is still in the window: " + inWindow(sols));
         check(site.said.size() == 1, "sent twice: " + site.said);
 
+        // typed again while it's already looking
+        site.drop = site.brokenAfterSend = true;
+        sols.command("agent-new build a barn");
+        t.waitFor("that it'll look for the barn", () -> count(sols, "I'll look whether it got that") == 2);
+        int before = site.heldReads;
+        site.holdReads = true;
+        site.drop = site.brokenAfterSend = site.broken = false;
+        t.waitFor("it to look for the barn", () -> site.heldReads > before);
+        sols.command("agent-new build a barn");
+        sleep(500);
+        site.holdReads = false;
+        t.waitFor("the barn", () -> site.said.contains("new: build a barn") && count(sols, "Sent. ") == 2);
+        check(!has(sols, "opens it again"), "it offered to open again what was already being sent again");
+        check(inWindow(sols).isEmpty(), "what was sent while it looked is still in the window: " + inWindow(sols));
+        check(site.said.size() == 2, "the barn was sent twice: " + site.said);
+
         // the same when it's clear that it didn't get there
         site.broken = true;
         sols.command("agent with sails");
@@ -387,7 +403,7 @@ public final class CodeAgentTest {
         site.broken = false;
         check(inWindow(sols).equals(a), "the first window doesn't have the first message");
         sols.click(button(t, sols, "Send", a));
-        t.waitFor("the first", () -> site.said.contains("T1: " + a));
+        t.waitFor("the first", () -> site.said.contains("T2: " + a));
         check(inWindow(sols).equals(b), "the second message is gone");
     }
 
