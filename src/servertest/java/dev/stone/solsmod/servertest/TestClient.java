@@ -136,12 +136,16 @@ public final class TestClient {
     /** Where the server last put this player. */
     private volatile PositionMoveRotation at = new PositionMoveRotation(Vec3.ZERO, Vec3.ZERO, 0.0F, 0.0F);
     private long saidWhere = Long.MAX_VALUE / 2;
+    /** How often the server put this player somewhere: once more for every move it didn't allow. */
+    private volatile int putBack;
+    private final boolean takesPack;
     private volatile String disconnected;
     private volatile int menu;
     private volatile int menuState;
 
-    public TestClient(MinecraftServer server, String name) {
+    public TestClient(MinecraftServer server, String name, boolean takesPack) {
         this.name = name;
+        this.takesPack = takesPack;
         Arrays.fill(this.hotbar, ItemStack.EMPTY);
         int port = server.getPort();
         var buffers = RegistryFriendlyByteBuf.decorator(server.registryAccess());
@@ -304,6 +308,28 @@ public final class TestClient {
             new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false), ++this.sequence));
     }
 
+    /** Goes to a spot in steps of a tenth of a block, like walking there: stops where the server doesn't allow it. */
+    public boolean walk(Vec3 to) {
+        int before = this.putBack;
+        Vec3 from = position();
+        int steps = Math.max(1, (int)Math.ceil(from.distanceTo(to) * 10));
+        for (int i = 1; i <= steps && this.putBack == before; i++) {
+            synchronized (this) {
+                if (this.putBack == before) {
+                    this.at = new PositionMoveRotation(from.lerp(to, (double)i / steps), Vec3.ZERO, this.at.yRot(), this.at.xRot());
+                    sendPosition();
+                }
+            }
+            ServerTests.sleep(50);
+        }
+        ServerTests.sleep(250); // it can still be put back for the last step
+        return this.putBack == before;
+    }
+
+    public Vec3 position() {
+        return this.at.position();
+    }
+
     /** Turns the head. */
     public synchronized void look(float yaw, float pitch) {
         this.at = new PositionMoveRotation(this.at.position(), Vec3.ZERO, yaw, pitch);
@@ -389,6 +415,10 @@ public final class TestClient {
             case ClientboundKeepAlivePacket k -> this.conn.send(new ServerboundKeepAlivePacket(k.getId()));
             case ClientboundPingPacket p -> this.conn.send(new ServerboundPongPacket(p.getId()));
             case ClientboundResourcePackPushPacket r -> {
+                if (!this.takesPack) {
+                    this.conn.send(new ServerboundResourcePackPacket(r.id(), ServerboundResourcePackPacket.Action.DECLINED));
+                    return;
+                }
                 // the server waits for the pack before it lets anyone in
                 for (var answer : List.of(ServerboundResourcePackPacket.Action.ACCEPTED, ServerboundResourcePackPacket.Action.DOWNLOADED,
                     ServerboundResourcePackPacket.Action.SUCCESSFULLY_LOADED)) {
@@ -408,6 +438,7 @@ public final class TestClient {
             case ClientboundPlayerPositionPacket p -> {
                 // the server only moves its chunks along with a player who says where they are now
                 this.at = PositionMoveRotation.calculateAbsolute(this.at, p.change(), p.relatives());
+                this.putBack++;
                 this.conn.send(new ServerboundAcceptTeleportationPacket(p.id()));
                 sendPosition();
             }
