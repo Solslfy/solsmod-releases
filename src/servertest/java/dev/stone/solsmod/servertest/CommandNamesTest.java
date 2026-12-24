@@ -244,7 +244,7 @@ final class CommandNamesTest {
     }
 
     /** Types a command and waits for an answer with this in it. */
-    private static void says(TestClient c, String command, String answer) {
+    static void says(TestClient c, String command, String answer) {
         int before = c.chat().size();
         c.command(command);
         long until = System.currentTimeMillis() + 10000;

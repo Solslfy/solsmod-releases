@@ -1,6 +1,11 @@
 package dev.stone.solsmod.servertest;
 
+import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.builder.ArgumentBuilder;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import dev.stone.solsmod.pearl.SpawnMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
@@ -12,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
@@ -29,7 +34,6 @@ import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
-import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
@@ -48,12 +52,18 @@ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket;
+import net.minecraft.network.protocol.game.ClientboundCommandsPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundDisguisedChatPacket;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerChatPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
@@ -61,10 +71,8 @@ import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
-import net.minecraft.network.protocol.game.ClientboundDisguisedChatPacket;
-import net.minecraft.network.protocol.game.ClientboundPlayerChatPacket;
-import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
@@ -90,6 +98,7 @@ import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundLoginAcknowledgedPacket;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dialog.Dialog;
 import net.minecraft.server.network.EventLoopGroupHolder;
@@ -156,8 +165,14 @@ public final class TestClient {
     private volatile int menuState;
     private final List<Component> chat = new CopyOnWriteArrayList<>();
     private volatile Dialog dialog;
+    /** The name each player is listed under (above their head too). */
+    private final Map<UUID, String> listed = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The commands the server says this player can use: what the game suggests. */
+    private volatile Set<String> commands = Set.of();
+    private final MinecraftServer server;
 
     public TestClient(MinecraftServer server, String name, boolean takesPack) {
+        this.server = server;
         this.name = name;
         this.takesPack = takesPack;
         Arrays.fill(this.hotbar, ItemStack.EMPTY);
@@ -344,6 +359,16 @@ public final class TestClient {
         return this.chat.stream().anyMatch(m -> m.getString().contains(part));
     }
 
+    /** The name this player sees another player (or themselves) under. */
+    public String nameOf(TestClient who) {
+        return this.listed.get(who.uuid());
+    }
+
+    /** Is this command suggested to them? */
+    public boolean knowsCommand(String command) {
+        return this.commands.contains(command);
+    }
+
     /** Types a command (without the slash). */
     public void command(String command) {
         this.conn.send(new ServerboundChatCommandPacket(command));
@@ -476,6 +501,28 @@ public final class TestClient {
         }
     }
 
+    private Set<String> commandNames(ClientboundCommandsPacket packet) {
+        Set<String> names = new HashSet<>();
+        packet.getRoot(CommandBuildContext.simple(this.server.registryAccess(), this.server.getWorldData().enabledFeatures()),
+            new ClientboundCommandsPacket.NodeBuilder<Object>() {
+                @Override
+                public ArgumentBuilder<Object, ?> createLiteral(String name) {
+                    return LiteralArgumentBuilder.literal(name);
+                }
+
+                @Override
+                public ArgumentBuilder<Object, ?> createArgument(String name, ArgumentType<?> type, Identifier suggestions) {
+                    return RequiredArgumentBuilder.argument(name, type);
+                }
+
+                @Override
+                public ArgumentBuilder<Object, ?> configure(ArgumentBuilder<Object, ?> node, boolean runs, boolean restricted) {
+                    return node;
+                }
+            }).getChildren().forEach(n -> names.add(n.getName()));
+        return names;
+    }
+
     private void onCommon(Packet<?> packet) {
         switch (packet) {
             case ClientboundKeepAlivePacket k -> this.conn.send(new ServerboundKeepAlivePacket(k.getId()));
@@ -537,6 +584,9 @@ public final class TestClient {
             }
             case ClientboundSystemChatPacket m when !m.overlay() -> this.chat.add(m.content());
             case ClientboundPlayerChatPacket m -> this.chat.add(m.unsignedContent() != null ? m.unsignedContent() : Component.literal(m.body().content()));
+            case ClientboundPlayerInfoUpdatePacket u -> u.newEntries().forEach(e -> this.listed.put(e.profileId(), e.profile().name()));
+            case ClientboundPlayerInfoRemovePacket r -> r.profileIds().forEach(this.listed::remove);
+            case ClientboundCommandsPacket c -> this.commands = commandNames(c);
             case ClientboundDisguisedChatPacket m -> this.chat.add(m.message());
             case ClientboundOpenScreenPacket o -> this.menu = o.getContainerId();
             case ClientboundContainerClosePacket c -> this.menu = 0;
