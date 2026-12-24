@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.core.BlockPos;
@@ -71,6 +72,10 @@ import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockEventPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundTrackedWaypointPacket;
+import net.minecraft.network.protocol.game.ServerboundChatPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
@@ -170,6 +175,11 @@ public final class TestClient {
     /** The commands the server says this player can use: what the game suggests. */
     private volatile Set<String> commands = Set.of();
     private final MinecraftServer server;
+    private final Map<UUID, String> tab = new ConcurrentHashMap<>();
+    private final Set<UUID> onLocatorBar = ConcurrentHashMap.newKeySet();
+    private final List<Vec3> sounds = new CopyOnWriteArrayList<>();
+    private final List<Vec3> particles = new CopyOnWriteArrayList<>();
+    private final Set<BlockPos> opened = ConcurrentHashMap.newKeySet();
 
     public TestClient(MinecraftServer server, String name, boolean takesPack) {
         this.server = server;
@@ -369,6 +379,36 @@ public final class TestClient {
         return this.commands.contains(command);
     }
 
+    /** What the tab list says for this player, or null when they're not in it. */
+    public String tab(UUID player) {
+        return this.tab.get(player);
+    }
+
+    public boolean seesOnLocatorBar(UUID player) {
+        return this.onLocatorBar.contains(player);
+    }
+
+    /** Where the sounds they heard came from. */
+    public List<Vec3> sounds() {
+        return this.sounds;
+    }
+
+    /** Where they saw particles. */
+    public List<Vec3> particles() {
+        return this.particles;
+    }
+
+    /** Did they see this chest (or another block that moves) open or close? */
+    public boolean sawMove(BlockPos pos) {
+        return this.opened.contains(pos);
+    }
+
+    /** Types something in chat. */
+    public void say(String text) {
+        this.conn.send(new ServerboundChatPacket(text, java.time.Instant.now(), 0L, null,
+            new net.minecraft.network.chat.LastSeenMessages.Update(0, new java.util.BitSet(20), (byte)0)));
+    }
+
     /** Types a command (without the slash). */
     public void command(String command) {
         this.conn.send(new ServerboundChatCommandPacket(command));
@@ -545,6 +585,9 @@ public final class TestClient {
     }
 
     private synchronized void onGame(Packet<?> packet) {
+        if (packet instanceof ClientboundLevelParticlesPacket l) {
+            this.particles.add(new Vec3(l.getX(), l.getY(), l.getZ()));
+        }
         switch (packet) {
             case ClientboundBundlePacket b -> b.subPackets().forEach(this::onGame);
             // the server sends no more chunks (or anything in them) until the last ones are confirmed
@@ -584,10 +627,30 @@ public final class TestClient {
             }
             case ClientboundSystemChatPacket m when !m.overlay() -> this.chat.add(m.content());
             case ClientboundPlayerChatPacket m -> this.chat.add(m.unsignedContent() != null ? m.unsignedContent() : Component.literal(m.body().content()));
-            case ClientboundPlayerInfoUpdatePacket u -> u.newEntries().forEach(e -> this.listed.put(e.profileId(), e.profile().name()));
-            case ClientboundPlayerInfoRemovePacket r -> r.profileIds().forEach(this.listed::remove);
             case ClientboundCommandsPacket c -> this.commands = commandNames(c);
             case ClientboundDisguisedChatPacket m -> this.chat.add(m.message());
+            case ClientboundPlayerInfoUpdatePacket i -> i.entries().forEach(e -> {
+                if (i.actions().contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER)) {
+                    this.listed.put(e.profileId(), e.profile().name());
+                    this.tab.put(e.profileId(), e.profile().name());
+                }
+                if (i.actions().contains(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME) && e.displayName() != null) {
+                    this.tab.put(e.profileId(), e.displayName().getString()); // (the game skips players it doesn't have: here a leak shows)
+                }
+            });
+            case ClientboundPlayerInfoRemovePacket r -> r.profileIds().forEach(id -> {
+                this.listed.remove(id);
+                this.tab.remove(id);
+            });
+            case ClientboundTrackedWaypointPacket w -> w.waypoint().id().left().ifPresent(id -> {
+                if (String.valueOf((Object)w.operation()).equals("UNTRACK")) {
+                    this.onLocatorBar.remove(id);
+                } else {
+                    this.onLocatorBar.add(id);
+                }
+            });
+            case ClientboundSoundPacket s -> this.sounds.add(new Vec3(s.getX(), s.getY(), s.getZ()));
+            case ClientboundBlockEventPacket b -> this.opened.add(b.getPos().immutable());
             case ClientboundOpenScreenPacket o -> this.menu = o.getContainerId();
             case ClientboundContainerClosePacket c -> this.menu = 0;
             case ClientboundContainerSetContentPacket c when c.containerId() != 0 -> this.menuState = c.stateId();

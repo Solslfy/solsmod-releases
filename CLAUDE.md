@@ -19,7 +19,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `SolsCommands.java` (`/solsmod-setting`, its list `OS_SETTINGS` and `current()`), `SolsPolymer.java`
   (client fingerprint), `AutoUpdater.java`, `ServerRestart.java` (`/restart`, countdown, daily, update restarts),
   `FastHoppers.java`, `ItemPassMemory.java`, and packages: `sub/` (sub servers, lobby, ranks, homes, `/rtp`,
-  `/tpa`, backups, disguise, world export/import, per-sub settings), `pearl/` (Pearl Drop, NPCs),
+  `/tpa`, backups, disguise, vanish, world export/import, per-sub settings), `pearl/` (Pearl Drop, NPCs),
   `copycat/`, `sorter/` (sorter hopper), `autodropper/`, `sensor/`, `glass/`, `guardian/`, `pulse/`,
   `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions),
   `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players),
@@ -63,6 +63,10 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   player first, then who's disguised as it (`Disguise.find`, where RCON and command blocks only get real names), then the Pearl Drop NPCs called that in the same sub server.
   `/give` and `/clear` have their own NPC version; other player-only commands say it's an NPC. In a new command, look
   players up with `Disguise.find`, show `Disguise.shownName` (suggest `Disguise.shownNames`, never `getOnlinePlayerNames`: ops disguise others who aren't ops), and refuse `Disguise.onlyDisguise` when it gives an account something.
+- **Vanish** (`sub/Vanish`, the `Vanish*Mixin`s): nobody but themselves is ever sent anything about a vanished player.
+  The tab list is filtered in one place (`VanishTabMixin`, every packet a player is sent), and tracking, sounds, chests, mobs, the
+  locator bar, `/list` and the server list each have their own hook. Anything new that names, counts, finds or targets players
+  for others must skip `Vanish.is(player)` (`Vanish.seen(list)`; in a command `Disguise.find`/`shownNames`, or `Vanish.hiddenFrom`).
 - **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a planet per player, each in
   the middle of its own 400 block square. Everything about one is in `solsmod_galaxy.dat` in that world's folder, so
   backups, restores and deleting include it. It adds **no blocks, items or entities** (vanilla players use all of it):

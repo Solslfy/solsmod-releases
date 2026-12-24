@@ -2,11 +2,13 @@ package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.sub.Disguise;
 import dev.stone.solsmod.sub.SubServers;
+import dev.stone.solsmod.sub.Vanish;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
@@ -195,7 +197,7 @@ final class GalaxyMenu extends ChestMenu {
         Civ c = this.galaxy.civ(this.player);
         List<Planet> all = new ArrayList<>(this.galaxy.planets().stream().filter(p -> !p.destroyed).toList());
         if (mod) { // whoever is playing now first, then by name
-            all.sort(Comparator.<Planet>comparingInt(p -> p.owner == null ? 2 : this.galaxy.online(p.owner) != null ? 0 : 1).thenComparing(p -> this.galaxy.ownerName(p), String.CASE_INSENSITIVE_ORDER).thenComparingInt(p -> p.id));
+            all.sort(Comparator.<Planet>comparingInt(p -> p.owner == null ? 2 : this.isOn(p.owner) ? 0 : 1).thenComparing(p -> this.galaxy.ownerName(p), String.CASE_INSENSITIVE_ORDER).thenComparingInt(p -> p.id));
         } else {
             all.sort(Comparator.<Planet>comparingInt(p -> c.id.equals(p.owner) ? 0 : 1).thenComparingDouble(p -> p.center().distanceToSqr(this.player.position())));
         }
@@ -213,7 +215,7 @@ final class GalaxyMenu extends ChestMenu {
             if (empire > 1) {
                 lore.add(Gear.line("Empire of " + empire + " planets" + (empire == most ? ", the biggest here" : ""), ChatFormatting.LIGHT_PURPLE));
             }
-            if (p.owner != null && !mine && this.galaxy.online(p.owner) != null) {
+            if (p.owner != null && !mine && this.isOn(p.owner)) {
                 lore.add(Gear.line("Its owner is here now", ChatFormatting.YELLOW));
             }
             String landing = this.landing(p, mine);
@@ -264,6 +266,12 @@ final class GalaxyMenu extends ChestMenu {
 
     // ------------------------------------------------------------------ visitors
 
+    /** Online, as far as this player may know. */
+    private boolean isOn(UUID id) {
+        ServerPlayer p = this.galaxy.online(id);
+        return p != null && (p == this.player || !Vanish.is(p));
+    }
+
     private ItemStack head(Civ of) {
         ItemStack s = new ItemStack(Items.PLAYER_HEAD);
         ServerPlayer online = this.galaxy.server.getPlayerList().getPlayer(of.id);
@@ -289,7 +297,7 @@ final class GalaxyMenu extends ChestMenu {
         if (this.listed != of) { // sorted once, so nobody moves under the mouse while they click
             this.listed = of;
             this.list = new ArrayList<>(this.galaxy.civs().stream().filter(x -> x != of && !x.id.equals(this.player.getUUID())).toList());
-            this.list.sort(Comparator.<Civ>comparingInt(x -> of.friends.contains(x.id) ? 0 : this.galaxy.online(x.id) != null ? 1 : 2).thenComparing(x -> x.name(), String.CASE_INSENSITIVE_ORDER));
+            this.list.sort(Comparator.<Civ>comparingInt(x -> of.friends.contains(x.id) ? 0 : this.isOn(x.id) ? 1 : 2).thenComparing(x -> x.name(), String.CASE_INSENSITIVE_ORDER));
         }
         List<Civ> all = this.list;
         int pages = Math.max(1, (all.size() + PER_PAGE - 1) / PER_PAGE);
@@ -300,7 +308,7 @@ final class GalaxyMenu extends ChestMenu {
             boolean helps = of.helpers.contains(x.id);
             List<Component> lore = new ArrayList<>();
             lore.add(Gear.line(helps ? "Can visit and build, and let others in" : can ? "Can visit and build" : of.open ? "Can visit, like everyone" : "Can't visit", can || of.open ? ChatFormatting.GREEN : ChatFormatting.GRAY));
-            if (this.galaxy.online(x.id) != null) {
+            if (this.isOn(x.id)) {
                 lore.add(Gear.line("Here now", ChatFormatting.YELLOW));
             }
             lore.add(Component.empty());

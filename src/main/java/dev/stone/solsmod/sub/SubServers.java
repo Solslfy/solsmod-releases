@@ -905,7 +905,7 @@ public final class SubServers {
     static int playing(String name) {
         int n = 0;
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            if (groupOf(p.level()).equals(name)) {
+            if (groupOf(p.level()).equals(name) && !Vanish.is(p)) {
                 n++;
             }
         }

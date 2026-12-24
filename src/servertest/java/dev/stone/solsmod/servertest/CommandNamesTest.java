@@ -234,7 +234,7 @@ final class CommandNamesTest {
         return m;
     }
 
-    private static void does(ServerTests t, TestClient c, String command, BooleanSupplier done) {
+    static void does(ServerTests t, TestClient c, String command, BooleanSupplier done) {
         c.command(command);
         long until = System.currentTimeMillis() + 10000;
         while (!t.fromServer(done::getAsBoolean)) {

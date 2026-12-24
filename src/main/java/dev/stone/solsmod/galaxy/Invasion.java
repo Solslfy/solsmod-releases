@@ -1,6 +1,7 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.sub.SubServers;
+import dev.stone.solsmod.sub.Vanish;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -129,7 +130,7 @@ final class Invasion {
         if (planet.generator != null) {
             return "A Shield Generator protects " + planet.name + ": shoot it down first";
         }
-        if (!g.offlineRaids && g.online(planet.owner) == null) {
+        if (!g.offlineRaids && (g.online(planet.owner) == null || Vanish.is(g.online(planet.owner)))) {
             return g.ownerName(planet) + " isn't here: you can only attack while they are";
         }
         return null;

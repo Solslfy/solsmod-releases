@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.sub.Vanish;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -214,7 +215,7 @@ final class Arms {
         Entity hit = null;
         double best = from.distanceToSqr(end);
         Entity ride = by.getRootVehicle();
-        for (Entity e : level.getEntities(by, new AABB(from, end).inflate(1.0), x -> x.isPickable() && x.isAlive() && !x.isSpectator())) {
+        for (Entity e : level.getEntities(by, new AABB(from, end).inflate(1.0), x -> x.isPickable() && x.isAlive() && !x.isSpectator() && !Vanish.is(x))) {
             if (e.getRootVehicle() == ride || Invasion.friendly(by, e) || own != null && (Rig.of(e) == own || Rig.under(e) == own)) {
                 continue;
             }
@@ -365,7 +366,7 @@ final class Arms {
             }
         } else {
             Rig own = s.by == null ? null : Rig.under(s.by);
-            for (Entity e : s.level.getEntities(s.root, new AABB(s.pos, end != null ? end : to).inflate(0.4), x -> x.isPickable() && x.isAlive() && !x.isSpectator() && x != s.by)) {
+            for (Entity e : s.level.getEntities(s.root, new AABB(s.pos, end != null ? end : to).inflate(0.4), x -> x.isPickable() && x.isAlive() && !x.isSpectator() && !Vanish.is(x) && x != s.by)) {
                 if (own != null && (Rig.of(e) == own || Rig.under(e) == own)) {
                     continue;
                 }

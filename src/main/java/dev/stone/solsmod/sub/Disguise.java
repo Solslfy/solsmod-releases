@@ -66,18 +66,23 @@ public final class Disguise {
         return NAMES.getOrDefault(p.getUUID(), p.getGameProfile().name());
     }
 
-    /** The names everyone online shows as, for suggestions: a real name there would give a disguise away. */
-    public static List<String> shownNames(MinecraftServer s) {
-        return s.getPlayerList().getPlayers().stream().map(Disguise::shownName).toList();
+    /** The names everyone online shows as, for suggestions: a real name there would give a disguise away, and a vanished player's name them. */
+    public static List<String> shownNames(CommandSourceStack source) {
+        return source.getServer().getPlayerList().getPlayers().stream().filter(p -> !Vanish.hiddenFrom(source, p)).map(Disguise::shownName).toList();
     }
 
     /**
      * Who's online with this name, for a command: the player it really belongs to, else whoever is disguised as it, or
      * null. A disguised player's real name finds nobody for players who may not know it, or the answer would tell them
      * who it is. RCON and command blocks only know real names: what a shop gives to someone who's offline can't go to a
-     * player disguised as them.
+     * player disguised as them. A vanished player is only found by those who may know who's vanished.
      */
     public static ServerPlayer find(CommandSourceStack source, String name) {
+        ServerPlayer p = online(source, name);
+        return Vanish.hiddenFrom(source, p) ? null : p;
+    }
+
+    private static ServerPlayer online(CommandSourceStack source, String name) {
         ServerPlayer real = source.getServer().getPlayerList().getPlayerByName(name);
         if (real != null && (nameOf(real) == null || real == source.getPlayer() || allowed(source))) {
             return real;
@@ -174,7 +179,7 @@ public final class Disguise {
                 StringBuilder sb = new StringBuilder();
                 for (ServerPlayer o : c.getSource().getServer().getPlayerList().getPlayers()) {
                     String n = nameOf(o);
-                    if (n != null) {
+                    if (n != null && !Vanish.hiddenFrom(c.getSource(), o)) {
                         sb.append("\n ").append(n).append(" (real: ").append(o.getGameProfile().name()).append(")");
                     }
                 }
@@ -231,7 +236,7 @@ public final class Disguise {
         }
         for (ServerPlayer o : c.getSource().getServer().getPlayerList().getPlayers()) {
             if (o != p && (o.getGameProfile().name().equalsIgnoreCase(n) || n.equalsIgnoreCase(nameOf(o)))) {
-                c.getSource().sendFailure(Component.literal(n + " is on the server right now, pick another name"));
+                c.getSource().sendFailure(Component.literal(n + (Vanish.hiddenFrom(c.getSource(), o) ? " can't be used, pick another name" : " is on the server right now, pick another name")));
                 return 0;
             }
         }

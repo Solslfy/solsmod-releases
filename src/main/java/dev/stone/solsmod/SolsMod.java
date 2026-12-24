@@ -377,6 +377,7 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("rtp", "Teleport to a random safe spot in the sub server you're in (every 30s)"),
         java.util.Map.entry("disguise", "Show as another name: /disguise <name> [showrank|hiderank]. Ops can disguise someone else: /disguise <player> <name>. /undisguise stops it, /realname shows who's who. Commands like /tp and /gamemode find you by both names"),
         java.util.Map.entry("undisguise", "Take off your disguise, also when an op gave it to you. Ops: /undisguise <player> takes off someone else's"),
+        java.util.Map.entry("vanish", "Nobody sees or hears you, and it looks like you left: /vanish, and again to come back. It lasts through rejoining. /vanish list shows who's vanished"),
         java.util.Map.entry("home", "Your homes in this sub server (if it has them on): set, rename, delete, and click one to go there"),
         java.util.Map.entry("spawnzone", "Ops and Builders: show or hide the spawn protection circle of the sub server you're in"),
         java.util.Map.entry("solsmod-backup", "Back up the lobby or a sub server: /solsmod-backup <all|lobby|name>, list, restore, auto <hours|off>, onrestart on|off"),
@@ -590,6 +591,7 @@ public class SolsMod implements ModInitializer {
         dev.stone.solsmod.sub.WorldTransfer.register();
         ServerRestart.register();
         dev.stone.solsmod.sub.Disguise.register();
+        dev.stone.solsmod.sub.Vanish.register();
         dev.stone.solsmod.pearl.NpcCommands.register();
         dev.stone.solsmod.sub.SubSettings.register();
         dev.stone.solsmod.sub.Teleports.register();

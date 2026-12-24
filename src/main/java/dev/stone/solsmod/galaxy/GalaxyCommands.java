@@ -46,14 +46,14 @@ public final class GalaxyCommands {
                 .then(Commands.literal("on").executes(c -> here(c, (p, g, civ) -> open(p, g, civ, true))))
                 .then(Commands.literal("off").executes(c -> here(c, (p, g, civ) -> open(p, g, civ, false)))))
             .then(Commands.literal("helper").then(Commands.argument("player", StringArgumentType.word())
-                .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource().getServer()), b))
+                .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
                 .executes(c -> here(c, (p, g, civ) -> helper(p, g, civ, find(p, g, StringArgumentType.getString(c, "player")))))))
             .then(Commands.literal("friends").executes(c -> here(c, GalaxyCommands::friends)))
             .then(Commands.literal("friend").then(Commands.argument("player", StringArgumentType.word())
-                .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource().getServer()), b))
+                .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
                 .executes(c -> here(c, (p, g, civ) -> friend(p, g, civ, find(p, g, StringArgumentType.getString(c, "player")))))
                 .then(Commands.argument("owner", StringArgumentType.word())
-                    .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource().getServer()), b))
+                    .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
                     .executes(c -> here(c, (p, g, civ) -> {
                         Civ owner = find(p, g, StringArgumentType.getString(c, "owner"));
                         return owner == null ? 0 : friend(p, g, owner, find(p, g, StringArgumentType.getString(c, "player")));

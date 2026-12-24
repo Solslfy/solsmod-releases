@@ -111,7 +111,7 @@ public class DeathBanHandler {
 
     public static void playDeathSound(Entity player) {
         OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
-        if (config.isDeathSoundEnabled()) {
+        if (config.isDeathSoundEnabled() && !dev.stone.solsmod.sub.Vanish.is(player)) {
             Holder<SoundEvent> sound = findSound(config.getDeathSound());
             if (sound == null) {
                 OrbitalStrikeWemmbuMod.LOGGER.warn("Unknown death sound '" + config.getDeathSound() + "', using minecraft:entity.wither.spawn");
