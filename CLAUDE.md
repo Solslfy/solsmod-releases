@@ -146,7 +146,8 @@ compiling (`compileClientJava`) and checking mixin targets against the 26.2 clie
 The merge doesn't publish anything. In the turn that tells you it's merged:
 
 1. Check out the merged `source`, build it (`./gradlew build -q --no-daemon`: an idle daemon keeps ~800 MB for hours).
-2. Check the jar: unzip it and make sure `grep -rl sk-or-v1` finds nothing, there's no `servertest`
+2. Check the jar before step 3, in a command of its own: unpack it into an empty folder with `$JAVA_HOME/bin/jar xf <full path of the jar>`
+   (the VPS has no `unzip`), and make sure `grep -rl sk-or-v1` finds nothing, there's no `servertest`
    class, and `fabric.mod.json` has the new version.
 3. On `main`: add the jar to `jars/`, write `latest.json` with the version, `jars/<file>` and its
    sha256 (`sha256sum`), commit "<version>: <what changed>" and push to `main`.
