@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.stone.solsmod.copycat.CopycatPanelBlock;
 import dev.stone.solsmod.copycat.CopycatPanelBlockEntity;
+import dev.stone.solsmod.copycat.CopycatStairsBlock;
 import dev.stone.solsmod.copycat.CopycatTrapdoorBlockEntity;
 import eu.pb4.polymer.blocks.api.BlockModelType;
 import eu.pb4.polymer.blocks.api.PolymerBlockModel;
@@ -59,7 +60,6 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.WallSide;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 import net.fabricmc.fabric.api.networking.v1.context.PacketContext;
 
@@ -520,6 +520,24 @@ public final class SolsPolymer {
             }
             return this.fallback.apply(state);
         }
+
+        /**
+         * Right after a block was sent to a player, alone or in its chunk. Copycat stairs with a material that has stairs
+         * of its own become those in their world: with the oak ones still there under a display, the oak flickered through.
+         */
+        @Override
+        public void onPolymerBlockSend(BlockState state, BlockPos.MutableBlockPos pos, net.minecraft.server.level.ServerPlayer player) {
+            if (!(state.getBlock() instanceof CopycatStairsBlock) || hasSolsmod(player.connection)) {
+                return;
+            }
+            var chunk = player.level().getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+            if (chunk != null && chunk.getBlockEntity(pos) instanceof CopycatTrapdoorBlockEntity be && be.getCopied() != null) {
+                BlockState stairs = stairsOf(be.getCopied(), state);
+                if (stairs != null) {
+                    player.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(pos.immutable(), stairs));
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- copycats
@@ -580,6 +598,7 @@ public final class SolsPolymer {
         }
 
         private void rebuild() {
+            boolean first = this.last == null;
             this.last = this.key();
             for (var e : new ArrayList<>(this.getElements())) {
                 this.removeElement(e);
@@ -602,11 +621,12 @@ public final class SolsPolymer {
                 }
             } else if (this.level.getBlockEntity(this.pos) instanceof CopycatTrapdoorBlockEntity be && be.getCopied() != null) {
                 BlockState copied = be.getCopied();
-                BlockState stairs = st.hasProperty(BlockStateProperties.STAIRS_SHAPE) ? stairsOf(copied, st) : null;
-                if (stairs != null) {
-                    // the real stairs of that material, a hair bigger so the stand-in stairs underneath never show through.
-                    // The step is in the middle, where growing doesn't move it: shift it all towards the open side too
-                    this.box(new BlockDisplayElement(stairs), new AABB(0, 0, 0, 1, 1, 1).move(openSide(st.getShape(this.level, this.pos).toAabbs()).scale(0.01)), 0.02);
+                if (st.getBlock() instanceof CopycatStairsBlock && stairsOf(copied, st) != null) {
+                    // no display: they get the real stairs of that material (Shown.onPolymerBlockSend). When only the material
+                    // changed nothing sent the block yet
+                    if (!first) {
+                        this.level.getChunkSource().blockChanged(this.pos);
+                    }
                 } else {
                     for (AABB b : st.getShape(this.level, this.pos).toAabbs()) {
                         this.box(new BlockDisplayElement(copied), b, 0.015);
@@ -619,21 +639,9 @@ public final class SolsPolymer {
         private void box(BlockDisplayElement e, AABB b, double grow) {
             b = b.inflate(grow);
             e.setTranslation(new Vector3f((float) (b.minX - 0.5), (float) (b.minY - 0.5), (float) (b.minZ - 0.5)));
+            e.setViewRange(3); // 192 blocks: at the normal 64 the displays disappeared and left only the stand-in
             e.setScale(new Vector3f((float) b.getXsize(), (float) b.getYsize(), (float) b.getZsize()));
             this.addElement(e);
-        }
-
-        /** Which way the missing part of a stairs shape is: -1, 0 or 1 on each axis. */
-        private static Vec3 openSide(List<AABB> shape) {
-            Vec3 heavy = Vec3.ZERO;
-            for (AABB b : shape) {
-                heavy = heavy.add(b.getCenter().subtract(0.5, 0.5, 0.5).scale(b.getXsize() * b.getYsize() * b.getZsize()));
-            }
-            return new Vec3(-side(heavy.x), -side(heavy.y), -side(heavy.z));
-        }
-
-        private static int side(double v) {
-            return Math.abs(v) < 1.0E-4 ? 0 : v > 0 ? 1 : -1;
         }
 
         private static AABB sideBox(Direction d, double pixels) {
@@ -669,8 +677,11 @@ public final class SolsPolymer {
 
     /** The vanilla stairs made of the copied block (stone_bricks -> stone_brick_stairs), if there is one. */
     private static BlockState stairsOf(BlockState copied, BlockState shape) {
+        if (copied.is(Blocks.BAMBOO_BLOCK)) {
+            return null; // bamboo stairs are made of bamboo planks, which look different
+        }
         String p = BuiltInRegistries.BLOCK.getKey(copied.getBlock()).getPath();
-        for (String c : List.of(p + "_stairs", p.replaceAll("s$", "") + "_stairs", p.replace("_planks", "") + "_stairs",
+        for (String c : List.of(p + "_stairs", p.replace("_block", "") + "_stairs", p.replaceAll("s$", "") + "_stairs", p.replace("_planks", "") + "_stairs",
             p.replace("_bricks", "_brick") + "_stairs", p.replace("_tiles", "_tile") + "_stairs")) {
             Identifier id = Identifier.withDefaultNamespace(c);
             if (BuiltInRegistries.BLOCK.containsKey(id)) {
