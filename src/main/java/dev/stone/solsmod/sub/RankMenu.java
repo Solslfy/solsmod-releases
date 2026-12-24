@@ -154,6 +154,7 @@ final class RankMenu {
             this.box.setItem(HELP, named(Items.BOOK, line("How this works", ChatFormatting.GOLD), List.of(
                 line("Ranks higher up show higher in the tab list.", ChatFormatting.GRAY),
                 line("Click a rank, then click where it goes.", ChatFormatting.GRAY),
+                line("Ops with a rank above OP show that rank.", ChatFormatting.GRAY),
                 line("Make ranks with /solsmod-rank create.", ChatFormatting.GRAY)), false));
             this.box.setItem(CLOSE, named(Items.OAK_DOOR, line("Close", ChatFormatting.GRAY), List.of(), false));
             this.broadcastChanges();

@@ -47,6 +47,7 @@ public final class ServerTests implements ModInitializer {
         NpcNameTagTest.register(TESTS);
         GalaxyTest.register(TESTS);
         CodeAgentTest.register(TESTS);
+        RankTest.register(TESTS);
     }
 
     public final MinecraftServer server;
