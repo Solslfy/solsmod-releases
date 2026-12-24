@@ -121,7 +121,7 @@ public final class ServerRestart {
             } else if (theirs != null && mine != null && AutoUpdater.compare(theirs, mine) < 0 && !SolsPolymer.hasSolsmodClient(handler)) {
                 // their game is behind: tell them why Solsmod blocks look plain
                 server.execute(() -> handler.getPlayer().sendSystemMessage(Component.literal("This server has Solsmod " + mine + " and your game has " + theirs
-                    + ", so Solsmod blocks show their plain look (copycats look like oak) until you update. Your game downloads the update by itself: restart the game once it says it's ready.")
+                    + ", so Solsmod blocks show their plain look until you update. Your game downloads the update by itself: restart the game once it says it's ready.")
                     .withStyle(ChatFormatting.GOLD)));
             }
         });

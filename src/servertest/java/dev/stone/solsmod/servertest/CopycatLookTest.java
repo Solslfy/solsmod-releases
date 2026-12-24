@@ -18,20 +18,25 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** Copycat stairs and trapdoors for players on another version (or without Solsmod): the copied block, never the oak under it. */
+/** Copycat stairs and trapdoors for players on another version (or without Solsmod): the copied block, never oak (or anything else) under it. */
 final class CopycatLookTest {
     /** How far in front of the oak the copied block has to be. Closer than this they flicker through each other. */
     private static final double IN_FRONT = 0.008;
 
     static void register(Map<String, ServerTests.Test> tests) {
         // stone bricks and quartz blocks have their own stairs, obsidian doesn't, and bamboo stairs are made of bamboo planks
-        for (Block copied : List.of(Blocks.STONE_BRICKS, Blocks.QUARTZ_BLOCK, Blocks.OBSIDIAN, Blocks.BAMBOO_BLOCK)) {
-            tests.put("copycat: the oak stand-in never shows through " + copied.getName().getString(), t -> covers(t, copied.defaultBlockState()));
+        for (Block copied : List.of(Blocks.STONE_BRICKS, Blocks.QUARTZ_BLOCK, Blocks.OBSIDIAN, Blocks.BAMBOO_BLOCK, Blocks.GLASS)) {
+            tests.put("copycat: the stand-in never shows through " + copied.getName().getString(), t -> covers(t, copied.defaultBlockState(), true));
         }
+        tests.put("copycat: the stand-in never shows through Obsidian without the resource pack", t -> covers(t, Blocks.OBSIDIAN.defaultBlockState(), false));
+        tests.put("copycat: one that copies nothing isn't oak", t -> covers(t, null, true));
+        tests.put("copycat: one that copies nothing isn't oak without the resource pack", t -> covers(t, null, false));
     }
 
-    private static void covers(ServerTests t, BlockState copied) {
-        TestClient c = t.join("Copycat");
+    /** @param copied what they all copy, null for nothing */
+    private static void covers(ServerTests t, BlockState copied, boolean pack) {
+        TestClient c = t.join("Copycat", pack);
+        t.safe(c);
         ServerLevel level = t.fromServer(() -> t.player(c).level());
         BlockPos start = t.fromServer(() -> t.player(c).blockPosition().offset(-8, 6, -8));
         Map<BlockPos, BlockState> placed = new LinkedHashMap<>();
@@ -52,15 +57,34 @@ final class CopycatLookTest {
             t.onServer(() -> placed.forEach((pos, state) -> level.sendBlockUpdated(pos, state, state, Block.UPDATE_ALL)));
             looksRight(t, c, placed, copied, "after the server sent them again");
             // someone who gets them with the chunk instead of as a change
-            looksRight(t, t.join("Copycat2"), placed, copied, "for someone who joined later");
+            TestClient later = t.join("Copycat2", pack);
+            t.safe(later);
+            looksRight(t, later, placed, copied, "for someone who joined later");
+            // the material changes and nothing else
+            BlockState other = copied == null ? Blocks.OBSIDIAN.defaultBlockState() : null;
+            t.onServer(() -> placed.keySet().forEach(pos -> ((CopycatTrapdoorBlockEntity)level.getBlockEntity(pos)).setCopied(other)));
+            looksRight(t, c, placed, other, "after what they copy changed");
         } finally {
             t.onServer(() -> placed.keySet().forEach(pos -> level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS)));
         }
     }
 
-    private static void looksRight(ServerTests t, TestClient c, Map<BlockPos, BlockState> placed, BlockState copied, String when) {
-        Block stairs = copied.is(Blocks.STONE_BRICKS) ? Blocks.STONE_BRICK_STAIRS : copied.is(Blocks.QUARTZ_BLOCK) ? Blocks.QUARTZ_STAIRS : null;
-        ServerTests.sleep(1500);
+    private static void looksRight(ServerTests t, TestClient c, Map<BlockPos, BlockState> placed, BlockState copies, String when) {
+        BlockState copied = copies == null ? Blocks.POLISHED_DEEPSLATE.defaultBlockState() : copies;
+        Block stairs = copies == null ? Blocks.POLISHED_DEEPSLATE_STAIRS : copied.is(Blocks.STONE_BRICKS) ? Blocks.STONE_BRICK_STAIRS : copied.is(Blocks.QUARTZ_BLOCK) ? Blocks.QUARTZ_STAIRS : null;
+        // first the server's turn to send what changed, then however long it takes to arrive: the chunk of someone who just joined can be late
+        int sent = t.fromServer(t.server::getTickCount) + 30;
+        t.waitFor("the server to send the copycats", () -> t.server.getTickCount() > sent);
+        long until = System.currentTimeMillis() + 20000;
+        List<String> wrong = wrong(c, placed, copied, stairs);
+        while (!wrong.isEmpty() && System.currentTimeMillis() < until) {
+            ServerTests.sleep(250);
+            wrong = wrong(c, placed, copied, stairs);
+        }
+        check(wrong.isEmpty(), wrong.size() + " of " + placed.size() + " show the stand-in " + when + ", like " + (wrong.isEmpty() ? "" : wrong.getFirst()));
+    }
+
+    private static List<String> wrong(TestClient c, Map<BlockPos, BlockState> placed, BlockState copied, Block stairs) {
         List<String> wrong = new ArrayList<>();
         placed.forEach((pos, state) -> {
             if (stairs != null && state.is(SolsMod.COPYCAT_STAIRS)) {
@@ -70,11 +94,10 @@ final class CopycatLookTest {
                 }
                 return;
             }
-            // the stand-in comes with the chunk, which isn't kept here
-            BlockState standIn = (state.is(SolsMod.COPYCAT_STAIRS) ? Blocks.OAK_STAIRS : Blocks.OAK_TRAPDOOR).withPropertiesOf(state);
-            String shows = showsThrough(c, pos, boxes(standIn));
-            if (c.block(pos) != null && !c.block(pos).equals(standIn)) {
-                wrong.add(state + " is " + c.block(pos));
+            BlockState standIn = c.block(pos);
+            String shows = showsThrough(c, pos, boxes(state));
+            if (standIn == null || !boxes(standIn).equals(boxes(state)) || !likeIt(standIn, copied)) {
+                wrong.add(state + " is " + standIn);
             } else if (c.displays(pos).stream().anyMatch(d -> !d.block().equals(copied))) {
                 wrong.add(state + " shows " + c.displays(pos));
             } else if (shows != null) {
@@ -83,7 +106,7 @@ final class CopycatLookTest {
                 wrong.add(state + " turns into the stand-in when you're a few chunks away");
             }
         });
-        check(wrong.isEmpty(), wrong.size() + " of " + placed.size() + " show the stand-in " + when + ", like " + (wrong.isEmpty() ? "" : wrong.getFirst()));
+        return wrong;
     }
 
     /** A spot on the outside of the stand-in (drawn as these boxes) that no display is in front of, or null when it's all covered. */
@@ -114,6 +137,18 @@ final class CopycatLookTest {
             }
         }
         return null;
+    }
+
+    /** Is the stand-in about as dark or light as what's copied? Never oak, which these blocks look nothing like. */
+    private static boolean likeIt(BlockState standIn, BlockState copied) {
+        int has = brightness(standIn);
+        int want = copied.is(Blocks.GLASS) ? 255 : brightness(copied);
+        return !standIn.is(Blocks.OAK_STAIRS) && !standIn.is(Blocks.OAK_TRAPDOOR) && Math.abs(has - want) < 60;
+    }
+
+    private static int brightness(BlockState state) {
+        int c = state.getBlock().defaultMapColor().col;
+        return ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) / 3;
     }
 
     private static List<AABB> boxes(BlockState state) {
