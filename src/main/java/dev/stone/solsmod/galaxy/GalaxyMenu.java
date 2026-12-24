@@ -214,8 +214,9 @@ final class GalaxyMenu extends ChestMenu {
             if (p.owner != null && !mine && this.galaxy.online(p.owner) != null) {
                 lore.add(Gear.line("Its owner is here now", ChatFormatting.YELLOW));
             }
-            if (this.galaxy.shielded(p)) {
-                lore.add(Gear.line("Shielded: nobody can land yet", ChatFormatting.AQUA));
+            String landing = this.landing(p, mine);
+            if (landing != null) {
+                lore.add(Gear.line(landing, ChatFormatting.AQUA));
             }
             if (this.galaxy.invasionOf(p) != null) {
                 lore.add(Gear.line("Under attack right now", ChatFormatting.RED));
@@ -227,6 +228,25 @@ final class GalaxyMenu extends ChestMenu {
             this.shown.put(i, p);
         }
         this.buttons(pages);
+    }
+
+    /** What this planet's shield and its owner's visitors mean for whoever looks at the map, or null when it's like any other. */
+    private String landing(Planet p, boolean mine) {
+        boolean shielded = this.galaxy.shielded(p);
+        Civ owner = p.owner == null ? null : this.galaxy.civ(p.owner);
+        if (owner == null) {
+            return null;
+        }
+        if (mine) {
+            return shielded ? owner.open ? "Shielded, but open: everyone can visit" : "Shielded: only your visitors can land" : owner.open ? "Open: everyone can visit" : null;
+        }
+        if (owner.friends.contains(this.player.getUUID())) {
+            return (shielded ? "Shielded, but you" : "You") + " can visit and build here";
+        }
+        if (!this.galaxy.mayVisit(p, this.player)) {
+            return shielded ? "Shielded: you can't land yet" : null;
+        }
+        return owner.open ? shielded ? "Shielded, but open: you can visit" : "Open: you can visit" : shielded ? "Shielded, but ops can land" : null;
     }
 
     private void buttons(int pages) {

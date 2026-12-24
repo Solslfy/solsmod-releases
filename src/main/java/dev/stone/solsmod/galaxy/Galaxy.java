@@ -803,15 +803,20 @@ public final class Galaxy {
             say(p, no, ChatFormatting.RED);
             return false;
         }
+        boolean unsaved = planet.grownSaved != Integer.MAX_VALUE;
+        if (unsaved && this.level().noSave) {
+            say(p, "The world is being backed up. Try again in a minute", ChatFormatting.RED);
+            return false;
+        }
         List<Cost> cost = planet.growCost();
         if (!Cost.pay(p, cost)) {
             say(p, "You still need " + Cost.missing(p, cost) + " to make " + planet.name + " bigger", ChatFormatting.RED);
             return false;
         }
-        if (planet.grownSaved != Integer.MAX_VALUE) {
+        if (unsaved) {
             // the land of the last time isn't on the disk yet: a crash now would leave a hole, because this time starts from there
             this.level().getChunkSource().save(true);
-            this.worldSaved();
+            this.worldSaved(false);
         }
         planet.grow(size);
         this.changed();
@@ -855,6 +860,11 @@ public final class Galaxy {
         planet.grown = Integer.MAX_VALUE;
         planet.before = null;
         this.changed();
+        for (Rig rig : Rig.all()) {
+            if (rig.root.level() == level && planet.under(rig.position())) {
+                rig.newOre();
+            }
+        }
         ServerPlayer owner = this.online(planet.owner);
         if (owner != null) {
             title(owner, planet.name + " has grown", "It's " + planet.radius * 2 + " blocks wide now", ChatFormatting.GREEN);
@@ -942,8 +952,11 @@ public final class Galaxy {
         return new Vec3(at.x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(at.x), (int) Math.floor(at.z)) + 0.1, at.z);
     }
 
-    /** The world is on the disk now, so what grew before this is safe. */
-    void worldSaved() {
+    /** The world is on the disk now, so what grew before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
+    void worldSaved(boolean forced) {
+        if (this.level().noSave && !forced) {
+            return;
+        }
         for (Planet p : this.planets.values()) {
             if (p.grownSaved != p.grown) {
                 p.grownSaved = p.grown;

@@ -99,7 +99,7 @@ public final class GalaxyEvents {
             Rig.storeAll();
             Galaxy.all().forEach(g -> g.save(false));
         });
-        ServerLifecycleEvents.AFTER_SAVE.register((s, flush, force) -> Galaxy.all().forEach(Galaxy::worldSaved));
+        ServerLifecycleEvents.AFTER_SAVE.register((s, flush, force) -> Galaxy.all().forEach(g -> g.worldSaved(force)));
         // a new planet's shield also stops arrows, and whoever shoots at others loses their own
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             Galaxy g = Galaxy.of(entity.level());

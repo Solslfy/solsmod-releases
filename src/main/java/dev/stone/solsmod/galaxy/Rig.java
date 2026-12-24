@@ -78,8 +78,8 @@ final class Rig {
     private float aim;
     private boolean onGround;
     private boolean stateChanged;
-    private List<BlockPos> ores;
-    private long nextScan;
+    List<BlockPos> ores;
+    long nextScan;
 
     private Rig(Display.ItemDisplay root, RigType type) {
         this.root = root;
@@ -753,6 +753,11 @@ final class Rig {
 
     // ------------------------------------------------------------------ machines
 
+    /** The planet has grown: a drill that found nothing any more looks again right away. */
+    void newOre() {
+        this.ores = null;
+    }
+
     /** Every 4 seconds (a Quantum Drill: every second): takes the closest ore under it out of the planet. */
     private void drill() {
         boolean quantum = this.type == RigType.QUANTUM_DRILL;
@@ -767,7 +772,7 @@ final class Rig {
         ServerLevel level = this.level();
         BlockPos base = BlockPos.containing(this.position());
         if (this.ores == null || this.ores.isEmpty() && level.getGameTime() >= this.nextScan) {
-            this.nextScan = level.getGameTime() + 12000; // it found everything there is: new ore doesn't grow
+            this.nextScan = level.getGameTime() + 12000; // it found everything there is: new ore only comes when the planet grows (newOre)
             this.ores = new ArrayList<>();
             for (BlockPos pos : BlockPos.betweenClosed(base.offset(-reach, -110, -reach), base.offset(reach, 0, reach))) {
                 if (pos.getY() >= level.getMinY() && level.isLoaded(pos) && isOre(level.getBlockState(pos))) {

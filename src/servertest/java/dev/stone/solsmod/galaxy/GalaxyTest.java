@@ -487,6 +487,21 @@ public final class GalaxyTest {
             check(level.getBiome(new BlockPos(p.x() + p.radius - 2, rim.getY(), p.z())).is(p.type.biome), "the new land still has the biome of space");
         });
         this.checkBlocks(p);
+        // while a backup pauses saving, a save doesn't put the new land on the disk, so it doesn't count and the next size has to wait
+        this.pay(fresh, p.growCost());
+        this.t.onServer(() -> {
+            p.grownSaved = 0;
+            this.g.level().noSave = true;
+            try {
+                this.g.server.saveEverything(true, false, false);
+                check(p.grownSaved == 0, "land that isn't on the disk counts as saved during a backup");
+                check(!this.g.grow(this.p(fresh), p) && Cost.canPay(this.p(fresh), p.growCost()), "it can grow again during a backup, over land that isn't saved");
+            } finally {
+                this.g.level().noSave = false;
+            }
+            this.g.server.saveEverything(true, false, false);
+            check(p.grownSaved == Integer.MAX_VALUE, "the new land doesn't count as saved after the backup");
+        });
         // a restart in the middle of growing: what's done is left alone, the rest still comes
         BlockPos dug = new BlockPos(p.x() + 82, this.t.fromServer(() -> p.shape(Planet.RADII[2]).top(82, 0)), p.z());
         this.pay(fresh, p.growCost());
@@ -509,11 +524,19 @@ public final class GalaxyTest {
         });
         this.waitGrown(p);
         check(this.t.fromServer(() -> this.g.level().getBlockState(dug.below(2)).isAir()), "a hole they dug was filled in after the restart");
-        // the biggest there is
+        // the biggest there is, with a drill on it that had run out of ore
         this.pay(fresh, p.growCost());
+        Rig drill = this.t.fromServer(() -> {
+            Rig d = Rig.place(this.g.level(), RigType.DRILL, Vec3.atBottomCenterOf(p.spawn()), 0, fresh.uuid(), null);
+            d.ores = new java.util.ArrayList<>();
+            d.nextScan = this.g.level().getGameTime() + 12000;
+            return d;
+        });
         this.t.onServer(() -> check(this.g.grow(this.p(fresh), p), "it can't get to the biggest size"));
         this.waitGrown(p);
         check(this.t.fromServer(() -> p.nextSize() == 0 && !this.g.grow(this.p(fresh), p)), "it's bigger than the biggest");
+        this.t.waitFor("the drill to find the new ore", () -> drill.ores != null && !drill.ores.isEmpty());
+        this.t.onServer(drill::remove);
         this.checkBlocks(p);
         this.t.leave(fresh);
     }
@@ -595,6 +618,24 @@ public final class GalaxyTest {
         return this.t.fromServer(() -> this.g.planetAt(this.p(c).position()) == on);
     }
 
+    /** What the galaxy map tells this player about that planet. */
+    private void mapSays(TestClient c, Planet about, String line) {
+        c.command("galaxy map");
+        this.t.waitFor(c.name + "'s map", () -> this.p(c).containerMenu instanceof GalaxyMenu && c.menu() != 0);
+        String lore = this.t.fromServer(() -> {
+            for (int i = 0; i < 45; i++) {
+                ItemStack s = this.p(c).containerMenu.getSlot(i).getItem();
+                if (s.getHoverName().getString().equals(about.name)) {
+                    return s.get(net.minecraft.core.component.DataComponents.LORE).lines().stream().map(net.minecraft.network.chat.Component::getString).toList().toString();
+                }
+            }
+            return "nothing about " + about.name;
+        });
+        this.t.onServer(() -> this.p(c).closeContainer());
+        check(lore.contains("[" + line + ",") || lore.contains(", " + line + ","), "the map tells " + c.name + " " + lore + " instead of " + line);
+        sleep(300);
+    }
+
     private void visitors() {
         TestClient c = this.t.join("GalC");
         this.in(this.a, this.b, c);
@@ -606,6 +647,8 @@ public final class GalaxyTest {
             this.civ(this.a).open = false;
         });
         check(!this.stays(c, pa), "a stranger could stay on a shielded planet");
+        this.mapSays(c, pa, "Shielded: you can't land yet");
+        this.mapSays(this.a, pa, "Shielded: only your visitors can land");
         // someone who may not choose for them
         this.b.command("galaxy friend GalC GalA");
         sleep(400);
@@ -638,6 +681,7 @@ public final class GalaxyTest {
         this.t.waitFor("GalC to be let in by GalB", () -> this.civ(this.a).friends.contains(c.uuid()));
         this.t.onServer(() -> this.p(this.b).closeContainer());
         check(this.stays(c, pa), "GalC was let in but is kept out");
+        this.mapSays(c, pa, "Shielded, but you can visit and build here");
         // it's all saved
         Civ again = this.t.fromServer(() -> Civ.load(this.civ(this.a).save(), 0));
         check(again.friends.size() == 2 && again.helpers.equals(java.util.Set.of(this.b.uuid())), "visitors and helpers aren't saved");
@@ -650,6 +694,8 @@ public final class GalaxyTest {
         this.a.command("galaxy open on");
         this.t.waitFor("the planet to be open", () -> this.civ(this.a).open);
         check(this.stays(c, pa), "an open planet keeps people out");
+        this.mapSays(c, pa, "Shielded, but open: you can visit");
+        this.mapSays(this.a, pa, "Shielded, but open: everyone can visit");
         check(this.t.fromServer(() -> !this.p(c).gameMode.destroyBlock(pa.spawn().below()) && this.g.keepsOut(this.p(c), pa.spawn())), "a guest can break an open planet that's shielded");
         // not the ships and machines there either, but their own ship works
         Rig parked = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.TANK, this.p(c).position().add(0, 0, 3), 0, this.a.uuid(), null));
