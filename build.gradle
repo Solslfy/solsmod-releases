@@ -1,3 +1,6 @@
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
+
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
@@ -68,14 +71,35 @@ processResources {
 	from("LICENSE-GALAXY.md") // the Galaxy game mode's own license goes into every jar
 }
 
+// one server test at a time on this machine: two copies that both saw enough free memory grow together, and one gets killed
+abstract class ServerTestTurn implements BuildService<BuildServiceParameters.None>, AutoCloseable {
+	private java.nio.channels.FileChannel file
+
+	void take() {
+		file = new RandomAccessFile(new File(System.getProperty("java.io.tmpdir"), "solsmod-servertest.lock"), "rw").channel
+		if (file.tryLock() == null) {
+			println "Waiting for another copy's server test to finish"
+			file.lock()
+		}
+	}
+
+	// at the end of the build, also when the tests failed
+	void close() {
+		file?.close()
+	}
+}
+def serverTestTurn = gradle.sharedServices.registerIfAbsent("serverTestTurn", ServerTestTurn) {}
+
 // every run starts on a new flat world with new settings; -Ponly=drop runs only the tests with "drop" in their name
 tasks.named("runServerTest") {
 	def dir = file("run/servertest")
+	usesService(serverTestTurn)
 	doFirst {
+		serverTestTurn.get().take()
 		// another copy's server test can be running on the same machine: started short of memory, the server gets killed
 		def meminfo = new File("/proc/meminfo")
 		def free = { -> meminfo.readLines().find { it.startsWith("MemAvailable:") }.split()[1].toLong().intdiv(1024) }
-		for (int i = 0; meminfo.exists() && free() < 1800 && i < 120; i++) {
+		for (int i = 0; meminfo.exists() && free() < 1800 && i < 360; i++) {
 			if (i % 12 == 0) println "Waiting for memory: ${free()} MB free, the server needs about 1800"
 			sleep(5000)
 		}
