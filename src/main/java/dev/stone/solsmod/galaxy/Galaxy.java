@@ -73,7 +73,7 @@ public final class Galaxy {
     private final Map<UUID, Civ> civs = new LinkedHashMap<>();
     final List<Invasion> invasions = new ArrayList<>();
     /** Who broke or hurt something on someone else's planet, and until when (server ticks) every turret shoots at them for it. */
-    private final Map<UUID, Integer> hostile = new java.util.HashMap<>();
+    final Map<UUID, Integer> hostile = new java.util.HashMap<>();
     private static final int ANGRY = 20 * 60 * 5;
     private int nextPlanet = 1;
     private boolean dirty;
@@ -308,8 +308,13 @@ public final class Galaxy {
 
     /** The planet's owner, their friends, and ops in creative can be and build there whatever the shield and turrets think. */
     boolean welcome(Planet p, ServerPlayer who) {
+        return this.lives(p, who.getUUID()) || who.isCreative() || who.isSpectator();
+    }
+
+    /** Is this the planet's owner or one of their friends (or has it no owner)? */
+    boolean lives(Planet p, UUID who) {
         Civ owner = p.owner == null ? null : this.civs.get(p.owner);
-        return owner == null || owner.id.equals(who.getUUID()) || owner.friends.contains(who.getUUID()) || who.isCreative() || who.isSpectator();
+        return owner == null || owner.id.equals(who) || owner.friends.contains(who);
     }
 
     /** Can this player be there: also when the owner lets everyone in, and ops, to look after things. Building there is another matter (`welcome`). */

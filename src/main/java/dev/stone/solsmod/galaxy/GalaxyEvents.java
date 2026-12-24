@@ -154,7 +154,13 @@ public final class GalaxyEvents {
                 return InteractionResult.PASS;
             }
             if (g.keepsOut(p, hit.getBlockPos())) {
-                tell(p, "This planet is shielded");
+                Planet there = g.cellPlanet(hit.getBlockPos().getX(), hit.getBlockPos().getZ());
+                if (hand == InteractionHand.MAIN_HAND && !p.isSpectator() && parksShip(p, hand) && g.mayVisit(there, p)) {
+                    // a guest who packed up their ship gets away again; right here, so the click opens no chest or door
+                    use(p, Gear.of(p.getItemInHand(hand)), p.getItemInHand(hand), hit);
+                } else if (hand == InteractionHand.MAIN_HAND || !p.getItemInHand(hand).isEmpty()) { // (a click comes for each hand)
+                    tell(p, "This planet is shielded");
+                }
                 p.inventoryMenu.sendAllDataToRemote();
                 return InteractionResult.FAIL;
             }
@@ -193,7 +199,7 @@ public final class GalaxyEvents {
                 return InteractionResult.PASS;
             }
             Rig rig = Rig.of(entity);
-            if (guestTouches(p, entity, rig)) {
+            if (!getsIn(p, rig) && guestTouches(p, entity, rig)) {
                 return InteractionResult.FAIL;
             }
             ItemStack held = p.getItemInHand(hand);
@@ -264,8 +270,19 @@ public final class GalaxyEvents {
             || rig != null && (rig.type.vehicle() && p.getUUID().equals(rig.owner()) || Rig.under(p) == rig)) {
             return false;
         }
-        tell(p, "This planet is shielded");
+        boolean guests = rig != null && rig.type.vehicle() && !g.lives(g.cellPlanet(rig.position().x, rig.position().z), rig.owner());
+        tell(p, guests ? "Get in once its pilot is in: this planet is shielded" : "This planet is shielded");
         return true;
+    }
+
+    /** A seat in another guest's ship on a shielded planet, once its pilot is in: then they come along and don't take it. */
+    private static boolean getsIn(ServerPlayer p, Rig rig) {
+        Galaxy g = Galaxy.of(p.level());
+        if (g == null || rig == null || !rig.type.vehicle() || rig.invasion != null || rig.pilot() == null || Gear.of(p.getMainHandItem()) != null) {
+            return false;
+        }
+        Planet there = g.cellPlanet(rig.position().x, rig.position().z);
+        return there != null && !g.lives(there, rig.pilot().getUUID());
     }
 
     /** Putting a ship on the station's deck is fine although nobody can build there: without it they'd be stranded. */

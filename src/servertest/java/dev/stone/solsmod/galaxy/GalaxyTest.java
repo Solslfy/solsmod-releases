@@ -636,6 +636,69 @@ public final class GalaxyTest {
         sleep(300);
     }
 
+    /** Guests on an open planet that's shielded get away again: in a ship they had packed up, and in the back of another guest's. */
+    private void guestsShips(TestClient c, Planet pa) {
+        this.clearRigs();
+        check(this.stays(this.b, pa), "GalB can't visit the open planet");
+        this.ready(c);
+        BlockPos at = this.floor(c);
+        this.t.onServer(() -> {
+            this.p(c).getInventory().clearContent();
+            this.g.level().setBlockAndUpdate(at.offset(0, 0, 3), Blocks.CHEST.defaultBlockState());
+            this.g.hostile.remove(c.uuid());
+        });
+        // no blocks and no machines, on the ground or on a chest
+        for (ItemStack no : List.of(new ItemStack(Items.STONE), Gear.DRILL.stack())) {
+            this.t.onServer(() -> this.p(c).getInventory().setItem(c.slot(), no.copy()));
+            sleep(200);
+            c.useOn(at.offset(2, -1, 0), false);
+            sleep(400);
+            check(this.t.fromServer(() -> this.g.level().getBlockState(at.offset(2, 0, 0)).isAir() && Rig.all().stream().noneMatch(r -> r.type == RigType.DRILL)), "a guest placed " + no.getHoverName().getString());
+        }
+        // a ship, also when they click a chest, which stays closed
+        Rig ship = this.place(c, Gear.DROPSHIP, at.offset(0, 0, 3));
+        check(this.t.fromServer(() -> this.p(c).containerMenu == this.p(c).inventoryMenu && !this.g.hostile.containsKey(c.uuid())), "placing a ship on a chest opened it");
+        check(this.t.fromServer(() -> c.uuid().equals(ship.owner())), "the ship isn't GalC's");
+        // GalB can't take it, only come along once GalC is in, and get back in after getting out
+        this.t.onServer(() -> {
+            SubServers.teleportTo(this.p(this.b), this.g.level(), Vec3.atBottomCenterOf(at.offset(1, 0, 0)), 0, 0);
+            this.p(this.b).getInventory().clearContent();
+        });
+        sleep(500);
+        this.b.useOn(this.boxOf(ship), false);
+        sleep(600);
+        check(this.t.fromServer(() -> Rig.under(this.p(this.b)) == null && c.uuid().equals(ship.owner())), "a guest took another guest's ship");
+        this.board(c, ship);
+        for (int i = 0; i < 2; i++) {
+            this.board(this.b, ship);
+            check(this.t.fromServer(() -> ship.pilot() == this.p(c)), "GalB should sit in the back");
+            this.t.onServer(() -> {
+                this.p(this.b).stopRiding();
+                SubServers.teleportTo(this.p(this.b), this.g.level(), Vec3.atBottomCenterOf(at.offset(1, 0, 0)), 0, 0);
+            });
+            sleep(500);
+        }
+        this.b.attack(this.boxOf(ship));
+        sleep(400);
+        check(this.t.fromServer(() -> ship.health == ship.type.health), "a guest can hurt another guest's ship");
+        // but not into one the planet's owner sits in: they'd have it as soon as the owner gets out
+        this.t.onServer(() -> {
+            this.p(c).stopRiding();
+            SubServers.teleportTo(this.p(this.a), this.g.level(), Vec3.atBottomCenterOf(at.offset(-1, 0, 0)), 0, 0);
+        });
+        sleep(500);
+        this.board(this.a, ship);
+        this.b.useOn(this.boxOf(ship), false);
+        sleep(600);
+        check(this.t.fromServer(() -> Rig.under(this.p(this.b)) == null && ship.players().size() == 1), "a guest got into the ship of the planet's owner");
+        this.t.onServer(() -> this.p(this.a).stopRiding());
+        this.clearRigs();
+        this.t.onServer(() -> {
+            this.g.toHome(this.p(this.b), this.civ(this.b));
+            SubServers.teleportTo(this.p(c), this.g.level(), this.g.standOn(pa), 0, 0);
+        });
+    }
+
     private void visitors() {
         TestClient c = this.t.join("GalC");
         this.in(this.a, this.b, c);
@@ -711,6 +774,9 @@ public final class GalaxyTest {
         this.t.onServer(() -> {
             this.p(c).stopRiding();
             parked.remove();
+        });
+        this.guestsShips(c, pa);
+        this.t.onServer(() -> {
             // once the shield is gone turrets leave guests alone, until they break something
             this.civ(this.a).shield = 0;
             check(!this.g.turretsShoot(pa, this.p(c)), "turrets shoot at guests of an open planet");
