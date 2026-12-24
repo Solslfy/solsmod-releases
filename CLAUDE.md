@@ -108,15 +108,15 @@ The jar is `build/libs/Solsmod-26.2-fabric-<version>.jar`.
 
 `src/servertest/` holds the server tests: a real server on a new flat world, with players that connect over TCP and
 only know what the server sent them (`TestClient`). It's its own mod and is never in the released jar. Run all of them
-before every PR (2 to 5 minutes), or only the ones with a word in their name:
+before every PR (about 15 minutes), or only the ones with a word in their name:
 
 ```
 ./gradlew runServerTest --no-daemon > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
 ./gradlew runServerTest --no-daemon -Ponly=drop > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
 ```
 
-Give it at least 10 minutes (the VPS can be busy), and run it in the background when that's longer than your shell
-allows. It exits with 0 only when every test passed. It stops itself after 15 minutes.
+Give it at least 30 minutes (the VPS can be busy), and run it in the background when that's longer than your shell
+allows. It exits with 0 only when every test passed. It stops itself when one test takes over 5 minutes.
 
 - **Every bug gets a test that fails first**, every feature gets one too: add a class like `DropTest` and list it in
   `ServerTests`. Look at both sides: what the server has (`t.player(c)`) and what the player sees (`TestClient`: slot,

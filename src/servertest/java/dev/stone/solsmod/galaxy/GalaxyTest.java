@@ -524,10 +524,10 @@ public final class GalaxyTest {
         });
         this.waitGrown(p);
         check(this.t.fromServer(() -> this.g.level().getBlockState(dug.below(2)).isAir()), "a hole they dug was filled in after the restart");
-        // the biggest there is, with a drill on it that had run out of ore
+        // the biggest there is, with a drill on it (close to them, or it stands still) that had run out of ore
         this.pay(fresh, p.growCost());
         Rig drill = this.t.fromServer(() -> {
-            Rig d = Rig.place(this.g.level(), RigType.DRILL, Vec3.atBottomCenterOf(p.spawn()), 0, fresh.uuid(), null);
+            Rig d = Rig.place(this.g.level(), RigType.DRILL, Vec3.atBottomCenterOf(rim.offset(8, p.shape().top(-r + 11, 0) - rim.getY() + 1, 0)), 0, fresh.uuid(), null);
             d.ores = new java.util.ArrayList<>();
             d.nextScan = this.g.level().getGameTime() + 12000;
             return d;
