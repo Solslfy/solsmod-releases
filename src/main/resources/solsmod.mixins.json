@@ -39,6 +39,7 @@
     "FoxKeepSwordMixin",
     "PortalCartSpeedMixin",
     "SubNetherPortalMixin",
+    "PortalDropMixin",
     "SubEndPortalMixin",
     "SubRespawnMixin",
     "ShipSeatMixin",

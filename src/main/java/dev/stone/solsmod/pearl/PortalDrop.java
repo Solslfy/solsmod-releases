@@ -159,6 +159,11 @@ public final class PortalDrop {
         RUNS.add(run);
     }
 
+    /** Is this part of a portal that a drop has open right now? */
+    public static boolean isPortal(ServerLevel level, BlockPos pos) {
+        return RUNS.stream().anyMatch(run -> run.level == level && run.before.containsKey(pos));
+    }
+
     /** This block's NPCs that haven't come out yet (null: every block's) don't come. Returns how many. */
     static int cancel(String blockTag) {
         int left = 0;
