@@ -48,8 +48,8 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * A galaxy sub server (/solsmod-sub create <name> galaxy): everyone gets a small round planet of their own with only so
- * much ore in it, works their way up to spaceships, and takes other people's planets when their own runs out.
+ * The Galaxy game mode, (c) Solslfy, bot.solslfy.dev (see LICENSE-GALAXY.md).
+ * A galaxy sub server (/solsmod-sub create <name> galaxy): everyone gets a planet of their own with only so much ore in it, works their way up to spaceships, and takes other people's planets when their own runs out.
  * Everything about it is saved in the world's own folder, so backups and deleting the sub server include it.
  */
 public final class Galaxy {
@@ -59,6 +59,8 @@ public final class Galaxy {
     private static final String FILE = "solsmod_galaxy.dat";
     /** Straight down from here (below a planet's lowest point) its gravity pulls you back up onto it. */
     private static final int FALL = 14;
+    /** For many blocks at once: only the players see it, nothing falls, drops or reacts. */
+    private static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
 
     final String name;
     final long seed;
@@ -70,6 +72,9 @@ public final class Galaxy {
     private volatile boolean spoiledUnsaved;
     private final Map<UUID, Civ> civs = new LinkedHashMap<>();
     final List<Invasion> invasions = new ArrayList<>();
+    /** Who broke or hurt something on someone else's planet, and until when (server ticks) every turret shoots at them for it. */
+    final Map<UUID, Integer> hostile = new java.util.HashMap<>();
+    private static final int ANGRY = 20 * 60 * 5;
     private int nextPlanet = 1;
     private boolean dirty;
     /** Minutes of playing in which nobody can attack a new home. */
@@ -230,7 +235,7 @@ public final class Galaxy {
 
     // ------------------------------------------------------------------ planets
 
-    private void add(Planet p) {
+    void add(Planet p) {
         this.planets.put(p.id, p);
         this.cells.put(Planet.cellKey(p.cellX, p.cellZ), p);
     }
@@ -301,10 +306,36 @@ public final class Galaxy {
         return c != null && c.home == p.id && c.shield > 0;
     }
 
-    /** The planet's owner, their friends, and ops in creative can be there whatever the shield and turrets think. */
+    /** The planet's owner, their friends, and ops in creative can be and build there whatever the shield and turrets think. */
     boolean welcome(Planet p, ServerPlayer who) {
+        return this.lives(p, who.getUUID()) || who.isCreative() || who.isSpectator();
+    }
+
+    /** Is this the planet's owner or one of their friends (or has it no owner)? */
+    boolean lives(Planet p, UUID who) {
         Civ owner = p.owner == null ? null : this.civs.get(p.owner);
-        return owner == null || owner.id.equals(who.getUUID()) || owner.friends.contains(who.getUUID()) || who.isCreative() || who.isSpectator();
+        return owner == null || owner.id.equals(who) || owner.friends.contains(who);
+    }
+
+    /** Can this player be there: also when the owner lets everyone in, and ops, to look after things. Building there is another matter (`welcome`). */
+    boolean mayVisit(Planet p, ServerPlayer who) {
+        if (this.welcome(p, who)) {
+            return true;
+        }
+        Invasion attack = this.invasionOf(p);
+        if (op(who)) {
+            return attack == null || !attack.attacker.equals(who.getUUID()); // an op who's playing gets no free pass through the turrets
+        }
+        return attack == null && this.civs.get(p.owner).open;
+    }
+
+    /** Do this planet's turrets shoot at this player? Also at a guest or op who started to break things here. */
+    boolean turretsShoot(Planet p, ServerPlayer who) {
+        return p.owner != null && !this.welcome(p, who) && (!this.mayVisit(p, who) || this.hostile.getOrDefault(who.getUUID(), 0) > this.server.getTickCount());
+    }
+
+    static boolean op(ServerPlayer p) {
+        return p.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
     }
 
     /** The ship with this id waits for its pilot to come back, so any copy of it in the world is an old one. */
@@ -316,7 +347,11 @@ public final class Galaxy {
     void attacked(ServerPlayer by, Vec3 where) {
         Planet there = this.planetAt(where);
         Civ c = this.civs.get(by.getUUID());
-        if (c == null || c.shield <= 0 || by.isCreative() || there == null || there.owner == null || this.welcome(there, by)) {
+        if (c == null || by.isCreative() || there == null || there.owner == null || this.welcome(there, by)) {
+            return;
+        }
+        this.hostile.put(by.getUUID(), this.server.getTickCount() + ANGRY);
+        if (c.shield <= 0) {
             return;
         }
         c.shield = 0;
@@ -439,7 +474,8 @@ public final class Galaxy {
         }
         SubServers.savePlayer(p); // right away too: a crash would lose these things, or bring back what they had before starting over
         title(p, "Planet " + planet.name, "It's yours, but it won't last forever", ChatFormatting.GREEN);
-        say(p, "This is " + planet.name + ", your own planet. Its ore is all there is: once it runs out you'll need someone else's.", ChatFormatting.GREEN);
+        say(p, "This is " + planet.name + ", your own planet. The house next to you is yours too: there's a bed, a furnace and a chest with things to start with.", ChatFormatting.GREEN);
+        say(p, "Its ore is all there is: once it runs out, make the planet bigger or take someone else's.", ChatFormatting.GREEN);
         say(p, "Type /galaxy (or right-click the Galaxy Guide) to advance your civilization, build machines and ships, and see every planet.", ChatFormatting.YELLOW);
         if (this.protection > 0) {
             say(p, "A shield keeps everyone else away for your first " + minutes(c.shield) + " of playing here.", ChatFormatting.GRAY);
@@ -501,6 +537,20 @@ public final class Galaxy {
             p.stopRiding();
             SubServers.teleportTo(p, this.level(), this.standOn(home), p.getYRot(), 0.0F);
         }
+    }
+
+    /** An op goes to look at someone's planet. */
+    void inspect(ServerPlayer op, Planet planet) {
+        if (!op(op) || planet.destroyed) {
+            say(op, planet.destroyed ? planet.name + " is gone" : "Only ops can do that", ChatFormatting.RED);
+            return;
+        }
+        if (Rig.under(op) != null) {
+            say(op, "Get out of your ship first", ChatFormatting.RED);
+            return;
+        }
+        SubServers.teleportTo(op, this.level(), this.standOn(planet), op.getYRot(), 0.0F);
+        say(op, "You're on " + planet.name + " (" + (planet.owner == null ? "nobody's planet" : this.ownerName(planet) + "'s planet") + "). /galaxy mod takes you to the next one", ChatFormatting.LIGHT_PURPLE);
     }
 
     /** A safe place to stand near the middle of the planet's top, whatever was built or dug there since. */
@@ -584,6 +634,7 @@ public final class Galaxy {
             RigType type = RigType.of(gear);
             if (type != null) {
                 Rig rig = Rig.place(p.level(), type, p.position().add(0, 0.2, 0), p.getYRot(), p.getUUID(), was);
+                rig.outOfTheRock();
                 p.startRiding(rig.root, true, false);
                 // First their own file, which has the ship they sit in, then ours without it. A crash in between leaves both,
                 // and then Rig.adopt throws the one in the world away, so there's never none and never two.
@@ -597,7 +648,8 @@ public final class Galaxy {
             g.changed();
         }
         Vec3 at = p.position();
-        if (g.planetAt(at) == null && !onStation(at) && !p.isCreative() && !p.isSpectator()) {
+        boolean stuck = p.level().getBlockState(BlockPos.containing(p.getEyePosition())).isSuffocating(p.level(), BlockPos.containing(p.getEyePosition())); // the planet grew there meanwhile
+        if ((g.planetAt(at) == null && !onStation(at) || stuck) && !p.isCreative() && !p.isSpectator()) {
             g.toHome(p, c);
         }
     }
@@ -716,6 +768,7 @@ public final class Galaxy {
         this.lost(planet, "was destroyed by " + byName);
         planet.destroyed = true;
         planet.blown = 0;
+        planet.blownSaved = 0;
         this.changed();
         this.save(true);
         this.announce(byName + " destroyed " + planet.name + ", the planet of " + loser + "!", ChatFormatting.DARK_RED);
@@ -735,6 +788,205 @@ public final class Galaxy {
         }
     }
 
+    // ------------------------------------------------------------------ growing a planet
+
+    /** Someone still lives on one of the small planets of before 1.92.0: once after they come in, they hear that it can be bigger. */
+    private void tellBigger(ServerPlayer p, Civ c) {
+        c.toldBigger = true;
+        Planet home = this.home(c);
+        if (home != null && home.radius == home.old) {
+            say(p, "Planets are much bigger now, with more ore closer to the surface. Make " + home.name + " bigger for free: /galaxy grow. Everything you built stays where it is.", ChatFormatting.GOLD);
+        }
+    }
+
+    /** Makes this planet of theirs a size bigger, or says why not. */
+    boolean grow(ServerPlayer p, Planet planet) {
+        int size = planet.nextSize();
+        String no = planet.destroyed || !p.getUUID().equals(planet.owner) ? "That isn't your planet"
+            : planet.growing() ? planet.name + " is still growing" : size == 0 ? planet.name + " is as big as a planet gets"
+            : this.invasionOf(planet) != null ? planet.name + " is under attack: that comes first" : null;
+        if (no != null) {
+            say(p, no, ChatFormatting.RED);
+            return false;
+        }
+        boolean unsaved = planet.grownSaved != Integer.MAX_VALUE;
+        if (unsaved && this.level().noSave) {
+            say(p, "The world is being backed up. Try again in a minute", ChatFormatting.RED);
+            return false;
+        }
+        List<Cost> cost = planet.growCost();
+        if (!Cost.pay(p, cost)) {
+            say(p, "You still need " + Cost.missing(p, cost) + " to make " + planet.name + " bigger", ChatFormatting.RED);
+            return false;
+        }
+        if (unsaved) {
+            // the land of the last time isn't on the disk yet: a crash now would leave a hole, because this time starts from there
+            this.level().getChunkSource().save(true);
+            this.worldSaved(false);
+        }
+        planet.grow(size);
+        this.changed();
+        // both right away, as with an age: a crash in between would give back what it cost, or take the size away again
+        this.save(true);
+        SubServers.savePlayer(p);
+        say(p, planet.name + " is growing to " + size * 2 + " blocks wide. New land comes up around and below it for about a minute.", ChatFormatting.GREEN);
+        this.level().playSound(null, p.blockPosition(), SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 1.0F, 0.6F);
+        return true;
+    }
+
+    /** Adds the new land to the chunks there are already, for a few milliseconds each tick. */
+    private void growMore(Planet planet) {
+        ServerLevel level = this.level();
+        int around = (planet.skyRadius() + 15) / 16;
+        int wide = around * 2 + 1;
+        if (planet.before == null) {
+            planet.before = planet.shape(planet.from);
+        }
+        long until = System.nanoTime() + 7_000_000L;
+        while (planet.grown < wide * wide) {
+            int cx = (planet.x() >> 4) - around + planet.grown % wide;
+            int cz = (planet.z() >> 4) - around + planet.grown / wide;
+            LevelChunk chunk = level.getChunk(cx, cz);
+            while (planet.column < 256) {
+                this.growColumn(level, chunk, planet, cx * 16 + (planet.column >> 4), cz * 16 + (planet.column & 15));
+                planet.column++;
+                if (System.nanoTime() > until) {
+                    return;
+                }
+            }
+            // its sky reaches further too
+            chunk.fillBiomesFromNoise(level.getChunkSource().getGenerator().getBiomeSource(), level.getChunkSource().randomState().sampler());
+            chunk.markUnsaved();
+            level.getChunkSource().chunkMap.resendBiomesForChunks(List.of(chunk));
+            this.makeRoom(level, chunk);
+            planet.column = 0;
+            planet.grown++;
+            this.changed();
+        }
+        planet.grown = Integer.MAX_VALUE;
+        planet.before = null;
+        this.changed();
+        for (Rig rig : Rig.all()) {
+            if (rig.root.level() == level && planet.under(rig.position())) {
+                rig.newOre();
+            }
+        }
+        ServerPlayer owner = this.online(planet.owner);
+        if (owner != null) {
+            title(owner, planet.name + " has grown", "It's " + planet.radius * 2 + " blocks wide now", ChatFormatting.GREEN);
+        }
+    }
+
+    private void growColumn(ServerLevel level, LevelChunk chunk, Planet planet, int x, int z) {
+        int rx = x - planet.x();
+        int rz = z - planet.z();
+        if (Math.hypot(rx, rz) > planet.radius + 4) {
+            return;
+        }
+        PlanetShape shape = planet.shape();
+        boolean first = planet.from == planet.old; // the small planet itself gets more ore too, where there's still rock
+        boolean land = planet.before.top(rx, rz) != Integer.MIN_VALUE; // on the land there was already nothing new comes on top
+        List<BlockPos> where = new ArrayList<>();
+        List<BlockState> what = new ArrayList<>();
+        List<BlockPos> built = new ArrayList<>();
+        for (int y = GalaxyGenerator.LOW; y <= GalaxyGenerator.HIGH; y++) {
+            BlockState now = shape.at(rx, y, rz);
+            if (now == null) {
+                continue;
+            }
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState was = chunk.getBlockState(pos);
+            if (!planet.before.covers(rx, y, rz)) {
+                if (planet.resumed && was == now) {
+                    return; // this column was done before the restart, and they may have dug here since
+                }
+                if (!was.isAir()) {
+                    built.add(pos);
+                } else if (!land || y < planet.before.top(rx, rz)) {
+                    where.add(pos);
+                    what.add(now);
+                }
+            } else if (first && IslandShape.rock(was) && was != now && was == planet.before.at(rx, y, rz)) {
+                where.add(pos);
+                what.add(now);
+            }
+        }
+        // someone's platform or house next to the planet: the land comes up to its lowest block, never into its rooms
+        int upTo = built.isEmpty() ? Integer.MAX_VALUE : built.get(0).getY();
+        for (int i = 0; i < where.size(); i++) {
+            BlockPos pos = where.get(i);
+            if (pos.getY() > upTo) {
+                break;
+            }
+            level.setBlock(pos, what.get(i), QUIET);
+            CompoundTag things = what.get(i).hasBlockEntity() ? shape.inside(new BlockPos(rx, pos.getY() - Planet.CENTER_Y, rz)) : null;
+            if (things != null) {
+                things.putInt("x", pos.getX());
+                things.putInt("y", pos.getY());
+                things.putInt("z", pos.getZ());
+                var full = net.minecraft.world.level.block.entity.BlockEntity.loadStatic(pos, what.get(i), things, level.registryAccess());
+                if (full != null) {
+                    level.setBlockEntity(full);
+                }
+            }
+        }
+    }
+
+    /** Whoever and whatever is inside the new ground now goes up onto it. */
+    private void makeRoom(ServerLevel level, LevelChunk chunk) {
+        net.minecraft.world.phys.AABB all = new net.minecraft.world.phys.AABB(chunk.getPos().getMinBlockX(), level.getMinY(), chunk.getPos().getMinBlockZ(),
+            chunk.getPos().getMaxBlockX() + 1, level.getMaxY(), chunk.getPos().getMaxBlockZ() + 1);
+        for (Rig rig : Rig.all()) {
+            if (rig.root.level() == level && all.contains(rig.position())) {
+                rig.outOfTheRock();
+            }
+        }
+        for (net.minecraft.world.entity.LivingEntity e : level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, all)) {
+            if (e.isPassenger() || e.isSpectator() || level.noCollision(e, e.getBoundingBox().deflate(0.05))) {
+                continue;
+            }
+            Vec3 to = onTop(level, e.position());
+            if (e instanceof ServerPlayer p) {
+                SubServers.teleportTo(p, level, to, p.getYRot(), p.getXRot());
+            } else {
+                e.teleportTo(to.x, to.y, to.z);
+            }
+        }
+    }
+
+    static Vec3 onTop(ServerLevel level, Vec3 at) {
+        return new Vec3(at.x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(at.x), (int) Math.floor(at.z)) + 0.1, at.z);
+    }
+
+    /** The world is on the disk now, so what grew or blew up before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
+    void worldSaved(boolean forced) {
+        if (this.level().noSave && !forced) {
+            return;
+        }
+        for (Planet p : this.planets.values()) {
+            if (p.grownSaved != p.grown || p.blownSaved != p.blown) {
+                p.grownSaved = p.grown;
+                p.blownSaved = p.blown;
+                this.changed();
+            }
+        }
+    }
+
+    /** After a crash a Shield Generator can be gone while its planet still thinks it's there: that would protect it for ever. */
+    private void checkGenerator(Planet p) {
+        if (p.generator == null || !this.level().isPositionEntityTicking(p.generator)) {
+            return;
+        }
+        BlockPos at = p.generator;
+        boolean there = Rig.all().stream().anyMatch(r -> r.type == RigType.GENERATOR && r.root.level() == this.level() && r.root.blockPosition().equals(at));
+        p.generatorMissing = there ? 0 : p.generatorMissing + 1;
+        if (p.generatorMissing >= 3) {
+            p.generator = null;
+            p.generatorMissing = 0;
+            this.changed();
+        }
+    }
+
     /** Clears one more chunk of a planet that was destroyed, down to the rubble that stays. */
     private void blowUpMore(Planet planet) {
         ServerLevel level = this.level();
@@ -750,7 +1002,6 @@ public final class Galaxy {
         LevelChunk chunk = level.getChunk(cx, cz);
         LevelChunkSection[] sections = chunk.getSections();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
         for (int i = 0; i < sections.length; i++) {
             if (sections[i].hasOnlyAir()) {
                 continue;
@@ -765,8 +1016,8 @@ public final class Galaxy {
                             continue;
                         }
                         double out = Vec3.atCenterOf(pos).distanceTo(planet.center());
-                        BlockState left = out < planet.radius ? PlanetShape.debris(planet.seed, pos.getX() - planet.x(), y, pos.getZ() - planet.z()) : null;
-                        level.setBlock(pos, left == null ? Blocks.AIR.defaultBlockState() : left, flags);
+                        BlockState left = out < planet.radius + 6 ? PlanetShape.debris(planet.seed, pos.getX() - planet.x(), y, pos.getZ() - planet.z()) : null;
+                        level.setBlock(pos, left == null ? Blocks.AIR.defaultBlockState() : left, QUIET);
                     }
                 }
             }
@@ -799,6 +1050,17 @@ public final class Galaxy {
             i.tick();
         }
         for (Planet p : this.planets.values()) {
+            if (now % 100 == 0) {
+                this.checkGenerator(p);
+            }
+        }
+        for (Planet p : this.planets.values()) {
+            if (p.growing() && !p.destroyed) {
+                this.growMore(p);
+                break; // one at a time
+            }
+        }
+        for (Planet p : this.planets.values()) {
             if (p.destroyed && p.blown != Integer.MAX_VALUE && now % 2 == 0) {
                 this.blowUpMore(p);
                 break; // one at a time
@@ -821,16 +1083,20 @@ public final class Galaxy {
         }
         Vec3 at = p.position();
         Planet here = this.planetAt(at);
+        if (!c.toldBigger && now % 100 == 0) {
+            this.tellBigger(p, c);
+        }
         if (c.shield > 0 && !p.isSpectator()) {
             c.shield--;
             if (c.shield == 0) {
-                say(p, "Your planet's shield is gone: anyone with a ship can land on it or invade it now. Build turrets!", ChatFormatting.RED);
+                say(p, "Your planet's shield is gone: anyone with a ship can land on it or invade it now. Build turrets!"
+                    + (c.open ? " It's open to everyone, so visitors can break things there too: /galaxy open off closes it" : ""), ChatFormatting.RED);
             }
             if (c.shield % 1200 == 0) {
                 this.changed();
             }
         }
-        if (here != null && !this.welcome(here, p) && this.shielded(here)) {
+        if (here != null && this.shielded(here) && !this.mayVisit(here, p)) {
             this.bounce(p, c, here);
             return;
         }
@@ -848,7 +1114,7 @@ public final class Galaxy {
         // a planet pulls whoever falls off its edge back on
         if (!p.isPassenger() && !p.isCreative() && !p.isSpectator()) {
             Planet above = this.cellPlanet(at.x, at.z);
-            if (above != null && above.under(at) && at.y < Planet.CENTER_Y - above.radius - FALL) {
+            if (above != null && above.under(at) && at.y < Planet.CENTER_Y - above.radius * 0.8 - FALL) {
                 SubServers.teleportTo(p, this.level(), this.standOn(above), p.getYRot(), 0.0F);
                 p.hurtServer(this.level(), p.damageSources().fall(), Math.clamp(p.getHealth() - 1.0F, 0.0F, 6.0F));
                 p.sendOverlayMessage(Component.literal(above.name + "'s gravity pulled you back").withStyle(ChatFormatting.YELLOW));

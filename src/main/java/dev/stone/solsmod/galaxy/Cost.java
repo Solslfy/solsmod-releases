@@ -33,6 +33,12 @@ record Cost(String id, int count) {
         return p.isCreative() || costs.stream().allMatch(c -> c.has(p) >= c.count());
     }
 
+    /** What they don't have yet, like "12 more Iron Ingot and 2 more Diamond". */
+    static String missing(ServerPlayer p, List<Cost> costs) {
+        List<String> out = costs.stream().filter(c -> c.has(p) < c.count()).map(c -> c.count() - c.has(p) + " more " + new ItemStack(c.item()).getHoverName().getString()).toList();
+        return out.size() < 2 ? String.join("", out) : String.join(", ", out.subList(0, out.size() - 1)) + " and " + out.get(out.size() - 1);
+    }
+
     /** Takes everything, or nothing and returns false when something is missing. */
     static boolean pay(ServerPlayer p, List<Cost> costs) {
         if (p.isCreative()) {

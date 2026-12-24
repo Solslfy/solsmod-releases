@@ -78,8 +78,8 @@ final class Rig {
     private float aim;
     private boolean onGround;
     private boolean stateChanged;
-    private List<BlockPos> ores;
-    private long nextScan;
+    List<BlockPos> ores;
+    long nextScan;
 
     private Rig(Display.ItemDisplay root, RigType type) {
         this.root = root;
@@ -163,6 +163,7 @@ final class Rig {
         rig.store();
         RIGS.put(root.getUUID(), rig);
         level.addFreshEntity(root);
+        rig.guard(true);
         rig.build();
         return rig;
     }
@@ -212,7 +213,21 @@ final class Rig {
             return;
         }
         RIGS.put(root.getUUID(), rig);
+        rig.guard(true);
         rig.build();
+        rig.outOfTheRock();
+    }
+
+    /** A Shield Generator that's there protects its planet, also while nobody is near enough for it to be loaded. */
+    private void guard(boolean on) {
+        Galaxy g = this.type == RigType.GENERATOR ? Galaxy.of(this.root.level()) : null;
+        Planet planet = g == null ? null : g.planetAt(this.position());
+        BlockPos here = this.root.blockPosition();
+        if (planet != null && (on ? !here.equals(planet.generator) : here.equals(planet.generator))) {
+            planet.generator = on ? here : null;
+            planet.generatorMissing = 0;
+            g.changed();
+        }
     }
 
     static void unloaded(Entity e) {
@@ -330,6 +345,7 @@ final class Rig {
     }
 
     void remove() {
+        this.guard(false);
         this.clearLooks();
         RIGS.remove(this.root.getUUID());
         this.root.ejectPassengers();
@@ -339,6 +355,15 @@ final class Rig {
     void moveTo(Vec3 ground) {
         this.root.setPos(ground.x, ground.y + this.type.lift, ground.z);
         this.follow();
+    }
+
+    /** The planet grew where it floats: up onto the new ground. */
+    void outOfTheRock() {
+        BlockPos middle = BlockPos.containing(this.middle());
+        if (this.level().getBlockState(middle).isSuffocating(this.level(), middle)) {
+            this.velocity = Vec3.ZERO;
+            this.moveTo(Galaxy.onTop(this.level(), this.position()));
+        }
     }
 
     private void follow() {
@@ -495,7 +520,7 @@ final class Rig {
             this.owner = p.getUUID();
             this.stateChanged = true;
             Galaxy.say(p, this.type.flies
-                ? "W flies where you look, S brakes, A and D slide, Space " + (this.type == RigType.FIGHTER ? "fires" : "drops bombs") + ", Sprint boosts. Land and sneak to get out."
+                ? "W flies where you look, S brakes, A and D slide, Space " + (this.type == RigType.DROPSHIP ? "drops bombs" : "fires") + ", Sprint boosts. Land and sneak to get out."
                 : "W and S drive, look to steer" + (this.type == RigType.TANK ? ", Space fires" : "") + ". Sneak to get out.", ChatFormatting.GRAY);
             return;
         }
@@ -557,8 +582,12 @@ final class Rig {
         }
         if (this.type.vehicle()) {
             this.drive();
-        } else if (this.type == RigType.DRILL) {
+        } else if (this.type == RigType.DRILL || this.type == RigType.QUANTUM_DRILL) {
             this.drill();
+        } else if (this.type == RigType.FORGE) {
+            this.forge();
+        } else if (this.type == RigType.GENERATOR) {
+            this.glow();
         } else if (this.type == RigType.TURRET) {
             this.defend();
         }
@@ -672,6 +701,15 @@ final class Rig {
                 Arms.shoot(level, pilot, pilot.getEyePosition(), muzzle, look, 140, 7, Arms.RED);
                 level.playSound(null, muzzle.x, muzzle.y, muzzle.z, SoundEvents.FIREWORK_ROCKET_BLAST, SoundSource.PLAYERS, 1.6F, 1.7F);
             }
+            case BATTLESHIP -> {
+                this.reload = 8;
+                double yaw = Math.toRadians(this.root.getYRot());
+                for (int side = -1; side <= 1; side += 2) {
+                    Vec3 muzzle = pilot.getEyePosition().add(-Math.cos(yaw) * side * 1.7, -0.6, -Math.sin(yaw) * side * 1.7).add(look.scale(3.6));
+                    Arms.shoot(level, pilot, pilot.getEyePosition(), muzzle, look, 180, 14, Arms.GREEN);
+                }
+                level.playSound(null, pilot.getX(), pilot.getY(), pilot.getZ(), SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, SoundSource.PLAYERS, 2.0F, 0.6F);
+            }
             case TANK -> {
                 this.reload = 45;
                 Arms.launch(level, pilot, Arms.Kind.SHELL, this.position().add(0, 1.6, 0).add(look.scale(3.4)), look.scale(2.6));
@@ -715,23 +753,28 @@ final class Rig {
 
     // ------------------------------------------------------------------ machines
 
-    private static final int DRILL_REACH = 9;
+    /** The planet has grown: a drill that found nothing any more looks again right away. */
+    void newOre() {
+        this.ores = null;
+    }
 
-    /** Every 4 seconds: takes the closest ore under it out of the planet. */
+    /** Every 4 seconds (a Quantum Drill: every second): takes the closest ore under it out of the planet. */
     private void drill() {
+        boolean quantum = this.type == RigType.QUANTUM_DRILL;
+        int reach = quantum ? 16 : 9;
         if (this.age % 20 == 0) {
             Vec3 at = this.position();
             this.level().sendParticles(ParticleTypes.SMOKE, at.x, at.y + 0.3, at.z, 4, 0.2, 0.1, 0.2, 0.02);
         }
-        if ((this.age + this.root.getId() * 7) % 80 != 0) {
+        if ((this.age + this.root.getId() * 7) % (quantum ? 20 : 80) != 0) {
             return; // not all of a planet's drills in the same tick
         }
         ServerLevel level = this.level();
         BlockPos base = BlockPos.containing(this.position());
         if (this.ores == null || this.ores.isEmpty() && level.getGameTime() >= this.nextScan) {
-            this.nextScan = level.getGameTime() + 12000; // it found everything there is: new ore doesn't grow
+            this.nextScan = level.getGameTime() + 12000; // it found everything there is: new ore only comes when the planet grows (newOre)
             this.ores = new ArrayList<>();
-            for (BlockPos pos : BlockPos.betweenClosed(base.offset(-DRILL_REACH, -110, -DRILL_REACH), base.offset(DRILL_REACH, 0, DRILL_REACH))) {
+            for (BlockPos pos : BlockPos.betweenClosed(base.offset(-reach, -110, -reach), base.offset(reach, 0, reach))) {
                 if (pos.getY() >= level.getMinY() && level.isLoaded(pos) && isOre(level.getBlockState(pos))) {
                     this.ores.add(pos.immutable());
                 }
@@ -761,6 +804,7 @@ final class Rig {
                     ORES.add(b);
                 }
             });
+            ORES.add(Blocks.ANCIENT_DEBRIS);
         }
         return ORES.contains(s.getBlock());
     }
@@ -782,13 +826,14 @@ final class Rig {
         }
     }
 
-    private static final Map<Item, Item> REFINED = Map.of(Items.RAW_IRON, Items.IRON_INGOT, Items.RAW_GOLD, Items.GOLD_INGOT, Items.RAW_COPPER, Items.COPPER_INGOT);
+    private static final Map<Item, Item> REFINED = Map.of(Items.RAW_IRON, Items.IRON_INGOT, Items.RAW_GOLD, Items.GOLD_INGOT, Items.RAW_COPPER, Items.COPPER_INGOT,
+        Items.ANCIENT_DEBRIS, Items.NETHERITE_SCRAP);
 
     /** Twice the ingots a furnace gives, for 1 coal per 8 ore (rounded up). */
     private void refine(ServerPlayer p, ItemStack held) {
         Item to = REFINED.get(held.getItem());
         if (to == null) {
-            p.sendOverlayMessage(Component.literal("Right-click it with raw iron, copper or gold").withStyle(ChatFormatting.YELLOW));
+            p.sendOverlayMessage(Component.literal("Right-click it with raw iron, copper, gold or ancient debris").withStyle(ChatFormatting.YELLOW));
             return;
         }
         Cost coal = new Cost("coal", 1);
@@ -805,6 +850,39 @@ final class Rig {
         Vec3 at = this.position();
         this.level().playSound(null, at.x, at.y, at.z, SoundEvents.FURNACE_FIRE_CRACKLE, SoundSource.BLOCKS, 1.5F, 0.8F);
         this.level().sendParticles(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, at.x - 0.6, at.y + 2.4, at.z, 6, 0.05, 0.1, 0.05, 0.02);
+    }
+
+    /** What a Matter Forge makes, and how many times in 100. */
+    private static final List<Map.Entry<Item, Integer>> FORGED = List.of(Map.entry(Items.RAW_IRON, 34), Map.entry(Items.COAL, 16), Map.entry(Items.RAW_COPPER, 14), Map.entry(Items.REDSTONE, 12),
+        Map.entry(Items.RAW_GOLD, 9), Map.entry(Items.QUARTZ, 7), Map.entry(Items.LAPIS_LAZULI, 4), Map.entry(Items.DIAMOND, 3), Map.entry(Items.ANCIENT_DEBRIS, 1));
+
+    private void forge() {
+        Vec3 at = this.position();
+        if (this.age % 10 == 0) {
+            this.level().sendParticles(ParticleTypes.PORTAL, at.x, at.y + 1.3, at.z, 6, 0.3, 0.3, 0.3, 0.4);
+        }
+        if ((this.age + this.root.getId() * 7) % 100 != 0) {
+            return;
+        }
+        int roll = this.level().getRandom().nextInt(100);
+        for (var each : FORGED) {
+            roll -= each.getValue();
+            if (roll < 0) {
+                this.output(this.level(), BlockPos.containing(at), new ItemStack(each.getKey()));
+                this.level().playSound(null, at.x, at.y, at.z, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.8F, 0.7F);
+                return;
+            }
+        }
+    }
+
+    private void glow() {
+        if (this.age % 10 == 0) {
+            Vec3 at = this.position();
+            this.level().sendParticles(ParticleTypes.END_ROD, true, false, at.x, at.y + 3.2, at.z, 2, 0.1, 1.2, 0.1, 0.02);
+        }
+        if (this.age % 100 == 0) {
+            this.guard(true);
+        }
     }
 
     private static final double TURRET_RANGE = 28;
@@ -844,7 +922,7 @@ final class Rig {
             return i != null;
         }
         if (e instanceof ServerPlayer p) {
-            return planet != null && planet.owner != null && !g.welcome(planet, p);
+            return planet != null && g.turretsShoot(planet, p);
         }
         return e instanceof Enemy;
     }

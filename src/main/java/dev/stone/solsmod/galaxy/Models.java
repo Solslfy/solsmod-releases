@@ -112,6 +112,74 @@ final class Models {
         return m;
     }
 
+    /** A small sister of the fleet's cruisers: a wedge with a bridge at the back. */
+    static List<Part> battleship() {
+        List<Part> m = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            double wide = 7.4 - i * 1.15;
+            double z = -5.2 + i * 2.2;
+            m.add(box("light_gray_concrete", 0, 1.3, z, wide, 1.0 - i * 0.06, 2.22));
+            m.add(box("gray_concrete", 0, 0.65, z, wide * 0.7, 0.6, 2.2));
+        }
+        m.add(box("gray_concrete", 0, 1.95, -2.6, 3.2, 0.5, 5.4));
+        m.add(box("light_gray_concrete", 0, 2.75, -4.4, 2.4, 1.2, 2.2));
+        m.add(box("light_blue_stained_glass", 0, 3.0, -3.2, 2.0, 0.5, 0.3));
+        m.add(box("light_gray_concrete", 0, 3.7, -4.7, 3.4, 0.5, 1.0));
+        m.add(box("sea_lantern", 0, 3.7, -4.17, 2.8, 0.14, 0.08));
+        pair(m, box("black_concrete", 1.7, 2.0, 0.6, 0.7, 0.5, 1.4));
+        pair(m, box("gray_concrete", 1.7, 2.05, 2.2, 0.2, 0.2, 2.2));
+        pair(m, box("redstone_block", 1.7, 2.05, 3.35, 0.14, 0.14, 0.2));
+        pair(m, box("gray_concrete", 2.0, 1.2, -6.5, 1.5, 1.2, 0.8));
+        pair(m, box("shroomlight", 2.0, 1.2, -6.95, 1.1, 0.8, 0.14));
+        m.add(box("shroomlight", 0, 1.2, -6.4, 1.2, 0.7, 0.14));
+        return m;
+    }
+
+    static List<Part> quantumDrill() {
+        List<Part> m = new ArrayList<>();
+        for (int x = -1; x <= 1; x += 2) {
+            for (int z = -1; z <= 1; z += 2) {
+                m.add(turned("cyan_concrete", x * 0.62, 1.2, z * 0.62, 0.16, 2.6, 0.16, 0, -z * 14, x * 14));
+            }
+        }
+        m.add(box("black_concrete", 0, 2.4, 0, 0.9, 0.5, 0.9));
+        m.add(box("gray_concrete", 0, 1.2, 0, 1.3, 0.12, 1.3));
+        m.add(box("sea_lantern", 0, 1.3, 0, 0.26, 2.2, 0.26));
+        m.add(box("black_concrete", 0, 0.3, 0, 0.5, 0.6, 0.5));
+        m.add(box("sea_lantern", 0, 2.75, 0, 0.3, 0.2, 0.3));
+        return m;
+    }
+
+    /** A bright core between two rings on a heavy foot. */
+    static List<Part> generator() {
+        List<Part> m = new ArrayList<>();
+        m.add(box("gray_concrete", 0, 0.15, 0, 1.9, 0.3, 1.9));
+        m.add(box("black_concrete", 0, 0.5, 0, 1.3, 0.4, 1.3));
+        m.add(box("sea_lantern", 0, 1.6, 0, 0.6, 1.8, 0.6));
+        m.add(box("light_blue_stained_glass", 0, 1.6, 0, 0.9, 1.7, 0.9));
+        pair(m, box("light_gray_concrete", 0.75, 1.6, 0, 0.2, 2.4, 0.4));
+        m.add(box("light_gray_concrete", 0, 1.6, 0.75, 0.4, 2.4, 0.2));
+        m.add(box("light_gray_concrete", 0, 1.6, -0.75, 0.4, 2.4, 0.2));
+        m.add(box("gray_concrete", 0, 2.75, 0, 1.6, 0.3, 1.6));
+        m.add(box("cyan_concrete", 0, 2.95, 0, 0.5, 0.12, 0.5));
+        return m;
+    }
+
+    static List<Part> forge() {
+        List<Part> m = new ArrayList<>();
+        m.add(box("obsidian", 0, 0.2, 0, 1.9, 0.4, 1.9));
+        m.add(box("black_concrete", 0, 0.65, 0, 1.4, 0.5, 1.4));
+        m.add(turned("amethyst_block", 0, 1.35, 0, 0.7, 0.7, 0.7, 45, 35, 0));
+        for (int x = -1; x <= 1; x += 2) {
+            for (int z = -1; z <= 1; z += 2) {
+                m.add(box("gold_block", x * 0.72, 1.3, z * 0.72, 0.2, 1.8, 0.2));
+            }
+        }
+        m.add(box("black_concrete", 0, 2.2, 0, 1.7, 0.2, 1.7));
+        m.add(box("magma_block", 0, 2.06, 0, 0.6, 0.12, 0.6));
+        return m;
+    }
+
     static List<Part> drill() {
         List<Part> m = new ArrayList<>();
         for (int x = -1; x <= 1; x += 2) {

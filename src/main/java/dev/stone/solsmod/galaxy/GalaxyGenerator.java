@@ -9,6 +9,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.WorldGenRegion;
@@ -42,6 +43,12 @@ import net.minecraft.world.phys.Vec3;
 final class GalaxyGenerator extends ChunkGenerator {
     static final ResourceKey<Biome> SPACE = ResourceKey.create(Registries.BIOME, Identifier.fromNamespaceAndPath("solsmod", "space"));
     static final int STATION_Y = 95;
+    /** How far from its middle a new planet has blocks, and one of the biggest size (to a chunk's middle). */
+    private static final int SMALLEST = 80;
+    private static final int BIGGEST = Planet.RADII[Planet.RADII.length - 1] + 16;
+    /** Between these heights is everything a planet is made of. */
+    static final int LOW = Planet.CENTER_Y - 100;
+    static final int HIGH = Planet.CENTER_Y + 64;
     private final Galaxy galaxy;
 
     GalaxyGenerator(Galaxy galaxy, HolderLookup.RegistryLookup<Biome> biomes) {
@@ -95,12 +102,16 @@ final class GalaxyGenerator extends ChunkGenerator {
         int cellZ = Planet.cell(midZ);
         int relX = cp.getMinBlockX() - cellX * Planet.CELL;
         int relZ = cp.getMinBlockZ() - cellZ * Planet.CELL;
-        if (Math.max(Math.abs(relX + 8), Math.abs(relZ + 8)) > 80) {
+        int out = Math.max(Math.abs(relX + 8), Math.abs(relZ + 8));
+        if (out > BIGGEST) {
             return CompletableFuture.completedFuture(chunk);
         }
         Planet p = this.galaxy.cellPlanet(midX, midZ);
         boolean station = cellX == 0 && cellZ == 0;
         if (p == null && !station) {
+            if (out > SMALLEST) {
+                return CompletableFuture.completedFuture(chunk); // only a planet that has grown reaches this far, and growing fills it in
+            }
             p = this.galaxy.spoil(cellX, cellZ); // saved as empty space from now on, so no planet can go here any more
             if (p == null) {
                 return CompletableFuture.completedFuture(chunk);
@@ -109,12 +120,10 @@ final class GalaxyGenerator extends ChunkGenerator {
         Heightmap floor = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.OCEAN_FLOOR_WG);
         Heightmap surface = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE_WG);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int low = Planet.CENTER_Y - 64;
-        int high = Planet.CENTER_Y + 64;
         PlanetShape shape = p == null ? null : p.shape();
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                for (int y = low; y <= high; y++) {
+                for (int y = LOW; y <= HIGH; y++) {
                     BlockState s = p == null ? station(relX + x, y, relZ + z) : shape.at(relX + x, y, relZ + z);
                     if (s != null && p != null && p.destroyed) {
                         s = PlanetShape.debris(p.seed, relX + x, y, relZ + z);
@@ -123,6 +132,18 @@ final class GalaxyGenerator extends ChunkGenerator {
                         chunk.setBlockState(pos.set(cp.getMinBlockX() + x, y, cp.getMinBlockZ() + z), s);
                         floor.update(x, y, z, s);
                         surface.update(x, y, z, s);
+                        if (s.hasBlockEntity()) {
+                            // the furnace and chest in the starter house; "DUMMY" is vanilla's own word for an empty one
+                            CompoundTag t = shape == null || p.destroyed ? null : shape.inside(new BlockPos(relX + x, y - Planet.CENTER_Y, relZ + z));
+                            if (t == null) {
+                                t = new CompoundTag();
+                                t.putString("id", "DUMMY");
+                            }
+                            t.putInt("x", pos.getX());
+                            t.putInt("y", pos.getY());
+                            t.putInt("z", pos.getZ());
+                            chunk.setBlockEntityNbt(t);
+                        }
                     }
                 }
             }

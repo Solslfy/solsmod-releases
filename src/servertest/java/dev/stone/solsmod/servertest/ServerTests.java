@@ -51,6 +51,8 @@ public final class ServerTests implements ModInitializer {
 
     public final MinecraftServer server;
     private final List<TestClient> clients = new CopyOnWriteArrayList<>();
+    /** When the last test ended (or the first began): one that hangs is noticed, however many tests there are. */
+    private volatile long lastDone = System.nanoTime();
 
     private ServerTests(MinecraftServer server) {
         this.server = server;
@@ -71,8 +73,10 @@ public final class ServerTests implements ModInitializer {
 
     private void runAll() {
         Thread limit = new Thread(() -> {
-            sleep(15 * 60 * 1000);
-            System.out.println("SOLSTEST STOPPED: the tests took over 15 minutes");
+            while (System.nanoTime() - this.lastDone < 5 * 60 * 1_000_000_000L) {
+                sleep(1000);
+            }
+            System.out.println("SOLSTEST STOPPED: one test took over 5 minutes");
             System.out.flush();
             Runtime.getRuntime().halt(1); // never stays running when something hangs
         }, "Server test time limit");
@@ -112,6 +116,7 @@ public final class ServerTests implements ModInitializer {
                 this.clients.forEach(TestClient::leave);
                 sleep(500);
                 this.clients.clear();
+                this.lastDone = System.nanoTime();
             }
         }
         System.out.println("SOLSTEST DONE " + (ran - failed.size()) + " of " + ran + " passed" + (failed.isEmpty() ? "" : ", failed: " + failed));
