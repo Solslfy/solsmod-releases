@@ -55,6 +55,7 @@ import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
@@ -109,6 +110,7 @@ public final class TestClient {
     private static final int HOTBAR = 36;
 
     public final String name;
+    private final List<String> chat = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final Connection conn;
     private final ItemStack[] hotbar = new ItemStack[9];
     private final Set<Integer> itemEntities = new HashSet<>();
@@ -298,6 +300,11 @@ public final class TestClient {
         this.conn.send(new ServerboundSetCreativeModeSlotPacket(HOTBAR + this.slot, ItemStack.EMPTY));
         this.conn.send(new ServerboundSetCreativeModeSlotPacket(-1, dropped));
         return dropped.copy();
+    }
+
+    /** Did a message with this in it show up in their chat? */
+    public boolean wasTold(String part) {
+        return this.chat.stream().anyMatch(m -> m.contains(part));
     }
 
     /** Types a command (without the slash). */
@@ -530,6 +537,7 @@ public final class TestClient {
                 }
             });
             case ClientboundCustomPayloadPacket p when p.payload() instanceof SpawnMap.Tile t -> this.mapTiles.put(SpawnMap.pack(t.x0(), t.z0()), t.colors());
+            case ClientboundSystemChatPacket m when !m.overlay() -> this.chat.add(m.content().getString());
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);
