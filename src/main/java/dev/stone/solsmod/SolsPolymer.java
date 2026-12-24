@@ -121,9 +121,9 @@ public final class SolsPolymer {
             }
         }
         // galaxy gear is vanilla items with a Solsmod look: whoever doesn't have that look sees the vanilla item
-        eu.pb4.polymer.core.api.item.PolymerItemUtils.CONTEXT_ITEM_CHECK.register((item, context) -> hasGalaxyLook(item) && !knowsGalaxyLooks(context));
+        eu.pb4.polymer.core.api.item.PolymerItemUtils.CONTEXT_ITEM_CHECK.register((item, context) -> hasGalaxyLook(item) && !knowsGalaxyLook(item, context));
         eu.pb4.polymer.core.api.item.PolymerItemUtils.ITEM_MODIFICATION_EVENT.register((original, shown, context) -> {
-            if (hasGalaxyLook(original) && !knowsGalaxyLooks(context)) {
+            if (hasGalaxyLook(original) && !knowsGalaxyLook(original, context)) {
                 shown.set(net.minecraft.core.component.DataComponents.ITEM_MODEL, original.getItem().components().get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
             }
             return shown;
@@ -136,15 +136,19 @@ public final class SolsPolymer {
         return look != null && look.getNamespace().equals("solsmod") && look.getPath().startsWith("galaxy/");
     }
 
-    /** Has this player the galaxy item models: from our resource pack, or a Solsmod that has them (1.90.0 and up)? */
-    private static boolean knowsGalaxyLooks(PacketContext context) {
+    /** The galaxy looks that came with 1.92.0; the others are there since 1.90.0. */
+    private static final java.util.Set<String> LATER_LOOKS = java.util.Set.of("railgun", "quantum_drill", "battleship", "generator", "power_armor", "forge");
+
+    /** Has this player the model of this galaxy item: from our resource pack, or a Solsmod that has it? */
+    private static boolean knowsGalaxyLook(net.minecraft.world.item.ItemInstance item, PacketContext context) {
         if (context == null || PolymerResourcePackUtils.hasMainPack(context)) {
             return true;
         }
         net.minecraft.network.Connection c = context.get(PacketContext.CONNECTION);
         net.minecraft.nbt.StringTag v = c == null ? null : eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE);
+        String since = LATER_LOOKS.contains(item.get(net.minecraft.core.component.DataComponents.ITEM_MODEL).getPath().substring("galaxy/".length())) ? "1.92.0" : "1.90.0";
         try {
-            return v != null && net.fabricmc.loader.api.Version.parse(v.value()).compareTo(net.fabricmc.loader.api.Version.parse("1.90.0")) >= 0;
+            return v != null && net.fabricmc.loader.api.Version.parse(v.value()).compareTo(net.fabricmc.loader.api.Version.parse(since)) >= 0;
         } catch (net.fabricmc.loader.api.VersionParsingException e) {
             return false;
         }

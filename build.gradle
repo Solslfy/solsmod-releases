@@ -65,6 +65,7 @@ processResources {
 	filesMatching("fabric.mod.json") {
 		expand "version": version
 	}
+	from("LICENSE-GALAXY.md") // the Galaxy game mode's own license goes into every jar
 }
 
 // every run starts on a new flat world with new settings; -Ponly=drop runs only the tests with "drop" in their name

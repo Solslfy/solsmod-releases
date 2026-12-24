@@ -379,7 +379,12 @@ public final class TestClient {
 
     /** Clicks a slot of the open menu. */
     public void clickMenu(int slot) {
-        this.conn.send(new ServerboundContainerClickPacket(this.menu, this.menuState, (short)slot, (byte)0, ContainerInput.PICKUP,
+        this.clickMenu(slot, 0);
+    }
+
+    /** The same with a mouse button: 0 left, 1 right. */
+    public void clickMenu(int slot, int button) {
+        this.conn.send(new ServerboundContainerClickPacket(this.menu, this.menuState, (short)slot, (byte)button, ContainerInput.PICKUP,
             new Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
     }
 

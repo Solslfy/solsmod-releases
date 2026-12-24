@@ -47,6 +47,7 @@ final class Arms {
         Gear.RIFLE, new Gun(3, 4, 72, 0.02, 1, YELLOW, true, SoundEvents.FIREWORK_ROCKET_BLAST, 1.1F),
         Gear.SHOTGUN, new Gun(18, 3, 22, 0.085, 7, YELLOW, true, SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, 0.8F),
         Gear.SNIPER, new Gun(32, 17, 160, 0.0, 1, YELLOW, true, SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, 0.6F),
+        Gear.RAILGUN, new Gun(60, 40, 200, 0.0, 1, CYAN, false, SoundEvents.WARDEN_SONIC_BOOM, 1.8F),
         Gear.PLASMA, new Gun(3, 6, 90, 0.012, 1, CYAN, false, SoundEvents.SHULKER_SHOOT, 1.8F));
 
     /** When each player's gun can shoot again (server ticks), and how hot their plasma rifle is. */
@@ -65,6 +66,13 @@ final class Arms {
         Galaxy g = Galaxy.of(level);
         Planet planet = g == null ? null : g.planetAt(at);
         return planet != null && g.shielded(planet) && by instanceof ServerPlayer p && !g.welcome(planet, p);
+    }
+
+    /** A Shield Generator stops everything a stranger blows up on its planet. Bullets still get through, so it can be shot down. */
+    static boolean underGenerator(ServerLevel level, Entity by, Vec3 at) {
+        Galaxy g = Galaxy.of(level);
+        Planet planet = g == null ? null : g.planetAt(at);
+        return planet != null && planet.generator != null && by instanceof ServerPlayer p && !g.welcome(planet, p);
     }
 
     static boolean isGun(Gear g) {
@@ -384,7 +392,7 @@ final class Arms {
 
     /** An explosion that also hurts vehicles and machines. */
     static void explode(ServerLevel level, Entity by, Vec3 at, float power, boolean breaks) {
-        if (shielded(level, by, at)) {
+        if (shielded(level, by, at) || underGenerator(level, by, at)) {
             level.sendParticles(ParticleTypes.END_ROD, at.x, at.y, at.z, 30, 0.3, 0.3, 0.3, 0.2);
             return;
         }

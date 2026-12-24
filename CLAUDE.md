@@ -53,14 +53,19 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   new that changes an NPC without `hurtServer`, a push, a move, new gear, an effect or synced data must call
   `NpcCrowd.Member.solsmod$happened()`, or it only shows about a minute later. Players are sent the nearest
   `npc-view-limit` NPCs. Test pearl drops with a big one too.
-- **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a round planet per player, each in
+- **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a planet per player, each in
   the middle of its own 400 block square. Everything about one is in `solsmod_galaxy.dat` in that world's folder, so
   backups, restores and deleting include it. It adds **no blocks, items or entities** (vanilla players use all of it):
   gear is vanilla items with a hidden tag (`Gear.of`), vehicles and machines (`Rig`) are one saved item display plus
   looks, a hit box and seats that are made again whenever it loads. Never take entities out of the world inside
   `ENTITY_LOAD`/`ENTITY_UNLOAD` (it crashes the server while a chunk unloads): schedule it. Anything shot from a rig must
-  pass that rig to `Arms.shoot`, or it hits its own box. A planet's shape comes only from its seed (`PlanetShape`):
+  pass that rig to `Arms.shoot`, or it hits its own box. A planet's shape comes only from its seed and size (`PlanetShape`):
   changing that code changes the planets of galaxies that already exist, in the chunks nobody has seen yet.
+  `IslandShape` is every planet since 1.92.0. It's worked out for the biggest size, and a smaller planet shows less of it,
+  so growing (`Galaxy.growMore`) only adds blocks where the old size had none (`covers`) and never touches what people
+  built. `BallShape` is the small planets of before that, which stay the middle of the bigger one. Who may be on a
+  planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
+  `LICENSE-GALAXY.md`, which is in every jar.
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved

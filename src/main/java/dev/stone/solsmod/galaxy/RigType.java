@@ -8,9 +8,13 @@ enum RigType {
     TANK(Gear.TANK, Models.tank(), 300, 1.35, 2.0, 1.35, 0.3, false, new double[0][]),
     FIGHTER(Gear.FIGHTER, Models.fighter(), 160, 1.4, 1.9, 1.1, 1.9, true, new double[0][]),
     DROPSHIP(Gear.DROPSHIP, Models.dropship(), 400, 1.9, 3.0, 1.75, 1.25, true, new double[][] {{0.7, 0, -1.4}, {-0.7, 0, -1.4}, {0, 0, -2.6}}),
+    BATTLESHIP(Gear.BATTLESHIP, Models.battleship(), 900, 2.6, 3.6, 2.1, 1.4, true, new double[][] {{1.0, 0, -1.6}, {-1.0, 0, -1.6}, {1.0, 0, -3.0}, {-1.0, 0, -3.0}, {0, 0, -4.2}}),
     DRILL(Gear.DRILL, Models.drill(), 80, 0.8, 2.8, 0, 0, false, new double[0][]),
+    QUANTUM_DRILL(Gear.QUANTUM_DRILL, Models.quantumDrill(), 160, 0.8, 2.8, 0, 0, false, new double[0][]),
     REFINERY(Gear.REFINERY, Models.refinery(), 80, 0.95, 2.3, 0, 0, false, new double[0][]),
     TURRET(Gear.TURRET, Models.turret(), 120, 0.7, 1.9, 0, 0, false, new double[0][]),
+    GENERATOR(Gear.GENERATOR, Models.generator(), 400, 0.95, 3.0, 0, 0, false, new double[0][]),
+    FORGE(Gear.FORGE, Models.forge(), 160, 0.95, 2.3, 0, 0, false, new double[0][]),
     BEACON(Gear.INVASION, Models.beacon(), 250, 1.1, 6.2, 0, 0, false, new double[0][]),
     CRACKER(Gear.CRACKER, Models.cracker(), 200, 4.6, 6.4, 0, 0, false, new double[0][]);
 

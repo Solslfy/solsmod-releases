@@ -31,6 +31,13 @@ public final class GalaxyTest {
 
     public static void register(Map<String, ServerTests.Test> tests) {
         tests.put("galaxy: everyone gets their own planet", t -> new GalaxyTest(t).ownPlanet());
+        tests.put("galaxy: enough of every ore, close to the top", t -> new GalaxyTest(t).enoughOre());
+        tests.put("galaxy: starter house", t -> new GalaxyTest(t).house());
+        tests.put("galaxy: a planet grows", t -> new GalaxyTest(t).grows());
+        tests.put("galaxy: a small planet from before grows", t -> new GalaxyTest(t).oldGrows());
+        tests.put("galaxy: visitors and helpers", t -> new GalaxyTest(t).visitors());
+        tests.put("galaxy: ops go to any planet", t -> new GalaxyTest(t).moderator());
+        tests.put("galaxy: the last three ages", t -> new GalaxyTest(t).lastAges());
         tests.put("galaxy: ages, workshop and machines", t -> new GalaxyTest(t).workshop());
         tests.put("galaxy: guns", t -> new GalaxyTest(t).guns());
         tests.put("galaxy: ships", t -> new GalaxyTest(t).ships());
@@ -220,7 +227,7 @@ public final class GalaxyTest {
             ServerLevel level = this.g.level();
             int iron = 0;
             int outside = 0;
-            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 50, 20, pa.z() - 50, pa.x() + 50, 180, pa.z() + 50)) {
+            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 72, 5, pa.z() - 72, pa.x() + 72, 180, pa.z() + 72)) {
                 var state = level.getBlockState(pos);
                 if (state.is(Blocks.IRON_ORE) || state.is(Blocks.DEEPSLATE_IRON_ORE)) {
                     iron++;
@@ -229,7 +236,7 @@ public final class GalaxyTest {
                     outside++;
                 }
             }
-            check(iron > 100, "only " + iron + " iron ore in the planet");
+            check(iron > 2000, "only " + iron + " iron ore in the planet");
             check(outside == 0, outside + " blocks float outside the planet");
             check(SubServers.portalTarget(this.t.server, level, Level.NETHER) == null, "portals should lead nowhere");
         });
@@ -251,6 +258,544 @@ public final class GalaxyTest {
         this.t.waitFor("GalA to respawn at home", () -> this.p(this.a).isAlive() && this.g.planetAt(this.p(this.a).position()) == pa);
     }
 
+    /** What one player needs for every age, one of everything in the workshop and the biggest planet, at least one and a half times. */
+    private void enoughOre() {
+        Map<String, Double> need = new java.util.TreeMap<>();
+        List<List<Cost>> all = new java.util.ArrayList<>();
+        for (Age age : Age.values()) {
+            all.add(age.cost);
+        }
+        for (Gear gear : Gear.values()) {
+            all.add(gear.cost);
+        }
+        Planet p = new Planet(1, 9, 9, 7, PlanetType.TERRA, Planet.RADII[0], 0, "x");
+        for (int size : Planet.RADII) {
+            p.radius = size;
+            all.add(p.growCost());
+        }
+        // ore and how many of the thing one block of it gives at least, on average
+        Map<String, Object[]> from = Map.of("iron_ingot", new Object[]{"iron", 1.0}, "copper_ingot", new Object[]{"copper", 3.0}, "gold_ingot", new Object[]{"gold", 1.0},
+            "redstone", new Object[]{"redstone", 4.0}, "lapis_lazuli", new Object[]{"lapis", 5.0}, "diamond", new Object[]{"diamond", 1.0}, "quartz", new Object[]{"quartz", 1.0},
+            "emerald", new Object[]{"emerald", 1.0}, "netherite_scrap", new Object[]{"debris", 1.0}, "coal", new Object[]{"coal", 1.0});
+        for (List<Cost> costs : all) {
+            for (Cost c : costs) {
+                Object[] ore = from.get(c.id());
+                if (ore != null) {
+                    need.merge((String) ore[0], c.count() / (Double) ore[1], Double::sum);
+                    if (c.id().endsWith("_ingot")) {
+                        need.merge("coal", c.count() / 8.0, Double::sum);
+                    }
+                }
+            }
+        }
+        System.out.println("SOLSTEST ore needed for everything: " + need);
+        for (int seed = 1; seed <= 6; seed++) {
+            Planet planet = Planet.make(seed, seed, 5, seed * 7919L);
+            Map<String, Integer> has = planet.shape().oreCount();
+            need.forEach((ore, count) -> check(has.getOrDefault(ore, 0) >= count * 1.5, planet.type + " has " + has.getOrDefault(ore, 0) + " " + ore + ", but everything needs " + count + ": " + has));
+            int shallow = 0;
+            int iron = 0;
+            int blocks = 0;
+            for (int x = -planet.radius; x <= planet.radius; x++) {
+                for (int z = -planet.radius; z <= planet.radius; z++) {
+                    for (int y = GalaxyGenerator.LOW; y <= GalaxyGenerator.HIGH; y++) {
+                        var s = planet.shape().at(x, y, z);
+                        blocks += s == null ? 0 : 1;
+                        if (s != null && (s.is(Blocks.IRON_ORE) || s.is(Blocks.DEEPSLATE_IRON_ORE))) {
+                            iron++;
+                            shallow += planet.shape().top(x, z) - y <= 20 ? 1 : 0;
+                        }
+                    }
+                }
+            }
+            System.out.println("SOLSTEST " + planet.type + ": " + blocks + " blocks, " + has + ", " + shallow + " of " + iron + " iron within 20 blocks of the top");
+            check(shallow * 2 > iron, "most iron should be close to the top, but only " + shallow + " of " + iron + " is");
+        }
+    }
+
+    private void house() {
+        TestClient fresh = this.t.join("GalHouse");
+        this.in(fresh);
+        Planet home = this.t.fromServer(() -> this.home(fresh));
+        BlockPos chest = this.t.fromServer(() -> {
+            ServerLevel level = this.g.level();
+            Map<String, Integer> found = new java.util.TreeMap<>();
+            BlockPos at = null;
+            for (BlockPos pos : BlockPos.betweenClosed(home.spawn().offset(6, -6, -6), home.spawn().offset(20, 12, 6))) {
+                String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).getPath();
+                if (List.of("red_bed", "chest", "furnace", "crafting_table", "lantern", home.type.wood + "_door", "wall_torch").contains(id)) {
+                    found.merge(id, 1, Integer::sum);
+                    at = id.equals("chest") ? pos.immutable() : at;
+                }
+            }
+            check(found.size() == 7 && found.get("red_bed") == 2 && found.get(home.type.wood + "_door") == 2, "the house has only " + found);
+            check(level.getBlockEntity(at) instanceof net.minecraft.world.Container c && c.countItem(Items.BREAD) == 16 && c.countItem(Items.BUCKET) == 1, "the chest isn't filled");
+            // the bed and the door still stand after something next to them changed
+            level.setBlockAndUpdate(at.above(), Blocks.STONE.defaultBlockState());
+            level.removeBlock(at.above(), false);
+            return at;
+        });
+        // they can walk in and open it, and sleep there
+        this.t.onServer(() -> SubServers.teleportTo(this.p(fresh), this.g.level(), Vec3.atBottomCenterOf(chest.offset(-1, 0, -1)), 0, 0));
+        sleep(500);
+        check(this.t.fromServer(() -> this.g.level().noCollision(this.p(fresh))), "there's no room to stand in the house");
+        fresh.useOn(chest, false);
+        this.t.waitFor("the chest to open", () -> this.p(fresh).containerMenu instanceof net.minecraft.world.inventory.ChestMenu && fresh.menu() != 0);
+        this.t.onServer(() -> this.p(fresh).closeContainer());
+        this.t.leave(fresh);
+    }
+
+    private void pay(TestClient c, List<Cost> costs) {
+        this.t.onServer(() -> {
+            this.p(c).getInventory().clearContent();
+            for (Cost cost : costs) {
+                for (int left = cost.count(); left > 0; left -= 64) {
+                    this.p(c).getInventory().add(new ItemStack(cost.item(), Math.min(64, left)));
+                }
+            }
+        });
+    }
+
+    private void waitGrown(Planet p) {
+        this.t.waitFor(p.name + " to finish growing", () -> !p.growing());
+    }
+
+    /**
+     * What isn't as a planet that grew to this size should be: what a chunk already had stays, and the next size adds to
+     * it. A chunk nobody had seen yet is made at the size of that moment, so each may start with another size. The room
+     * and the tower of this test are up to 200 blocks.
+     */
+    private void checkBlocks(Planet p) {
+        this.t.onServer(() -> {
+            List<PlanetShape> sizes = java.util.Arrays.stream(Planet.RADII).filter(r -> r <= p.radius).mapToObj(p::shape).toList();
+            Map<String, Integer> all = new java.util.TreeMap<>();
+            int reach = p.radius + 6;
+            for (int cx = p.x() - reach >> 4; cx <= p.x() + reach >> 4; cx++) {
+                for (int cz = p.z() - reach >> 4; cz <= p.z() + reach >> 4; cz++) {
+                    Map<String, Integer> least = null;
+                    for (int from = 0; from < sizes.size() && (least == null || !least.isEmpty()); from++) {
+                        Map<String, Integer> now = this.differs(p, cx, cz, sizes.subList(from, sizes.size()));
+                        least = least == null || total(now) < total(least) ? now : least;
+                    }
+                    least.forEach((kind, count) -> all.merge(kind, count, Integer::sum));
+                }
+            }
+            check(total(all) < 200, total(all) + " blocks aren't what a planet of " + p.radius + " has: " + all);
+        });
+    }
+
+    private static int total(Map<String, Integer> counts) {
+        return counts.values().stream().mapToInt(Integer::intValue).sum();
+    }
+
+    private Map<String, Integer> differs(Planet p, int cx, int cz, List<PlanetShape> sizes) {
+        Map<String, Integer> kinds = new java.util.TreeMap<>();
+        for (BlockPos pos : BlockPos.betweenClosed(cx * 16, GalaxyGenerator.LOW, cz * 16, cx * 16 + 15, GalaxyGenerator.HIGH, cz * 16 + 15)) {
+            int x = pos.getX() - p.x();
+            int z = pos.getZ() - p.z();
+            net.minecraft.world.level.block.state.BlockState want = null;
+            for (PlanetShape size : sizes) {
+                if (size.covers(x, pos.getY(), z)) {
+                    want = size.at(x, pos.getY(), z);
+                    break;
+                }
+            }
+            var has = this.g.level().getBlockState(pos);
+            // grass turns to dirt and back, plants and leaves come and go by themselves
+            boolean plant = want != null && (want.is(net.minecraft.tags.BlockTags.LEAVES) || want.is(Blocks.CACTUS));
+            boolean right = want == null ? has.isAir() || !has.isSolid() : want.is(has.getBlock()) || !want.isSolid() || plant || !IslandShape.rock(want) && !has.isAir();
+            if (!right) {
+                kinds.merge((want == null ? "nothing" : want.getBlock().getDescriptionId().substring(16)) + " is " + has.getBlock().getDescriptionId().substring(16), 1, Integer::sum);
+            }
+        }
+        return kinds;
+    }
+
+    private void grows() {
+        TestClient fresh = this.t.join("GalGrow");
+        this.in(fresh);
+        Planet p = this.t.fromServer(() -> this.home(fresh));
+        check(this.t.fromServer(() -> p.radius) == Planet.RADII[0], "a new planet should have the first size");
+        // not without paying
+        this.t.onServer(() -> this.p(fresh).getInventory().clearContent());
+        fresh.command("galaxy grow");
+        sleep(500);
+        check(this.t.fromServer(() -> p.radius) == Planet.RADII[0], "it grew for free");
+        // a tower on the rim, a cellar, a room out in space with them in it, and a mob where the ground will be
+        int r = Planet.RADII[0];
+        BlockPos rim = new BlockPos(p.x() - r + 3, this.t.fromServer(() -> p.shape().top(-r + 3, 0)), p.z());
+        BlockPos out = new BlockPos(p.x() - r - 7, rim.getY() - 3, p.z());
+        this.t.onServer(() -> {
+            for (int y = 1; y < 6; y++) {
+                this.g.level().setBlockAndUpdate(rim.above(y), Blocks.GOLD_BLOCK.defaultBlockState());
+            }
+            this.g.level().setBlockAndUpdate(rim.offset(12, -7, 0), Blocks.STONE.defaultBlockState()); // or gravel falls in
+            for (int y = 0; y < 3; y++) {
+                this.g.level().setBlockAndUpdate(rim.offset(12, -8 - y, 0), Blocks.AIR.defaultBlockState());
+            }
+            for (BlockPos pos : BlockPos.betweenClosed(out.offset(-2, 0, -2), out.offset(2, 4, 2))) {
+                boolean air = pos.getY() > out.getY() && pos.getY() < out.getY() + 4 && Math.abs(pos.getX() - out.getX()) < 2 && Math.abs(pos.getZ() - out.getZ()) < 2;
+                this.g.level().setBlockAndUpdate(pos, air ? Blocks.AIR.defaultBlockState() : Blocks.DIAMOND_BLOCK.defaultBlockState());
+            }
+            SubServers.teleportTo(this.p(fresh), this.g.level(), Vec3.atBottomCenterOf(out.above()), 0, 0);
+        });
+        // both a few blocks deep in what will be ground, however high the land is there
+        BlockPos mobIn = this.t.fromServer(() -> new BlockPos(p.x() - r - 8, p.shape(Planet.RADII[1]).top(-r - 8, 9) - 2, p.z() + 9));
+        BlockPos shipIn = this.t.fromServer(() -> new BlockPos(p.x() - r - 7, p.shape(Planet.RADII[1]).top(-r - 7, -12) - 3, p.z() - 12));
+        Zombie floating = this.zombie(mobIn);
+        this.t.onServer(() -> floating.setNoGravity(true));
+        Rig ship = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.FIGHTER, Vec3.atBottomCenterOf(shipIn), 0, fresh.uuid(), null));
+        this.pay(fresh, p.growCost());
+        fresh.command("galaxy grow");
+        this.t.waitFor("it to grow", () -> p.radius == Planet.RADII[1]);
+        check(this.count(fresh, s -> true) == 0, "growing cost the wrong things: " + this.items(fresh));
+        check(this.t.fromServer(() -> !this.g.grow(this.p(fresh), p)), "it can grow twice at once");
+        this.waitGrown(p);
+        sleep(500);
+        this.t.onServer(() -> {
+            ServerLevel level = this.g.level();
+            for (int y = 1; y < 6; y++) {
+                check(level.getBlockState(rim.above(y)).is(Blocks.GOLD_BLOCK), "the tower on the rim is gone");
+            }
+            for (int y = 0; y < 3; y++) {
+                check(level.getBlockState(rim.offset(12, -8 - y, 0)).isAir(), "the cellar was filled in with " + level.getBlockState(rim.offset(12, -8 - y, 0)) + " at " + (-8 - y) + " under " + p.shape().top(-r + 15, 0) + ", rim " + rim.getY());
+            }
+            for (BlockPos pos : BlockPos.betweenClosed(out.offset(-2, 0, -2), out.offset(2, 4, 2))) {
+                boolean air = pos.getY() > out.getY() && pos.getY() < out.getY() + 4 && Math.abs(pos.getX() - out.getX()) < 2 && Math.abs(pos.getZ() - out.getZ()) < 2;
+                check(air ? level.getBlockState(pos).isAir() : level.getBlockState(pos).is(Blocks.DIAMOND_BLOCK), "the room out there has " + level.getBlockState(pos) + " in it");
+            }
+            check(!level.getBlockState(out.below()).isAir(), "no land came up under the room");
+            check(level.noCollision(this.p(fresh)) && this.p(fresh).blockPosition().equals(out.above()) && this.p(fresh).isAlive(), "they were moved out of their room to " + this.p(fresh).position());
+            check(floating.isAlive() && level.noCollision(floating) && floating.getY() > mobIn.getY() + 2, "a mob is stuck in the new ground at " + floating.position() + (floating.isAlive() ? "" : ", dead") + ", it was at " + mobIn);
+            check(!level.getBlockState(BlockPos.containing(ship.middle())).isSuffocating(level, BlockPos.containing(ship.middle())), "a ship is stuck in the new ground at " + ship.position());
+            floating.discard();
+            ship.remove();
+            check(level.getBiome(new BlockPos(p.x() + p.radius - 2, rim.getY(), p.z())).is(p.type.biome), "the new land still has the biome of space");
+        });
+        this.checkBlocks(p);
+        // a restart in the middle of growing: what's done is left alone, the rest still comes
+        BlockPos dug = new BlockPos(p.x() + 82, this.t.fromServer(() -> p.shape(Planet.RADII[2]).top(82, 0)), p.z());
+        this.pay(fresh, p.growCost());
+        this.t.onServer(() -> {
+            check(this.g.grow(this.p(fresh), p), "it can't grow again");
+            p.grown = 0;
+        });
+        this.waitGrown(p);
+        this.t.onServer(() -> {
+            check(!this.g.level().getBlockState(dug).isAir(), "no new land at " + dug);
+            for (int y = 0; y < 5; y++) {
+                this.g.level().setBlockAndUpdate(dug.below(y), Blocks.AIR.defaultBlockState());
+            }
+            // as it's read back after a crash: it only knows what was sure to be saved
+            p.grownSaved = 0;
+            Planet again = Planet.load(p.save());
+            check(again.growing() && again.resumed && again.from == Planet.RADII[1] && again.radius == Planet.RADII[2], "a planet that's growing isn't saved right");
+            p.grown = 0;
+            p.resumed = true;
+        });
+        this.waitGrown(p);
+        check(this.t.fromServer(() -> this.g.level().getBlockState(dug.below(2)).isAir()), "a hole they dug was filled in after the restart");
+        // the biggest there is
+        this.pay(fresh, p.growCost());
+        this.t.onServer(() -> check(this.g.grow(this.p(fresh), p), "it can't get to the biggest size"));
+        this.waitGrown(p);
+        check(this.t.fromServer(() -> p.nextSize() == 0 && !this.g.grow(this.p(fresh), p)), "it's bigger than the biggest");
+        this.checkBlocks(p);
+        this.t.leave(fresh);
+    }
+
+    /** One of the small balls of before 1.92.0 becomes the middle of a big planet: nothing on it moves, and it gets more ore. */
+    private void oldGrows() {
+        this.in(this.a);
+        Planet p = this.t.fromServer(() -> {
+            Planet small = new Planet(9001, 11, 11, 4242L, PlanetType.FOREST, 41, 41, "Old Rock");
+            this.g.add(small);
+            small.owner = this.a.uuid();
+            return small;
+        });
+        Planet read = Planet.load(this.withoutNew(p.save()));
+        check(read.old == 41 && read.radius == 41 && !read.growing() && read.shape() instanceof BallShape, "a planet saved by an older Solsmod isn't kept as it is");
+        this.t.onServer(() -> SubServers.teleportTo(this.p(this.a), this.g.level(), this.g.standOn(p), 0, 0));
+        this.ready(this.a);
+        BlockPos home = this.t.fromServer(p::spawn);
+        Map<BlockPos, net.minecraft.world.level.block.state.BlockState> before = new java.util.HashMap<>();
+        this.t.onServer(() -> {
+            this.g.level().setBlockAndUpdate(home.above(3), Blocks.GOLD_BLOCK.defaultBlockState());
+            this.g.level().setBlockAndUpdate(home.below(9), Blocks.AIR.defaultBlockState());
+            for (BlockPos pos : BlockPos.betweenClosed(p.x() - 42, 40, p.z() - 42, p.x() + 42, 150, p.z() + 42)) {
+                if (p.shape().covers(pos.getX() - p.x(), pos.getY(), pos.getZ() - p.z())) {
+                    before.put(pos.immutable(), this.g.level().getBlockState(pos));
+                }
+            }
+            this.p(this.a).getInventory().clearContent();
+        });
+        this.a.command("galaxy grow"); // free, and the planet they stand on
+        this.t.waitFor("the small planet to grow", () -> p.radius == Planet.RADII[0]);
+        this.waitGrown(p);
+        this.t.onServer(() -> {
+            int ore = 0;
+            int changed = 0;
+            for (var e : before.entrySet()) {
+                var now = this.g.level().getBlockState(e.getKey());
+                if (now.is(e.getValue().getBlock())) {
+                    continue;
+                }
+                String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(now.getBlock()).getPath();
+                if (IslandShape.rock(e.getValue()) && (id.endsWith("_ore") || id.equals("ancient_debris"))) {
+                    ore++;
+                } else if (e.getValue().isSolid() && !e.getValue().is(Blocks.GRASS_BLOCK) && !e.getValue().is(Blocks.DIRT)) {
+                    changed++;
+                }
+            }
+            check(changed == 0, changed + " blocks of the old planet changed");
+            check(ore > 1000, "only " + ore + " more ore in the old planet");
+            check(this.g.level().getBlockState(home.above(3)).is(Blocks.GOLD_BLOCK) && this.g.level().getBlockState(home.below(9)).isAir(), "what they built or dug changed");
+            int chests = 0;
+            for (BlockPos pos : BlockPos.betweenClosed(p.x() + 44, 90, p.z() - 6, p.x() + 64, 140, p.z() + 6)) {
+                chests += this.g.level().getBlockEntity(pos) instanceof net.minecraft.world.Container c && c.countItem(Items.BREAD) == 16 ? 1 : 0;
+            }
+            check(chests == 1, chests + " filled chests in the house on the new land");
+            // can they walk off the old planet? never more than a few blocks up at once
+            int last = p.shape().top(-41, 0);
+            for (int x = -42; x > -62; x--) {
+                int top = p.shape().top(x, 0);
+                check(Math.abs(top - last) <= 3, "a wall of " + (top - last) + " at the old rim");
+                last = top;
+            }
+        });
+        this.t.onServer(() -> {
+            p.owner = null;
+            this.g.toHome(this.p(this.a), this.civ(this.a));
+        });
+    }
+
+    /** What an older Solsmod would have saved. */
+    private net.minecraft.nbt.CompoundTag withoutNew(net.minecraft.nbt.CompoundTag t) {
+        List.of("old", "from", "grown", "generator").forEach(t::remove);
+        return t;
+    }
+
+    private boolean stays(TestClient c, Planet on) {
+        this.t.onServer(() -> SubServers.teleportTo(this.p(c), this.g.level(), this.g.standOn(on), 0, 0));
+        sleep(1200);
+        return this.t.fromServer(() -> this.g.planetAt(this.p(c).position()) == on);
+    }
+
+    private void visitors() {
+        TestClient c = this.t.join("GalC");
+        this.in(this.a, this.b, c);
+        Planet pa = this.t.fromServer(() -> this.home(this.a));
+        this.t.onServer(() -> {
+            this.civ(this.a).shield = 72000;
+            this.civ(this.a).friends.clear();
+            this.civ(this.a).helpers.clear();
+            this.civ(this.a).open = false;
+        });
+        check(!this.stays(c, pa), "a stranger could stay on a shielded planet");
+        // someone who may not choose for them
+        this.b.command("galaxy friend GalC GalA");
+        sleep(400);
+        check(this.t.fromServer(() -> this.civ(this.a).friends.isEmpty()), "anyone can let visitors in");
+        this.a.command("galaxy friend GalB");
+        this.t.waitFor("GalB to be a visitor", () -> this.civ(this.a).friends.contains(this.b.uuid()));
+        this.b.command("galaxy friend GalC GalA");
+        sleep(400);
+        check(this.t.fromServer(() -> this.civ(this.a).friends.size()) == 1, "a visitor who's no helper let someone in");
+        // the owner makes B a helper in the menu, and B lets C in through theirs
+        this.a.command("galaxy visitors");
+        this.t.waitFor("the visitors page", () -> this.p(this.a).containerMenu instanceof GalaxyMenu && this.a.menu() != 0);
+        this.a.clickMenu(0, 1); // visitors come first
+        this.t.waitFor("GalB to be a helper", () -> this.civ(this.a).helpers.contains(this.b.uuid()));
+        this.t.onServer(() -> this.p(this.a).closeContainer());
+        this.b.command("galaxy visitors");
+        this.t.waitFor("GalB's visitors page", () -> this.p(this.b).containerMenu instanceof GalaxyMenu && this.b.menu() != 0);
+        this.b.clickMenu(GalaxyMenu.OWNER);
+        sleep(300);
+        int slot = this.t.fromServer(() -> {
+            for (int i = 0; i < 45; i++) {
+                if (this.p(this.b).containerMenu.getSlot(i).getItem().getHoverName().getString().equals("GalC")) {
+                    return i;
+                }
+            }
+            return -1;
+        });
+        check(slot >= 0, "GalC isn't on GalB's page");
+        this.b.clickMenu(slot);
+        this.t.waitFor("GalC to be let in by GalB", () -> this.civ(this.a).friends.contains(c.uuid()));
+        this.t.onServer(() -> this.p(this.b).closeContainer());
+        check(this.stays(c, pa), "GalC was let in but is kept out");
+        // it's all saved
+        Civ again = this.t.fromServer(() -> Civ.load(this.civ(this.a).save(), 0));
+        check(again.friends.size() == 2 && again.helpers.equals(java.util.Set.of(this.b.uuid())), "visitors and helpers aren't saved");
+        // out again, and no longer a helper once they can't visit
+        this.b.command("galaxy friend GalC GalA");
+        this.t.waitFor("GalC to be out again", () -> !this.civ(this.a).friends.contains(c.uuid()));
+        this.a.command("galaxy friend GalB");
+        this.t.waitFor("GalB to be nothing any more", () -> this.civ(this.a).friends.isEmpty() && this.civ(this.a).helpers.isEmpty());
+        // open to everyone: they can be there, but not touch anything while the shield is up
+        this.a.command("galaxy open on");
+        this.t.waitFor("the planet to be open", () -> this.civ(this.a).open);
+        check(this.stays(c, pa), "an open planet keeps people out");
+        check(this.t.fromServer(() -> !this.p(c).gameMode.destroyBlock(pa.spawn().below()) && this.g.keepsOut(this.p(c), pa.spawn())), "a guest can break an open planet that's shielded");
+        // not the ships and machines there either, but their own ship works
+        Rig parked = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.TANK, this.p(c).position().add(0, 0, 3), 0, this.a.uuid(), null));
+        this.t.onServer(() -> this.p(c).getInventory().setItem(c.slot(), ItemStack.EMPTY));
+        sleep(500);
+        c.useOn(this.boxOf(parked), false);
+        c.attack(this.boxOf(parked));
+        sleep(600);
+        check(this.t.fromServer(() -> Rig.under(this.p(c)) == null && parked.health == parked.type.health && this.a.uuid().equals(parked.owner())), "a guest took or hurt a ship on a shielded planet");
+        this.t.onServer(() -> parked.owner = c.uuid());
+        c.useOn(this.boxOf(parked), false);
+        this.t.waitFor("GalC to get into their own tank", () -> Rig.under(this.p(c)) == parked);
+        this.t.onServer(() -> {
+            this.p(c).stopRiding();
+            parked.remove();
+            // once the shield is gone turrets leave guests alone, until they break something
+            this.civ(this.a).shield = 0;
+            check(!this.g.turretsShoot(pa, this.p(c)), "turrets shoot at guests of an open planet");
+            this.g.attacked(this.p(c), Vec3.atCenterOf(pa.spawn()));
+            check(this.g.turretsShoot(pa, this.p(c)), "turrets leave a guest alone who breaks things");
+            this.civ(this.a).shield = 72000;
+        });
+        this.a.command("galaxy open off");
+        this.t.waitFor("GalC to be sent home", () -> this.g.planetAt(this.p(c).position()) == this.home(c));
+        this.t.leave(c);
+    }
+
+    private void moderator() {
+        this.in(this.a, this.b);
+        Planet pa = this.t.fromServer(() -> this.home(this.a));
+        this.t.onServer(() -> {
+            this.civ(this.a).shield = 72000;
+            this.civ(this.a).friends.clear();
+            this.civ(this.a).open = false;
+        });
+        this.b.command("galaxy mod");
+        sleep(500);
+        check(this.t.fromServer(() -> !(this.p(this.b).containerMenu instanceof GalaxyMenu)), "someone who's no op opened the moderator menu");
+        this.b.command("galaxy");
+        this.t.waitFor("GalB's menu", () -> this.p(this.b).containerMenu instanceof GalaxyMenu && this.b.menu() != 0);
+        check(this.t.fromServer(() -> this.p(this.b).containerMenu.getSlot(GalaxyMenu.MOD).getItem().isEmpty()), "players see the moderator button");
+        this.b.clickMenu(GalaxyMenu.MOD);
+        sleep(300);
+        this.t.onServer(() -> {
+            check(this.p(this.b).containerMenu instanceof GalaxyMenu, "clicking nothing closed the menu");
+            this.g.inspect(this.p(this.b), pa);
+            check(this.g.planetAt(this.p(this.b).position()) != pa, "someone who's no op teleported to a planet");
+            this.p(this.b).closeContainer();
+        });
+        this.t.command("op GalB");
+        try {
+            sleep(300);
+            this.b.command("galaxy");
+            this.t.waitFor("the op's menu", () -> this.p(this.b).containerMenu instanceof GalaxyMenu && this.b.menu() != 0);
+            this.b.clickMenu(GalaxyMenu.MOD);
+            this.t.waitFor("the moderator menu", () -> this.p(this.b).containerMenu.getSlot(0).getItem().getHoverName().getString().startsWith("GalA"));
+            sleep(300);
+            this.b.clickMenu(0);
+            this.t.waitFor("the op to be on GalA's planet", () -> this.g.planetAt(this.p(this.b).position()) == pa);
+            sleep(1500);
+            check(this.t.fromServer(() -> this.g.planetAt(this.p(this.b).position())) == pa, "the shield threw the op out");
+            check(this.t.fromServer(() -> this.g.keepsOut(this.p(this.b), pa.spawn())), "an op in survival can break a shielded planet");
+        } finally {
+            this.t.command("deop GalB");
+        }
+        this.t.waitFor("the shield to work again without op", () -> this.g.planetAt(this.p(this.b).position()) == this.home(this.b));
+    }
+
+    private void lastAges() {
+        this.in(this.a, this.b);
+        this.clearRigs();
+        this.t.onServer(() -> this.civ(this.a).age = Age.GALACTIC);
+        for (Age age : List.of(Age.QUANTUM, Age.STELLAR, Age.INFINITY)) {
+            this.pay(this.a, age.cost);
+            this.a.command("galaxy");
+            this.t.waitFor("the menu", () -> this.p(this.a).containerMenu instanceof GalaxyMenu && this.a.menu() != 0);
+            this.a.clickMenu(GalaxyMenu.AGES + age.ordinal());
+            this.t.waitFor("the " + age.title, () -> this.civ(this.a).age == age);
+            check(this.count(this.a, s -> true) == 0, "the " + age.title + " cost the wrong things");
+            // each can be built with what it says it costs, and fits on the page
+            for (Gear gear : Gear.values()) {
+                if (gear.age != age) {
+                    continue;
+                }
+                check(GalaxyMenu.WORKSHOP + gear.ordinal() < 53, gear.title + " is under the Close button");
+                this.pay(this.a, gear.cost);
+                sleep(200);
+                this.a.clickMenu(GalaxyMenu.WORKSHOP + gear.ordinal());
+                this.t.waitFor("a " + gear.title, () -> this.count(this.a, s -> !s.isEmpty()) == (gear == Gear.POWER_ARMOR ? 4 : 1));
+            }
+            this.t.onServer(() -> this.p(this.a).closeContainer());
+            sleep(200);
+        }
+        BlockPos at = this.floor(this.a);
+        this.t.onServer(() -> {
+            this.p(this.a).getInventory().clearContent();
+            this.g.level().setBlockAndUpdate(at.offset(3, 0, 0), Blocks.CHEST.defaultBlockState());
+            this.g.level().setBlockAndUpdate(at.offset(-3, 0, 0), Blocks.CHEST.defaultBlockState());
+            this.g.level().setBlockAndUpdate(at.offset(-4, -3, 0), Blocks.ANCIENT_DEBRIS.defaultBlockState());
+        });
+        this.place(this.a, Gear.FORGE, at.offset(2, -1, 0));
+        this.place(this.a, Gear.QUANTUM_DRILL, at.offset(-4, -1, 0));
+        this.t.waitFor("the forge to make something", () -> !((net.minecraft.world.Container) this.g.level().getBlockEntity(at.offset(3, 0, 0))).isEmpty());
+        this.t.waitFor("the quantum drill to dig out ancient debris", () -> ((net.minecraft.world.Container) this.g.level().getBlockEntity(at.offset(-3, 0, 0))).countItem(Items.ANCIENT_DEBRIS) == 1);
+        // the railgun: no ammo, one big hit
+        Zombie z = this.zombie(at.offset(0, 0, 6));
+        this.hold(this.a, Gear.RAILGUN);
+        this.a.look(0, 5);
+        sleep(400);
+        this.a.use();
+        this.t.waitFor("the railgun to kill a zombie", () -> !z.isAlive());
+        // the shield generator: no bombs, no invasion, until it's shot down
+        Rig generator = this.place(this.a, Gear.GENERATOR, at.offset(0, -1, 4));
+        Planet pa = this.t.fromServer(() -> this.home(this.a));
+        this.t.onServer(() -> {
+            check(pa.generator != null && Planet.load(pa.save()).generator.equals(pa.generator), "the generator doesn't protect the planet, or isn't saved");
+            check(Invasion.refuse(this.g, this.p(this.b), pa) != null, "a planet with a Shield Generator can be invaded");
+            BlockPos ground = at.offset(6, -1, 6);
+            Arms.explode(this.g.level(), this.p(this.b), Vec3.atCenterOf(ground.above()), 4, true);
+            check(!this.g.level().getBlockState(ground).isAir() && generator.health == RigType.GENERATOR.health, "a stranger's bomb went through the Shield Generator");
+            // a crash that took the generator but not the note about it
+            BlockPos real = pa.generator;
+            pa.generator = real.above(9);
+        });
+        this.t.waitFor("the planet to know where its generator really is", () -> pa.generator != null && generator.root.blockPosition().equals(pa.generator));
+        this.t.onServer(() -> generator.hurt(1000, this.p(this.b)));
+        this.t.onServer(() -> check(pa.generator == null && Invasion.refuse(this.g, this.p(this.b), pa) == null, "the planet is still protected without its generator"));
+        this.t.onServer(() -> pa.generator = at.above(20));
+        this.t.waitFor("a generator that isn't there to be forgotten", () -> pa.generator == null);
+        this.clearRigs();
+        // the battlecruiser flies and shoots
+        this.t.onServer(() -> SubServers.teleportTo(this.p(this.a), this.g.level(), Vec3.atBottomCenterOf(at.offset(-6, 0, -6)), 0, 0));
+        sleep(400);
+        this.t.onServer(() -> BlockPos.betweenClosed(at.offset(-7, 0, -7), at.offset(7, 8, 7)).forEach(pos -> this.g.level().removeBlock(pos, false)));
+        Rig ship = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.BATTLESHIP, Vec3.atBottomCenterOf(at), 0, this.a.uuid(), null));
+        sleep(500);
+        this.t.onServer(() -> SubServers.teleportTo(this.p(this.a), this.g.level(), Vec3.atBottomCenterOf(at.offset(4, 0, 0)), 90, 0));
+        sleep(400);
+        this.board(this.a, ship);
+        Zombie target = this.zombie(at.offset(0, 0, 12));
+        this.t.onServer(() -> {
+            target.setNoGravity(true);
+            target.snapTo(ship.position().x, ship.position().y + 1.6, ship.position().z + 9, 0, 0);
+        });
+        this.a.look(0, 0);
+        sleep(300);
+        this.a.keys(new Input(false, false, false, false, true, false, false));
+        this.t.waitFor("the battlecruiser to hit something", () -> !target.isAlive() || target.getHealth() < target.getMaxHealth());
+        this.a.look(0, -80);
+        this.a.keys(FORWARD);
+        double y = this.t.fromServer(() -> ship.position().y);
+        this.t.waitFor("the battlecruiser to take off", () -> ship.position().y > y + 20);
+        this.a.keys(Input.EMPTY);
+        this.clearRigs();
+        this.t.onServer(() -> {
+            this.civ(this.a).age = Age.BASIC;
+            this.g.toHome(this.p(this.a), this.civ(this.a));
+        });
+    }
+
     private void workshop() {
         this.in(this.a);
         this.t.onServer(() -> {
@@ -265,15 +810,15 @@ public final class GalaxyTest {
         sleep(300);
         this.a.use();
         this.t.waitFor("the guide to open the menu", () -> this.p(this.a).containerMenu instanceof GalaxyMenu && this.a.menu() != 0);
-        this.a.clickMenu(12); // one iron short
+        this.a.clickMenu(GalaxyMenu.AGES + 1); // one iron short
         sleep(400);
         check(this.t.fromServer(() -> this.civ(this.a).age) == Age.BASIC && this.count(this.a, s -> s.is(Items.COBBLESTONE)) == 64, "advanced (or paid) without enough iron");
         this.a.clickMenu(GalaxyMenu.WORKSHOP + Gear.BUGGY.ordinal());
-        this.a.clickMenu(13); // skipping an age
+        this.a.clickMenu(GalaxyMenu.AGES + 2); // skipping an age
         sleep(400);
         check(this.count(this.a, s -> Gear.of(s) != null) == 0 && this.t.fromServer(() -> this.civ(this.a).age) == Age.BASIC, "built or skipped something that's locked");
         this.t.onServer(() -> this.p(this.a).getInventory().setItem(12, new ItemStack(Items.IRON_INGOT, 64)));
-        this.a.clickMenu(12);
+        this.a.clickMenu(GalaxyMenu.AGES + 1);
         this.t.waitFor("the Industrial Age", () -> this.civ(this.a).age == Age.INDUSTRIAL);
         check(this.count(this.a, s -> s.is(Items.COBBLESTONE)) == 0 && this.count(this.a, s -> s.is(Items.IRON_INGOT)) == 48 && this.count(this.a, s -> s.is(Items.COAL)) == 4, "the Industrial Age cost the wrong things");
         this.t.onServer(() -> {
@@ -722,7 +1267,7 @@ public final class GalaxyTest {
         this.t.waitFor("the planet to be cleared away", () -> pa.blown == Integer.MAX_VALUE);
         this.t.onServer(() -> {
             int left = 0;
-            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 45, 50, pa.z() - 45, pa.x() + 45, 150, pa.z() + 45)) {
+            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 70, 10, pa.z() - 70, pa.x() + 70, 160, pa.z() + 70)) {
                 left += this.g.level().getBlockState(pos).isAir() ? 0 : 1;
             }
             System.out.println("SOLSTEST blocks of rubble left: " + left);
@@ -927,7 +1472,7 @@ public final class GalaxyTest {
         });
         fresh.command("galaxy");
         this.t.waitFor("the menu", () -> this.p(fresh).containerMenu instanceof GalaxyMenu && fresh.menu() != 0);
-        fresh.clickMenu(12);
+        fresh.clickMenu(GalaxyMenu.AGES + 1);
         this.t.waitFor("the Industrial Age", () -> this.civ(fresh).age == Age.INDUSTRIAL);
         check(!this.file(fresh).contains("id:\"minecraft:iron_ingot\""), "a crash now would give back what the age cost");
         this.t.leave(fresh);

@@ -99,6 +99,7 @@ public final class GalaxyEvents {
             Rig.storeAll();
             Galaxy.all().forEach(g -> g.save(false));
         });
+        ServerLifecycleEvents.AFTER_SAVE.register((s, flush, force) -> Galaxy.all().forEach(Galaxy::worldSaved));
         // a new planet's shield also stops arrows, and whoever shoots at others loses their own
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             Galaxy g = Galaxy.of(entity.level());
@@ -169,6 +170,9 @@ public final class GalaxyEvents {
         });
         AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
             Rig rig = level.isClientSide() ? null : Rig.of(entity);
+            if (guestTouches(player, entity, rig)) {
+                return InteractionResult.FAIL;
+            }
             if (rig == null || !(player instanceof ServerPlayer p) || p.isSpectator()) {
                 return InteractionResult.PASS;
             }
@@ -189,6 +193,9 @@ public final class GalaxyEvents {
                 return InteractionResult.PASS;
             }
             Rig rig = Rig.of(entity);
+            if (guestTouches(p, entity, rig)) {
+                return InteractionResult.FAIL;
+            }
             ItemStack held = p.getItemInHand(hand);
             Gear g = Gear.of(held);
             if (g != null && hand == InteractionHand.MAIN_HAND && Galaxy.is(level)) {
@@ -235,7 +242,7 @@ public final class GalaxyEvents {
             Galaxy galaxy = Galaxy.of(level);
             if (Galaxy.isGuide(held)) {
                 if (galaxy != null && galaxy.home(galaxy.civ(p)) != null && !again(p)) {
-                    GalaxyMenu.open(p, galaxy, false);
+                    GalaxyMenu.open(p, galaxy, GalaxyMenu.Page.MAIN);
                 }
                 return InteractionResult.SUCCESS;
             }
@@ -248,6 +255,17 @@ public final class GalaxyEvents {
             }
             return InteractionResult.FAIL;
         });
+    }
+
+    /** A guest on a shielded planet leaves its ships, machines, item frames and animals alone, too. Their own ship still works. */
+    private static boolean guestTouches(net.minecraft.world.entity.player.Player player, net.minecraft.world.entity.Entity entity, Rig rig) {
+        Galaxy g = Galaxy.of(player.level());
+        if (g == null || !(player instanceof ServerPlayer p) || p.isSpectator() || !g.keepsOut(p, entity.blockPosition())
+            || rig != null && (rig.type.vehicle() && p.getUUID().equals(rig.owner()) || Rig.under(p) == rig)) {
+            return false;
+        }
+        tell(p, "This planet is shielded");
+        return true;
     }
 
     /** Putting a ship on the station's deck is fine although nobody can build there: without it they'd be stranded. */
@@ -307,6 +325,10 @@ public final class GalaxyEvents {
         Planet there = g.planetAt(far.getLocation());
         if (there != null && g.shielded(there) && !g.welcome(there, p)) {
             tell(p, there.name + " is shielded");
+            return;
+        }
+        if (Arms.underGenerator(p.level(), p, far.getLocation())) {
+            tell(p, "A Shield Generator protects " + there.name + ": shoot it down first");
             return;
         }
         held.consume(1, p);
@@ -372,6 +394,14 @@ public final class GalaxyEvents {
                 return;
             }
             long there = Rig.all().stream().filter(r -> r.type == type && r.root.level() == p.level() && g.planetAt(r.position()) == planet).count();
+            if (type == RigType.GENERATOR && planet.generator != null) {
+                tell(p, "This planet already has a Shield Generator");
+                return;
+            }
+            if (type == RigType.GENERATOR && g.invasionOf(planet) != null) {
+                tell(p, "It takes calm to start up: stop the attack on this planet first");
+                return;
+            }
             if (there >= 16) {
                 tell(p, "A planet holds up to 16 of these");
                 return;

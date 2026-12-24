@@ -56,7 +56,19 @@ enum Gear {
     INVASION("Invasion Beacon", Age.GALACTIC, Items.CONDUIT, 1, "Place it on someone's planet: your fleet arrives.|Hold the planet for 4 minutes and it's yours",
         new Cost("iron_ingot", 48), new Cost("redstone", 32), new Cost("gold_ingot", 16), new Cost("diamond", 3)),
     CRACKER("Planet Cracker", Age.GALACTIC, Items.END_CRYSTAL, 1, "Use it on or near someone's planet: unless they shoot|it down in 90 seconds, the planet is gone for good",
-        new Cost("iron_ingot", 128), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("obsidian", 16), new Cost("diamond", 10));
+        new Cost("iron_ingot", 128), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("obsidian", 16), new Cost("diamond", 10)),
+    RAILGUN("Railgun", Age.QUANTUM, Items.DIAMOND_SHOVEL, 1, "One huge hit from up to 200 blocks away.|No ammo, it charges for 3 seconds",
+        new Cost("iron_ingot", 48), new Cost("quartz", 24), new Cost("gold_ingot", 8), new Cost("diamond", 4)),
+    QUANTUM_DRILL("Quantum Drill", Age.QUANTUM, Items.LODESTONE, 1, "Place it: a Drill Rig that's 4 times as fast|and reaches almost twice as far",
+        new Cost("iron_ingot", 64), new Cost("redstone", 48), new Cost("quartz", 32), new Cost("diamond", 6)),
+    BATTLESHIP("Battlecruiser", Age.STELLAR, Items.NAUTILUS_SHELL, 1, "A flying fortress: 6 seats, a very thick hull,|and Space fires heavy twin lasers",
+        new Cost("iron_ingot", 192), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("quartz", 32), new Cost("glass", 24), new Cost("diamond", 8)),
+    GENERATOR("Shield Generator", Age.STELLAR, Items.RESPAWN_ANCHOR, 1, "Place it: until someone shoots it down, nobody can|bomb, invade or crack this planet. 1 per planet",
+        new Cost("iron_ingot", 96), new Cost("gold_ingot", 32), new Cost("quartz", 64), new Cost("lapis_lazuli", 32), new Cost("diamond", 8)),
+    POWER_ARMOR("Power Armor", Age.INFINITY, Items.NETHERITE_CHESTPLATE, 1, "A full set, stronger than netherite",
+        new Cost("iron_ingot", 128), new Cost("gold_ingot", 32), new Cost("diamond", 24), new Cost("netherite_scrap", 8)),
+    FORGE("Matter Forge", Age.INFINITY, Items.ENCHANTING_TABLE, 1, "Place it: makes a random ore every 5 seconds, forever,|and puts it in the chest next to it",
+        new Cost("iron_ingot", 128), new Cost("redstone", 128), new Cost("quartz", 64), new Cost("diamond", 16), new Cost("netherite_scrap", 4));
 
     private static final String KEY = "solsmod_galaxy";
     final String title;
@@ -99,7 +111,7 @@ enum Gear {
     }
 
     boolean isVehicle() {
-        return this == BUGGY || this == TANK || this == FIGHTER || this == DROPSHIP;
+        return this == BUGGY || this == TANK || this == FIGHTER || this == DROPSHIP || this == BATTLESHIP;
     }
 
     ItemStack stack() {
@@ -141,8 +153,8 @@ enum Gear {
 
     /** Puts a new one in the player's inventory (or on the ground when it's full). */
     void give(ServerPlayer p) {
-        if (this == ARMOR) {
-            armor(p).forEach(s -> give(p, s));
+        if (this == ARMOR || this == POWER_ARMOR) {
+            armor(p, this == POWER_ARMOR).forEach(s -> give(p, s));
             return;
         }
         ItemStack s = this.stack();
@@ -156,17 +168,23 @@ enum Gear {
         }
     }
 
-    private static List<ItemStack> armor(ServerPlayer p) {
+    private static List<ItemStack> armor(ServerPlayer p, boolean power) {
         var protection = p.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(net.minecraft.world.item.enchantment.Enchantments.PROTECTION);
+        var unbreaking = p.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(net.minecraft.world.item.enchantment.Enchantments.UNBREAKING);
         List<ItemStack> out = new ArrayList<>();
-        Object[][] parts = {{Items.DIAMOND_HELMET, "Combat Helmet", EquipmentSlot.HEAD}, {Items.DIAMOND_CHESTPLATE, "Combat Vest", EquipmentSlot.CHEST},
+        Object[][] parts = power ? new Object[][] {{Items.NETHERITE_HELMET, "Power Helmet", EquipmentSlot.HEAD}, {Items.NETHERITE_CHESTPLATE, "Power Vest", EquipmentSlot.CHEST},
+            {Items.NETHERITE_LEGGINGS, "Power Greaves", EquipmentSlot.LEGS}, {Items.NETHERITE_BOOTS, "Power Boots", EquipmentSlot.FEET}}
+            : new Object[][] {{Items.DIAMOND_HELMET, "Combat Helmet", EquipmentSlot.HEAD}, {Items.DIAMOND_CHESTPLATE, "Combat Vest", EquipmentSlot.CHEST},
             {Items.DIAMOND_LEGGINGS, "Combat Greaves", EquipmentSlot.LEGS}, {Items.DIAMOND_BOOTS, "Combat Boots", EquipmentSlot.FEET}};
         for (Object[] part : parts) {
             ItemStack s = new ItemStack((Item) part[0]);
             s.set(DataComponents.CUSTOM_NAME, line((String) part[1], ChatFormatting.GOLD));
             // worn, it looks like dark plating instead of diamond
             s.set(DataComponents.EQUIPPABLE, Equippable.builder((EquipmentSlot) part[2]).setAsset(EquipmentAssets.NETHERITE).build());
-            s.enchant(protection, 1);
+            s.enchant(protection, power ? 4 : 1);
+            if (power) {
+                s.enchant(unbreaking, 3);
+            }
             out.add(s);
         }
         return out;
