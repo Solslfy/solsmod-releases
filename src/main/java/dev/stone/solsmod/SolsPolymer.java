@@ -49,11 +49,15 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.HopperBlock;
+import net.minecraft.world.level.block.MossyCarpetBlock;
+import net.minecraft.world.level.block.MultifaceBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.block.state.properties.WallSide;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
@@ -292,6 +296,9 @@ public final class SolsPolymer {
             textured = requestAll(block, id, BlockModelType.FULL_BLOCK);
         } else if (path.equals("pulse_converter") || path.equals("pulse_shortener")) {
             textured = requestAll(block, id, BlockModelType.TRIPWIRE, BlockModelType.TRIPWIRE_FLAT);
+        } else if (block instanceof CopycatPanelBlock) {
+            textured = hiddenPanels(block);
+            HIDDEN_PANELS.putAll(textured);
         }
         PolymerBlock.registerOverlay(block, new Shown(textured, fallback));
         if (path.startsWith("copycat_")) {
@@ -330,11 +337,89 @@ public final class SolsPolymer {
                 .setValue(RepeaterBlock.FACING, st.getValue(BlockStateProperties.HORIZONTAL_FACING))
                 .setValue(RepeaterBlock.DELAY, intProp(st, "length", 1))
                 .setValue(RepeaterBlock.POWERED, st.getValue(BlockStateProperties.POWERED));
-            case "copycat_panel" -> st -> Blocks.BARRIER.defaultBlockState();
+            case "copycat_panel" -> SolsPolymer::panel;
             case "copycat_trapdoor" -> st -> Blocks.OAK_TRAPDOOR.withPropertiesOf(st);
             case "copycat_stairs" -> st -> Blocks.OAK_STAIRS.withPropertiesOf(st);
             default -> st -> Blocks.STONE.defaultBlockState();
         };
+    }
+
+    // Copycat panels. No vanilla block is a thin sheet on any sides you like, so what stands in for one depends on its
+    // sides. It has to be as thin as the panel (never a full block: you couldn't stand on a floor panel or walk along a
+    // wall one), solid to stand on, clickable on every side, and hidden behind the display of the copied block. The sides
+    // that no thin vanilla block is solid on are in PanelWalls.
+
+    /** Panels on one wall: an invisible trapdoor for players with the resource pack. */
+    private static final Map<BlockState, BlockState> HIDDEN_PANELS = new HashMap<>();
+
+    private static BlockState panel(BlockState st) {
+        boolean floor = CopycatPanelBlock.has(st, Direction.DOWN);
+        if (floor && CopycatPanelBlock.has(st, Direction.UP)) {
+            return Blocks.BARRIER.defaultBlockState(); // nobody fits between a floor and a ceiling in one block anyway
+        }
+        if (floor) {
+            BlockState carpet = Blocks.PALE_MOSS_CARPET.defaultBlockState();
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                if (CopycatPanelBlock.has(st, d)) {
+                    carpet = carpet.setValue(MossyCarpetBlock.getPropertyForFace(d), WallSide.TALL);
+                }
+            }
+            return carpet;
+        }
+        Direction wall = onlyWall(st);
+        if (wall != null) {
+            return Blocks.IRON_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.OPEN, true).setValue(TrapDoorBlock.FACING, wall.getOpposite());
+        }
+        // a trapdoor on the ceiling is so thick that nobody could stand up in a panelled room two blocks high
+        BlockState sheets = Blocks.SCULK_VEIN.defaultBlockState();
+        for (Direction d : Direction.values()) {
+            sheets = sheets.setValue(MultifaceBlock.getFaceProperty(d), CopycatPanelBlock.has(st, d));
+        }
+        return sheets;
+    }
+
+    /** The wall this panel is on when that's the only side it has, or null. */
+    private static Direction onlyWall(BlockState st) {
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            if (CopycatPanelBlock.has(st, d)) {
+                return CopycatPanelBlock.count(st) == 1 ? d : null;
+            }
+        }
+        return null;
+    }
+
+    private static Map<BlockState, BlockState> hiddenPanels(Block block) {
+        Map<BlockState, BlockState> out = new HashMap<>();
+        for (BlockState st : block.getStateDefinition().getPossibleStates()) {
+            Direction wall = onlyWall(st);
+            // an open trapdoor is on the side it faces away from
+            BlockState hidden = wall == null ? null : PolymerBlockResourceUtils.requestEmpty(switch (wall) {
+                case NORTH -> BlockModelType.TRAPDOOR_SOUTH;
+                case SOUTH -> BlockModelType.TRAPDOOR_NORTH;
+                case WEST -> BlockModelType.TRAPDOOR_EAST;
+                default -> BlockModelType.TRAPDOOR_WEST;
+            });
+            if (hidden != null) {
+                out.put(st, hidden);
+            }
+        }
+        return out;
+    }
+
+    /** How thick (in pixels) the stand-in is on this side, for players who can see it. */
+    private static double panelThickness(BlockState st, Direction side) {
+        BlockState shown = panel(st);
+        return shown.is(Blocks.IRON_TRAPDOOR) ? 3.0 : shown.is(Blocks.PALE_MOSS_CARPET) && side == Direction.DOWN ? 1.0 : CopycatPanelBlock.T;
+    }
+
+    /** What this block looks like to this player. */
+    public static BlockState standIn(BlockState state, net.minecraft.server.level.ServerPlayer player) {
+        return PolymerBlockUtils.getPolymerBlockState(state, player.connection.getPacketContext());
+    }
+
+    /** Does this player see (and bump into) the vanilla stand-ins, not the real Solsmod blocks? */
+    public static boolean seesStandIns(net.minecraft.server.level.ServerPlayer player) {
+        return active && player.connection != null && !hasSolsmod(player.connection);
     }
 
     private static int intProp(BlockState st, String name, int def) {
@@ -500,14 +585,19 @@ public final class SolsPolymer {
                 this.removeElement(e);
             }
             BlockState st = this.level.getBlockState(this.pos);
-            BlockState glass = Blocks.GLASS.defaultBlockState();
             if (this.level.getBlockEntity(this.pos) instanceof CopycatPanelBlockEntity be) {
                 for (Direction d : Direction.values()) {
                     if (st.hasProperty(CopycatPanelBlock.SIDE.get(d)) && CopycatPanelBlock.has(st, d)) {
-                        BlockState copied = be.getCopied(d);
-                        AABB box = st.getBlock() instanceof CopycatPanelBlock
-                            ? sideBox(d) : new AABB(0, 0, 0, 1, 1, 1);
-                        this.box(copied != null ? copied : glass, box, 0.01);
+                        // not copying anything yet: about the colour of the empty panel, and nothing shows through it
+                        BlockState show = Objects.requireNonNullElse(be.getCopied(d), Blocks.POLISHED_DEEPSLATE.defaultBlockState());
+                        double thick = panelThickness(st, d);
+                        if (thick == CopycatPanelBlock.T || !HIDDEN_PANELS.containsKey(st)) {
+                            this.box(new BlockDisplayElement(show), sideBox(d, thick), 0.01);
+                        } else {
+                            // as thin as it really is, unless there's a visible trapdoor to cover
+                            this.box(new PackDisplay(show, true), sideBox(d, CopycatPanelBlock.T), 0.01);
+                            this.box(new PackDisplay(show, false), sideBox(d, thick), 0.01);
+                        }
                     }
                 }
             } else if (this.level.getBlockEntity(this.pos) instanceof CopycatTrapdoorBlockEntity be && be.getCopied() != null) {
@@ -516,18 +606,17 @@ public final class SolsPolymer {
                 if (stairs != null) {
                     // the real stairs of that material, a hair bigger so the stand-in stairs underneath never show through.
                     // The step is in the middle, where growing doesn't move it: shift it all towards the open side too
-                    this.box(stairs, new AABB(0, 0, 0, 1, 1, 1).move(openSide(st.getShape(this.level, this.pos).toAabbs()).scale(0.01)), 0.02);
+                    this.box(new BlockDisplayElement(stairs), new AABB(0, 0, 0, 1, 1, 1).move(openSide(st.getShape(this.level, this.pos).toAabbs()).scale(0.01)), 0.02);
                 } else {
                     for (AABB b : st.getShape(this.level, this.pos).toAabbs()) {
-                        this.box(copied, b, 0.015);
+                        this.box(new BlockDisplayElement(copied), b, 0.015);
                     }
                 }
             }
         }
 
         /** One display of a block, stretched to fill box (block-local 0..1), grown a tiny bit to cover the base. */
-        private void box(BlockState show, AABB b, double grow) {
-            BlockDisplayElement e = new BlockDisplayElement(show);
+        private void box(BlockDisplayElement e, AABB b, double grow) {
             b = b.inflate(grow);
             e.setTranslation(new Vector3f((float) (b.minX - 0.5), (float) (b.minY - 0.5), (float) (b.minZ - 0.5)));
             e.setScale(new Vector3f((float) b.getXsize(), (float) b.getYsize(), (float) b.getZsize()));
@@ -547,8 +636,8 @@ public final class SolsPolymer {
             return Math.abs(v) < 1.0E-4 ? 0 : v > 0 ? 1 : -1;
         }
 
-        private static AABB sideBox(Direction d) {
-            double t = 0.25 / 16.0;
+        private static AABB sideBox(Direction d, double pixels) {
+            double t = pixels / 16.0;
             return switch (d) {
                 case DOWN -> new AABB(0, 0, 0, 1, t, 1);
                 case UP -> new AABB(0, 1 - t, 0, 1, 1, 1);
@@ -557,6 +646,24 @@ public final class SolsPolymer {
                 case WEST -> new AABB(0, 0, 0, t, 1, 1);
                 case EAST -> new AABB(1 - t, 0, 0, 1, 1, 1);
             };
+        }
+    }
+
+    /** A display only for players with the resource pack, or only for those without. */
+    private static final class PackDisplay extends BlockDisplayElement {
+        private final boolean pack;
+
+        PackDisplay(BlockState show, boolean pack) {
+            super(show);
+            this.pack = pack;
+        }
+
+        @Override
+        public void startWatching(net.minecraft.server.level.ServerPlayer player,
+            java.util.function.Consumer<net.minecraft.network.protocol.Packet<net.minecraft.network.protocol.game.ClientGamePacketListener>> packets) {
+            if (PolymerResourcePackUtils.hasMainPack(player.connection) == this.pack) {
+                super.startWatching(player, packets);
+            }
         }
     }
 
@@ -581,6 +688,9 @@ public final class SolsPolymer {
         if (path.startsWith("immovable_")) {
             return BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(path.substring("immovable_".length())));
         }
+        if (path.equals("copycat_panel")) {
+            return Items.IRON_TRAPDOOR; // the panel itself looks like one too, and the game doesn't try to open it by hand
+        }
         if (item instanceof BlockItem bi && BuiltInRegistries.BLOCK.getKey(bi.getBlock()) != null) {
             BlockState shown = PolymerBlockUtils.getPolymerBlockState(bi.getBlock().defaultBlockState(), null);
             Item vanilla = shown.getBlock().asItem();
@@ -589,7 +699,6 @@ public final class SolsPolymer {
             }
         }
         return switch (path) {
-            case "copycat_panel" -> Items.GLASS_PANE;
             case "fake_tnt" -> Items.TNT;
             case "kill_stick" -> Items.PAPER; // never a stick, even to client mods; drawn as one below
             default -> Items.PAPER;
