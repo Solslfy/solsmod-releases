@@ -61,6 +61,8 @@ import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundDisguisedChatPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerChatPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
@@ -534,6 +536,8 @@ public final class TestClient {
                 this.waitingForSlot = false;
             }
             case ClientboundSystemChatPacket m when !m.overlay() -> this.chat.add(m.content());
+            case ClientboundPlayerChatPacket m -> this.chat.add(m.unsignedContent() != null ? m.unsignedContent() : Component.literal(m.body().content()));
+            case ClientboundDisguisedChatPacket m -> this.chat.add(m.message());
             case ClientboundOpenScreenPacket o -> this.menu = o.getContainerId();
             case ClientboundContainerClosePacket c -> this.menu = 0;
             case ClientboundContainerSetContentPacket c when c.containerId() != 0 -> this.menuState = c.stateId();

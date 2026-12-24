@@ -2,9 +2,11 @@ package dev.stone.solsmod.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.stone.solsmod.pearl.NpcBrain;
 import dev.stone.solsmod.pearl.NpcCrowd;
 import java.util.List;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -13,6 +15,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Whatever pushes, moves, lights or rides a resting NPC gets it up, see NpcCrowd. */
 @Mixin(Entity.class)
@@ -58,6 +61,14 @@ public abstract class CrowdEventMixin {
         }
         if (passenger instanceof NpcCrowd.Member npc) {
             npc.solsmod$happened();
+        }
+    }
+
+    /** /tp (and /npc-tp) move an NPC for good: it stays there, instead of walking back to where it lived. */
+    @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDLjava/util/Set;FFZ)Z", at = @At("RETURN"))
+    private void solsmod$teleported(CallbackInfoReturnable<Boolean> cir) {
+        if (cir.getReturnValueZ() && (Object) this instanceof Mannequin npc && ((NpcCrowd.Member) npc).solsmod$isNpc()) {
+            NpcBrain.teleported(npc);
         }
     }
 }

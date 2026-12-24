@@ -57,6 +57,10 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   new that changes an NPC without `hurtServer`, a push, a move, new gear, an effect or synced data must call
   `NpcCrowd.Member.solsmod$happened()`, or it only shows about a minute later. Players are sent the nearest
   `npc-view-limit` NPCs. Test pearl drops with a big one too.
+- **Names in commands** (`mixin/CommandNamesMixin`, `pearl/NpcCommands`): a name typed for a player or entity finds the real
+  player first, then who's disguised as it (`Disguise.find`, where RCON and command blocks only get real names), then the Pearl Drop NPCs called that in the same sub server.
+  `/give` and `/clear` have their own NPC version; other player-only commands say it's an NPC. In a new command, look
+  players up with `Disguise.find`, show `Disguise.shownName`, and refuse `Disguise.onlyDisguise` when it gives an account something.
 - **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a planet per player, each in
   the middle of its own 400 block square. Everything about one is in `solsmod_galaxy.dat` in that world's folder, so
   backups, restores and deleting include it. It adds **no blocks, items or entities** (vanilla players use all of it):

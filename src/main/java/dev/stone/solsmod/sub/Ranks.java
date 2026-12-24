@@ -729,6 +729,9 @@ public final class Ranks {
                             c.getSource().sendFailure(Component.literal("Only the Owner can make someone the Owner"));
                             return 0;
                         }
+                        if (r != Rank.NONE && Disguise.onlyDisguise(c.getSource(), name)) {
+                            return 0;
+                        }
                         ServerPlayer p = c.getSource().getServer().getPlayerList().getPlayerByName(name);
                         UUID id = p != null ? p.getUUID()
                             : c.getSource().getServer().services().nameToIdCache().get(name).map(NameAndId::id).orElse(null);
