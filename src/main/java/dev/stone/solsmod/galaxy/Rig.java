@@ -566,7 +566,12 @@ final class Rig {
 
     static void tickAll() {
         for (Rig rig : all()) {
-            if (Galaxy.is(rig.root.level()) && !rig.root.isRemoved() && rig.level().isPositionEntityTicking(rig.root.blockPosition())) {
+            Galaxy g = Galaxy.of(rig.root.level());
+            Planet near = g == null ? null : g.cellPlanet(rig.position().x, rig.position().z);
+            if (near != null && near.resetting() && near.around(rig.position()) && rig.players().isEmpty()) {
+                continue; // the ground under it is being made again: it stays where it is until that's done
+            }
+            if (g != null && !rig.root.isRemoved() && rig.level().isPositionEntityTicking(rig.root.blockPosition())) {
                 rig.tick();
             }
         }
