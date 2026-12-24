@@ -108,6 +108,11 @@ final class PearlDropTest {
             d.portal = true;
             d.interrupted();
         });
+        tests.put("portal drop: its portals don't take anyone to the nether", t -> {
+            Drop d = new Drop(t, MAIN);
+            d.portal = true;
+            d.noNether();
+        });
         tests.put("portal drop: a crash leaves no portals behind", t -> {
             Drop d = new Drop(t, MAIN);
             d.portal = true;
@@ -292,11 +297,52 @@ final class PearlDropTest {
             }
         }
 
+        /** Someone in creative goes through a portal at once, and a dropped item too. */
+        void noNether() {
+            List<Long> spots = new ArrayList<>();
+            for (int x = 3; x < 13; x++) {
+                spots.add(SpawnMap.pack(x, 14));
+            }
+            Entity[] item = new Entity[1];
+            try {
+                this.t.command("tp PearlA 8.5 " + this.ground + " 60.5 180 0");
+                sleep(1000);
+                this.t.onServer(() -> throwRod(spots));
+                this.t.waitFor("someone to stand in a portal", () -> {
+                    for (BlockPos at : BlockPos.betweenClosed(-39, this.ground, -40, 60, this.ground + 30, 70)) {
+                        if (this.level.getBlockState(at).is(Blocks.NETHER_PORTAL)) {
+                            Vec3 mid = Vec3.atBottomCenterOf(at);
+                            this.t.player(this.watcher).teleportTo(mid.x, mid.y, mid.z);
+                            item[0] = new net.minecraft.world.entity.item.ItemEntity(this.level, mid.x, mid.y, mid.z, new ItemStack(Items.STICK), 0, 0, 0);
+                            ((net.minecraft.world.entity.item.ItemEntity)item[0]).setNeverPickUp();
+                            this.level.addFreshEntity(item[0]);
+                            return true;
+                        }
+                    }
+                    return false;
+                });
+                this.t.waitFor("the portals to vanish", () -> portalBlocks() == 0);
+                String where = this.t.fromServer(() -> this.t.player(this.watcher).level().dimension().identifier().toString());
+                check(where.equals(this.dim), "a drop's portal took a player to " + where);
+                check(this.t.fromServer(() -> !item[0].isRemoved()), "a drop's portal took an item away");
+            } finally {
+                this.t.onServer(() -> {
+                    all(Mannequin.class).forEach(Entity::discard);
+                    if (item[0] != null) {
+                        item[0].discard();
+                    }
+                });
+                this.t.command("execute in " + this.dim + " run tp PearlB 8.5 " + this.ground + " 14.5");
+            }
+        }
+
         void crash() {
             List<Long> spots = new ArrayList<>();
             for (int x = 3; x < 13; x++) {
                 spots.add(SpawnMap.pack(x, 14));
             }
+            // grass that other tests' stone killed grows back at random, which would look like a block that wasn't put back
+            this.t.command("gamerule random_tick_speed 0");
             try {
                 this.t.command("tp PearlA 8.5 " + this.ground + " 60.5 180 0");
                 sleep(1000);
@@ -304,6 +350,14 @@ final class PearlDropTest {
                 this.t.onServer(() -> throwRod(spots));
                 this.t.waitFor("the portals to open", () -> portalBlocks() > 0);
                 check(savedPortals() > 0, "what the portals replace should be on disk");
+                // the grass under the frames dies, as it does after a while
+                this.t.onServer(() -> {
+                    for (BlockPos at : BlockPos.betweenClosed(-39, this.ground, -40, 60, this.ground, 70)) {
+                        if (this.level.getBlockState(at).is(Blocks.OBSIDIAN) && this.level.getBlockState(at.below()).is(Blocks.GRASS_BLOCK)) {
+                            this.level.setBlock(at.below(), Blocks.DIRT.defaultBlockState(), 2);
+                        }
+                    }
+                });
                 // the server crashes and starts again: the portals are in the world, everything in memory is gone
                 this.t.onServer(() -> {
                     call("forgetRuns", null);
@@ -315,6 +369,7 @@ final class PearlDropTest {
                 check(changed.isEmpty(), "blocks weren't put back at " + changed);
                 this.t.waitFor("the file to go", () -> savedPortals() == 0);
             } finally {
+                this.t.command("gamerule random_tick_speed 3");
                 this.t.onServer(() -> all(Mannequin.class).forEach(Entity::discard));
             }
         }

@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -55,6 +56,7 @@ public final class GalaxyTest {
         tests.put("galaxy: guns", t -> new GalaxyTest(t).guns());
         tests.put("galaxy: ships", t -> new GalaxyTest(t).ships());
         tests.put("galaxy: shield and friends", t -> new GalaxyTest(t).shield());
+        tests.put("galaxy: a shield can be seen", t -> new GalaxyTest(t).seen());
         tests.put("galaxy: ops change shields", t -> new GalaxyTest(t).opShield());
         tests.put("galaxy: invasion", t -> new GalaxyTest(t).invasion());
         tests.put("galaxy: invasion that fails", t -> new GalaxyTest(t).failedInvasion());
@@ -1184,6 +1186,33 @@ public final class GalaxyTest {
         this.t.waitFor("the shield to be off", () -> !this.g.shielded(pa));
         this.a.command("galaxy rename Test Rock");
         this.t.waitFor("the new name", () -> pa.name.equals("Test Rock"));
+    }
+
+    /** How many dots of a bubble of this colour around the planet they get in three seconds. */
+    private long dots(TestClient c, Planet planet, int color) {
+        sleep(1000); // what was on its way
+        c.domeDots.clear();
+        sleep(3000);
+        double red = (color >> 16 & 255) / 255.0;
+        return c.domeDots.stream().filter(d -> Math.abs(new Vec3(d.getX(), d.getY(), d.getZ()).distanceTo(planet.center()) - planet.skyRadius()) < 1
+            && Math.abs(((DustParticleOptions) d.getParticle()).getColor().x() - red) < 0.05).count();
+    }
+
+    private void seen() {
+        this.in(this.a, this.b);
+        Planet pa = this.t.fromServer(() -> this.home(this.a));
+        this.t.onServer(() -> this.civ(this.a).shield = 72000);
+        long own = this.dots(this.a, pa, 0x55FFFF);
+        check(own >= 800, "the owner doesn't see their whole shield: " + own + " dots");
+        long other = this.dots(this.b, pa, 0x55FFFF);
+        check(other > 0, "a neighbour doesn't see the shield");
+        this.t.onServer(() -> this.civ(this.a).shield = 0);
+        long off = this.dots(this.a, pa, 0x55FFFF);
+        check(off == 0, "a shield that's off is still drawn: " + off + " dots");
+        this.t.onServer(() -> pa.generator = pa.spawn());
+        long generator = this.dots(this.a, pa, 0xC060FF);
+        this.t.onServer(() -> pa.generator = null);
+        check(generator > 0, "a Shield Generator's shield can't be seen");
     }
 
     /** What GalA and GalB have left of their shields, in minutes. */

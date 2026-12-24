@@ -67,7 +67,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   changing that code changes the planets of galaxies that already exist, in the chunks nobody has seen yet.
   `IslandShape` is every planet since 1.92.0. It's worked out for the biggest size, and a smaller planet shows less of it,
   so growing (`Galaxy.growMore`) only adds blocks where the old size had none (`covers`) and never touches what people
-  built. `BallShape` is the small planets of before that, which stay the middle of the bigger one. Who may be on a
+  built. `BallShape` is the small planets of before that, which stay the middle of the bigger one. A shield is seen as particles (`ShieldDome`). Who may be on a
   planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
 - **Settings**: a new server setting needs the config field in all five places above, an
@@ -117,6 +117,8 @@ before every PR (about 15 minutes), or only the ones with a word in their name:
 ./gradlew runServerTest --no-daemon -Ponly=drop > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
 ```
 
+Only one server test runs at a time on a machine: a second one waits its turn.
+
 Give it at least 30 minutes (the VPS can be busy), and run it in the background when that's longer than your shell
 allows. It exits with 0 only when every test passed. It stops itself when one test takes over 5 minutes.
 
@@ -137,7 +139,7 @@ compiling (`compileClientJava`) and checking mixin targets against the 26.2 clie
 
 The merge doesn't publish anything. In the turn that tells you it's merged:
 
-1. Check out the merged `source`, build it (`./gradlew build -q`).
+1. Check out the merged `source`, build it (`./gradlew build -q --no-daemon`: an idle daemon keeps ~800 MB for hours).
 2. Check the jar: unzip it and make sure `grep -rl sk-or-v1` finds nothing, there's no `servertest`
    class, and `fabric.mod.json` has the new version.
 3. On `main`: add the jar to `jars/`, write `latest.json` with the version, `jars/<file>` and its

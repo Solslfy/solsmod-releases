@@ -1044,6 +1044,7 @@ public final class Galaxy {
         for (ServerPlayer p : List.copyOf(this.players())) {
             if (!p.isDeadOrDying() && !SubServers.waitsForLobby(p)) {
                 this.tick(p, now);
+                ShieldDome.show(this, p, now);
             }
         }
         for (Invasion i : List.copyOf(this.invasions)) {
