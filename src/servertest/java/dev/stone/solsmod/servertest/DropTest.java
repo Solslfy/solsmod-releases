@@ -6,6 +6,8 @@ import static dev.stone.solsmod.servertest.ServerTests.sleep;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -121,6 +123,11 @@ final class DropTest {
                 ServerPlayer p = this.t.player(this.a);
                 return p.level().isPositionEntityTicking(p.blockPosition());
             });
+            // and a player isn't sent what's in a chunk they don't have yet (a busy server takes a while)
+            this.t.waitFor("both to have the chunks of the platform", () -> Stream.of(this.a, this.b).allMatch(c -> {
+                ServerPlayer p = this.t.player(c);
+                return IntStream.range(-1, 1).allMatch(x -> IntStream.range(-1, 1).allMatch(z -> p.level().getChunkSource().chunkMap.isChunkTracked(p, x, z)));
+            }));
             sleep(1000);
             this.t.command(in + "kill @e[type=item]"); // whatever an earlier test or a death left behind
             sleep(1000);

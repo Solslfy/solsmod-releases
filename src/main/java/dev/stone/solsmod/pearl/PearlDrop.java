@@ -924,6 +924,7 @@ public final class PearlDrop {
     /** These worlds are put back from a backup, before they load: drops that were still landing in them stop. */
     public static void restored(MinecraftServer server, Set<Identifier> worlds) {
         BigDrop.forget(server, worlds);
+        PortalBlocks.forget(server, worlds);
     }
 
     static BlockEntity blockFromTag(ServerLevel any, String blockTag) {

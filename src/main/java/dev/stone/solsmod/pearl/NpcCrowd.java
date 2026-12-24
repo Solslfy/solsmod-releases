@@ -501,7 +501,8 @@ public final class NpcCrowd {
             int[] rings = new int[(int) Math.min(r, most) + 1];
             int n = 0;
             for (Mannequin m : around(player, rings.length)) {
-                int d = (int) Math.sqrt(flat(m, player));
+                // rounded up: ring r is everything further than r - 1 and at most r away, as the game measures it
+                int d = (int) Math.ceil(Math.sqrt(flat(m, player)));
                 if (d < rings.length) {
                     rings[d]++;
                     n++;
@@ -519,7 +520,7 @@ public final class NpcCrowd {
         for (int r = 0; r < rings.length; r++) {
             n += rings[r];
             if (n > limit) {
-                return Math.max(1, r); // a player standing in a pile of them still sees that pile
+                return Math.max(1, r - 1); // a player standing in a pile of them still sees that pile
             }
         }
         return Double.MAX_VALUE;

@@ -2,6 +2,7 @@ package dev.stone.solsmod.pearl;
 
 import com.zack858.orbitalstrikewemmbu.WitherCannon;
 import dev.stone.solsmod.sub.SubSettings;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -42,7 +43,8 @@ import net.minecraft.world.phys.Vec3;
  * NPCs and players shoot out of them in arcs (like the Portal Cannon's TNT carts). About 1 portal per 8 people
  * (1-30). Nobody takes fall damage from the launch, and the portals disappear afterwards, putting back whatever
  * blocks were there. A drop of more than {@link BigDrop#FROM}, or onto spots further than {@link BigDrop#PEARL_RADIUS}
- * from their middle, falls as pearls instead. A restart while people are still
+ * from their middle, falls as pearls instead. What the portals replace is written down first ({@link PortalBlocks}), so a
+ * crash doesn't leave them in the world. A restart while people are still
  * waiting brings them all out at once and takes the portals away first.
  */
 public final class PortalDrop {
@@ -68,9 +70,12 @@ public final class PortalDrop {
 
     public static void register() {
         ServerTickEvents.END_SERVER_TICK.register(PortalDrop::tick);
+        ServerTickEvents.END_SERVER_TICK.register(PortalBlocks::tick);
+        ServerLifecycleEvents.SERVER_STARTED.register(PortalBlocks::load);
         ServerLifecycleEvents.SERVER_STOPPING.register(PortalDrop::finishNow);
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> putDown(handler.player, FLYERS.remove(handler.player.getUUID())));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            PortalBlocks.stopped();
             FLYERS.clear();
             RUNS.clear();
             SAFE.clear();
@@ -228,7 +233,13 @@ public final class PortalDrop {
             return p == null || p.level() != f.level || age > 200 || age > 5 && p.onGround();
         });
         // a sub server that was deleted meanwhile takes its drop with it
-        RUNS.removeIf(run -> server.getLevel(run.level.dimension()) != run.level);
+        RUNS.removeIf(run -> {
+            boolean gone = server.getLevel(run.level.dimension()) != run.level;
+            if (gone) {
+                PortalBlocks.delete(run.file);
+            }
+            return gone;
+        });
         if (RUNS.isEmpty()) {
             if (!SAFE.isEmpty()) {
                 long now = server.overworld().getGameTime();
@@ -325,6 +336,8 @@ public final class PortalDrop {
         final Map<BlockPos, BlockState> ground = new LinkedHashMap<>();
         final List<UUID> launched = new ArrayList<>();
         int idle;
+        /** Where what's replaced is written down, in case of a crash. */
+        final Path file;
 
         Run(ServerLevel level, String blockTag, String owner, boolean fresh, long drop, List<PearlDrop.Target> players, BigDrop.Slots slots) {
             this.level = level;
@@ -334,6 +347,7 @@ public final class PortalDrop {
             this.drop = drop;
             this.players = players;
             this.slots = slots;
+            this.file = PortalBlocks.file(level.getServer());
         }
 
         int dropNpcs(ArrayDeque<Integer> queue) {
@@ -407,14 +421,15 @@ public final class PortalDrop {
             BlockState portal = Blocks.NETHER_PORTAL.defaultBlockState().setValue(NetherPortalBlock.AXIS, axis);
             for (BlockPos q : frame) {
                 BlockPos below = q.below();
-                if (!this.before.containsKey(below)) {
+                if (!this.before.containsKey(below) && !frame.contains(below) && !inside.contains(below)) {
                     this.ground.putIfAbsent(below.immutable(), this.level.getBlockState(below));
                 }
-                this.set(q, obsidian);
             }
-            for (BlockPos q : inside) {
-                this.set(q, portal);
-            }
+            frame.forEach(q -> this.before.put(q.immutable(), this.level.getBlockState(q)));
+            inside.forEach(q -> this.before.put(q.immutable(), this.level.getBlockState(q)));
+            PortalBlocks.save(this.file, this.level, this.before, this.ground); // on disk before anything changes
+            frame.forEach(q -> this.level.setBlock(q, obsidian, 18));
+            inside.forEach(q -> this.level.setBlock(q, portal, 18));
             Vec3 center = axis == Axis.X
                 ? new Vec3(base.getX() + 2.0, base.getY() + 2.5, base.getZ() + 0.5)
                 : new Vec3(base.getX() + 0.5, base.getY() + 2.5, base.getZ() + 2.0);
@@ -428,11 +443,6 @@ public final class PortalDrop {
             BlockState st = this.level.getBlockState(q);
             // never touch chests/furnaces/etc. or unbreakable blocks
             return this.level.getBlockEntity(q) == null && st.getDestroySpeed(this.level, q) >= 0.0F;
-        }
-
-        private void set(BlockPos q, BlockState state) {
-            this.before.putIfAbsent(q.immutable(), this.level.getBlockState(q));
-            this.level.setBlock(q, state, 18);
         }
 
         /** Sends out the one with this number: the players come first, then the NPCs. */
@@ -507,24 +517,8 @@ public final class PortalDrop {
         }
 
         void vanish() {
-            List<BlockPos> order = new ArrayList<>(this.before.keySet());
-            // portal blocks first, then the frames, so nothing pops or drops
-            order.sort((a, b) -> Boolean.compare(!this.level.getBlockState(a).is(Blocks.NETHER_PORTAL), !this.level.getBlockState(b).is(Blocks.NETHER_PORTAL)));
-            for (BlockPos q : order) {
-                BlockState now = this.level.getBlockState(q);
-                if (now.is(Blocks.NETHER_PORTAL) || now.is(Blocks.OBSIDIAN)) { // leave it if a player changed it since
-                    this.level.setBlock(q, this.before.get(q), 18);
-                }
-            }
-            for (Map.Entry<BlockPos, BlockState> g : this.ground.entrySet()) {
-                BlockState now = this.level.getBlockState(g.getKey());
-                if (g.getValue().is(Blocks.GRASS_BLOCK) && now.is(Blocks.DIRT)) {
-                    this.level.setBlock(g.getKey(), g.getValue(), 18);
-                }
-            }
-            for (BlockPos q : order) {
-                this.level.updateNeighborsAt(q, this.level.getBlockState(q).getBlock());
-            }
+            PortalBlocks.putBack(this.level, this.before, this.ground);
+            PortalBlocks.done(this.level.getServer(), this.file);
             long safeUntil = this.level.getGameTime() + 100;
             for (UUID id : this.launched) {
                 SAFE.merge(id, safeUntil, Math::max);

@@ -10,6 +10,7 @@ import dev.stone.solsmod.pearl.PortalDrop;
 import dev.stone.solsmod.pearl.SpawnMap;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +21,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.Mannequin;
@@ -31,6 +33,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap.Types;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -101,6 +104,11 @@ final class PearlDropTest {
             Drop d = new Drop(t, MAIN);
             d.portal = true;
             d.interrupted();
+        });
+        tests.put("portal drop: a crash leaves no portals behind", t -> {
+            Drop d = new Drop(t, MAIN);
+            d.portal = true;
+            d.crash();
         });
         tests.put("pearl drop on a wide map", t -> {
             Drop d = new Drop(t, MAIN);
@@ -278,6 +286,66 @@ final class PearlDropTest {
                 check(at.y < this.ground + 1.5 && Math.abs(at.z - 14.5) < 2.0, "a stop should put the player down on their spot, not at " + at);
             } finally {
                 this.t.onServer(() -> all(Mannequin.class).forEach(Entity::discard));
+            }
+        }
+
+        void crash() {
+            List<Long> spots = new ArrayList<>();
+            for (int x = 3; x < 13; x++) {
+                spots.add(SpawnMap.pack(x, 14));
+            }
+            try {
+                this.t.command("tp PearlA 8.5 " + this.ground + " 60.5 180 0");
+                sleep(1000);
+                Map<BlockPos, BlockState> was = this.t.fromServer(this::area);
+                this.t.onServer(() -> throwRod(spots));
+                this.t.waitFor("the portals to open", () -> portalBlocks() > 0);
+                check(savedPortals() > 0, "what the portals replace should be on disk");
+                // the server crashes and starts again: the portals are in the world, everything in memory is gone
+                this.t.onServer(() -> {
+                    call("forgetRuns", null);
+                    call("load", this.t.server);
+                });
+                this.t.waitFor("the leftover portals to be taken away", () -> portalBlocks() == 0);
+                List<BlockPos> changed = this.t.fromServer(() -> area().entrySet().stream()
+                    .filter(e -> was.get(e.getKey()) != e.getValue()).map(Map.Entry::getKey).toList());
+                check(changed.isEmpty(), "blocks weren't put back at " + changed);
+                this.t.waitFor("the file to go", () -> savedPortals() == 0);
+            } finally {
+                this.t.onServer(() -> all(Mannequin.class).forEach(Entity::discard));
+            }
+        }
+
+        private Map<BlockPos, BlockState> area() {
+            Map<BlockPos, BlockState> blocks = new HashMap<>();
+            for (BlockPos at : BlockPos.betweenClosed(-40, this.ground - 1, -40, 60, this.ground + 30, 70)) {
+                // the Pearl Drop block itself is placed by the test
+                if (at.getX() != -40) {
+                    blocks.put(at.immutable(), this.level.getBlockState(at));
+                }
+            }
+            return blocks;
+        }
+
+        private int savedPortals() {
+            String[] files = this.t.server.getWorldPath(LevelResource.ROOT).resolve("solsmod/portal_drops").toFile().list((dir, name) -> name.endsWith(".dat"));
+            return files == null ? 0 : files.length;
+        }
+
+        /** forgetRuns: what a crash does to the drop in memory. load: what the server does when it starts. */
+        private static void call(String what, MinecraftServer server) {
+            try {
+                if (server == null) {
+                    var runs = PortalDrop.class.getDeclaredField("RUNS");
+                    runs.setAccessible(true);
+                    ((List<?>) runs.get(null)).clear();
+                } else {
+                    var load = Class.forName("dev.stone.solsmod.pearl.PortalBlocks").getDeclaredMethod(what, MinecraftServer.class);
+                    load.setAccessible(true);
+                    load.invoke(null, server);
+                }
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
             }
         }
 

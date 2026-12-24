@@ -20,6 +20,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -79,6 +80,43 @@ final class PearlDropBigTest {
                 t.waitFor("PearlB to see no NPC from far away", () -> b.watcher.sees("mannequin") == 0);
             } finally {
                 b.clear();
+            }
+        });
+        tests.put("npc view limit: NPCs exactly at the edge don't go over it", t -> {
+            TestClient c = t.join("PearlB");
+            t.safe(c);
+            List<Mannequin> made = new ArrayList<>();
+            t.command("solsmod-setting npc-view-limit 100");
+            try {
+                t.command("tp PearlB 8.5 -60 14.5");
+                sleep(1000);
+                int sent = t.fromServer(() -> {
+                    ServerPlayer p = t.player(c);
+                    // 90 close by, and 20 more exactly 10 blocks away
+                    for (int i = 0; i < 110; i++) {
+                        Mannequin m = new Mannequin(EntityTypes.MANNEQUIN, p.level());
+                        m.setPos(p.getX() + (i < 90 ? 5 : 10), p.getY(), p.getZ());
+                        m.addTag(PearlDrop.NPC_TAG);
+                        p.level().addFreshEntity(m);
+                        made.add(m);
+                    }
+                    try {
+                        var sight = NpcCrowd.class.getDeclaredMethod("sight", ServerPlayer.class);
+                        sight.setAccessible(true);
+                        Object seen = sight.invoke(null, p);
+                        var view = seen.getClass().getDeclaredMethod("view");
+                        view.setAccessible(true);
+                        double v = (double)view.invoke(seen);
+                        // how the game decides who's sent what
+                        return (int)made.stream().filter(m -> Math.pow(m.getX() - p.getX(), 2) + Math.pow(m.getZ() - p.getZ(), 2) <= v * v).count();
+                    } catch (ReflectiveOperationException e) {
+                        throw new AssertionError(e);
+                    }
+                });
+                check(sent == 90, "with a limit of 100 the 90 close ones should be sent, not " + sent);
+            } finally {
+                t.command("solsmod-setting npc-view-limit 2000");
+                t.onServer(() -> made.forEach(Entity::discard));
             }
         });
         tests.put("big pearl drop: a resting NPC falls, gets hurt, moves and dresses", t -> {
