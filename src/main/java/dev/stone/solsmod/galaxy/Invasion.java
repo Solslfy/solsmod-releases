@@ -63,7 +63,8 @@ final class Invasion {
     final Galaxy galaxy;
     final Planet planet;
     final UUID attacker;
-    final String attackerName;
+    /** For an attacker the galaxy doesn't know (any more). */
+    private final String savedName;
     final boolean crack;
     private final Vec3 at;
     int progress;
@@ -96,11 +97,11 @@ final class Invasion {
         Entity by;
     }
 
-    private Invasion(Galaxy galaxy, Planet planet, UUID attacker, String attackerName, boolean crack, Vec3 at) {
+    private Invasion(Galaxy galaxy, Planet planet, UUID attacker, String savedName, boolean crack, Vec3 at) {
         this.galaxy = galaxy;
         this.planet = planet;
         this.attacker = attacker;
-        this.attackerName = attackerName;
+        this.savedName = savedName;
         this.crack = crack;
         this.at = at;
         this.health = (crack ? RigType.CRACKER : RigType.BEACON).health;
@@ -134,6 +135,12 @@ final class Invasion {
         return null;
     }
 
+    /** The name they show now: a disguise put on or taken off halfway counts too. */
+    private String attackerName() {
+        Civ c = this.galaxy.civ(this.attacker);
+        return c == null ? this.savedName : c.name();
+    }
+
     static void start(Galaxy g, ServerPlayer p, Planet planet, boolean crack, Vec3 at) {
         Civ c = g.civ(p);
         if (c.shield > 0) {
@@ -141,11 +148,11 @@ final class Invasion {
             Galaxy.say(p, "Your own planet's shield is down: whoever attacks can be attacked", ChatFormatting.YELLOW);
         }
         Vec3 where = crack ? new Vec3(planet.x() + 0.5, planet.spawn().getY() + 34, planet.z() + 0.5) : at;
-        Invasion i = new Invasion(g, planet, p.getUUID(), p.getGameProfile().name(), crack, where);
+        Invasion i = new Invasion(g, planet, p.getUUID(), c.realName, crack, where);
         g.invasions.add(i);
         g.changed();
         g.save(true);
-        String who = i.attackerName;
+        String who = i.attackerName();
         g.announce(crack ? who + " is about to destroy " + planet.name + " with a Planet Cracker! 90 seconds to shoot it down."
             : who + "'s fleet is invading " + planet.name + "!", ChatFormatting.RED);
         ServerPlayer owner = g.server.getPlayerList().getPlayer(planet.owner);
@@ -177,7 +184,7 @@ final class Invasion {
         CompoundTag t = new CompoundTag();
         t.putInt("planet", this.planet.id);
         t.putString("attacker", this.attacker.toString());
-        t.putString("name", this.attackerName);
+        t.putString("name", this.savedName);
         t.putBoolean("crack", this.crack);
         t.putDouble("x", this.at.x);
         t.putDouble("y", this.at.y);
@@ -283,7 +290,7 @@ final class Invasion {
         }
         if (this.progress >= CRACK) {
             this.end();
-            this.galaxy.destroy(this.planet, this.attacker, this.attackerName);
+            this.galaxy.destroy(this.planet, this.attacker, this.attackerName());
         }
     }
 
@@ -298,7 +305,7 @@ final class Invasion {
                 this.progress++;
             }
         } else if (++this.absent >= GIVE_UP) {
-            this.fail("Nobody of " + this.attackerName + "'s was left on " + this.planet.name);
+            this.fail("Nobody of " + this.attackerName() + "'s was left on " + this.planet.name);
             return;
         }
         if (loaded) {
@@ -325,7 +332,7 @@ final class Invasion {
         }
         if (this.progress >= TAKE) {
             this.end();
-            this.galaxy.conquered(this.planet, this.attacker, this.attackerName);
+            this.galaxy.conquered(this.planet, this.attacker, this.attackerName());
         }
     }
 
@@ -351,7 +358,7 @@ final class Invasion {
 
     private void fail(String why) {
         this.end();
-        this.galaxy.announce(why + (this.crack ? "" : ": " + this.attackerName + "'s invasion failed!"), ChatFormatting.GREEN);
+        this.galaxy.announce(why + (this.crack ? "" : ": " + this.attackerName() + "'s invasion failed!"), ChatFormatting.GREEN);
         for (ServerPlayer p : this.there()) {
             p.level().playSound(null, p.blockPosition(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 1.0F, 1.0F);
         }
@@ -397,7 +404,7 @@ final class Invasion {
         int left = ((this.crack ? CRACK : TAKE) - this.progress) / 20;
         String time = left / 60 + ":" + (left % 60 < 10 ? "0" : "") + left % 60;
         this.bar.setName(Component.literal(this.crack ? "Planet Cracker over " + this.planet.name + ": shoot it down! " + (this.waits > 0 ? "(waiting for " + this.galaxy.ownerName(this.planet) + " after the restart)" : time)
-            : this.attackerName + " is invading " + this.planet.name + ": " + (this.absent > 0 ? "no attackers left, over in " + (GIVE_UP - this.absent) / 20 + "s" : time)).withStyle(ChatFormatting.RED));
+            : this.attackerName() + " is invading " + this.planet.name + ": " + (this.absent > 0 ? "no attackers left, over in " + (GIVE_UP - this.absent) / 20 + "s" : time)).withStyle(ChatFormatting.RED));
         this.bar.setProgress(Math.clamp(this.progress / (float) (this.crack ? CRACK : TAKE), 0.0F, 1.0F));
         for (ServerPlayer p : this.galaxy.server.getPlayerList().getPlayers()) {
             boolean sees = p.level() == this.level() && (this.planet.contains(p.position()) || p.getUUID().equals(this.attacker) || p.getUUID().equals(this.planet.owner));
@@ -604,7 +611,7 @@ final class Invasion {
         t.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(48);
         t.getAttribute(Attributes.ARMOR).setBaseValue(6);
         t.setHealth(36);
-        t.setCustomName(Component.literal(this.attackerName + "'s trooper").withStyle(ChatFormatting.RED));
+        t.setCustomName(Component.literal(this.attackerName() + "'s trooper").withStyle(ChatFormatting.RED));
         t.removeAllGoals(g -> true);
         TROOPS.add(t);
         level.addFreshEntity(t);

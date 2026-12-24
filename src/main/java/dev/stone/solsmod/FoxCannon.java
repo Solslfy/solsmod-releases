@@ -1,6 +1,7 @@
 package dev.stone.solsmod;
 
 import dev.stone.solsmod.pearl.NpcCrowd;
+import dev.stone.solsmod.sub.Disguise;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -79,7 +80,7 @@ public final class FoxCannon {
             fox.setItemSlot(EquipmentSlot.MAINHAND, sword.copy());
             fox.setDropChance(EquipmentSlot.MAINHAND, 0.0F);
             fox.setPersistenceRequired();
-            fox.setCustomName(Component.literal(player.getGameProfile().name() + "'s Fox"));
+            fox.setCustomName(Component.literal(Disguise.shownName(player) + "'s Fox"));
             fox.setCustomNameVisible(false);
             fox.addEffect(new MobEffectInstance(MobEffects.SPEED, 3600, 1, false, true));
             fox.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 3600, 1, false, true));

@@ -9,6 +9,7 @@ import com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod;
 import dev.stone.solsmod.SolsLog;
 import dev.stone.solsmod.pearl.Blueprint;
 import dev.stone.solsmod.pearl.NpcBrain;
+import dev.stone.solsmod.sub.Disguise;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -183,7 +184,7 @@ public final class Assistant {
         String key = OrbitalStrikeWemmbuMod.getConfig().getAssistantKey();
         if (key != null && !key.isBlank()) {
             SolsLog.event("assistant", "heard " + sender.getGameProfile().name() + ": " + text);
-            JsonObject user = msg("user", sender.getGameProfile().name() + ": " + text + "\n\n[state] " + state(sender));
+            JsonObject user = msg("user", Disguise.shownName(sender) + ": " + text + "\n\n[state] " + state(sender));
             busy = busy.<Object>handle((r, e) -> null).thenCompose(x -> converse(server, sender.getUUID(), user, key, 0, false));
         } else {
             server.execute(() -> say(server, "I need an OpenRouter key first: put it in config/carpetfix.json as \"assistant_key\"."));
@@ -402,7 +403,7 @@ public final class Assistant {
     private static String stateLine(ServerPlayer p) {
         return String.format(
             "player=%s pos=%d %d %d dim=%s gamemode=%s health=%.0f holding=%s lookingAt=%s",
-            p.getGameProfile().name(),
+            Disguise.shownName(p), // it answers in the chat everyone reads
             p.getBlockX(),
             p.getBlockY(),
             p.getBlockZ(),

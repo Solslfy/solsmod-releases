@@ -18,6 +18,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
@@ -36,7 +37,8 @@ import net.minecraft.world.level.storage.LevelResource;
  * /disguise <name> (ops and the Owner): everyone sees you as another name above your head, in the tab list and in
  * chat, with no rank tag. Your real account, skin and permissions don't change. Commands find you by both names
  * (CommandNamesMixin), but what's kept for an account (/op, /ban, ranks) only goes by the real one. Lasts through
- * rejoining until /undisguise. Ops can see who's who with /realname.
+ * rejoining until /undisguise. Ops can see who's who with /realname, and disguise other players
+ * (/disguise <player> <name>). Whoever is disguised can always /undisguise themselves, also without permissions.
  */
 public final class Disguise {
     private static final Map<UUID, String> NAMES = new HashMap<>();
@@ -54,13 +56,18 @@ public final class Disguise {
         return NAMES.get(p.getUUID());
     }
 
+    /** The name this account is disguised as (also while they're offline), or null. */
+    public static String nameOf(UUID id) {
+        return NAMES.get(id);
+    }
+
     /** The name others know this player by. */
     public static String shownName(ServerPlayer p) {
         return NAMES.getOrDefault(p.getUUID(), p.getGameProfile().name());
     }
 
     /** The names everyone online shows as, for suggestions: a real name there would give a disguise away. */
-    static List<String> shownNames(MinecraftServer s) {
+    public static List<String> shownNames(MinecraftServer s) {
         return s.getPlayerList().getPlayers().stream().map(Disguise::shownName).toList();
     }
 
@@ -75,9 +82,13 @@ public final class Disguise {
         if (real != null && (nameOf(real) == null || real == source.getPlayer() || allowed(source))) {
             return real;
         }
+        return onlyRealNames(source) ? null : disguisedAs(source.getServer(), name);
+    }
+
+    /** RCON and command blocks: a disguise's name finds nobody for them. */
+    public static boolean onlyRealNames(CommandSourceStack source) {
         CommandSource from = ((CommandSourceAccessor) source).solsmod$source();
-        return from instanceof RconConsoleSource || from.getClass().getEnclosingClass() == BaseCommandBlock.class ? null
-            : disguisedAs(source.getServer(), name);
+        return from instanceof RconConsoleSource || from.getClass().getEnclosingClass() == BaseCommandBlock.class;
     }
 
     private static ServerPlayer disguisedAs(MinecraftServer s, String name) {
@@ -122,11 +133,19 @@ public final class Disguise {
         return n == null ? real : new GameProfile(real.id(), n, real.properties());
     }
 
-    private static boolean allowed(CommandSourceStack s) {
+    /** Who may use /disguise, and know who is behind one. */
+    public static boolean allowed(CommandSourceStack s) {
         if (s.getPlayer() == null) {
             return s.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
         }
         return Ranks.has(s.getPlayer(), Ranks.Perm.DISGUISE);
+    }
+
+    /** Disguising somebody else is for ops and the Owner: a made rank with the disguise permission is for yourself. */
+    private static boolean mayDisguiseOthers(CommandSourceStack s) {
+        ServerPlayer p = s.getPlayer();
+        return s.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)
+            || p != null && (Ranks.of(p) == Ranks.Rank.OP || Ranks.of(p) == Ranks.Rank.OWNER);
     }
 
     public static void register() {
@@ -135,25 +154,22 @@ public final class Disguise {
             load();
         });
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> {
+            // "name" comes first: /disguise Bob is always about yourself, and /disguise Bob Thunder can only be the other one
             d.register(Commands.literal("disguise").requires(Disguise::allowed)
                 .then(Commands.argument("name", StringArgumentType.word())
-                    .executes(c -> disguise(c, false))
-                    .then(Commands.literal("hiderank").executes(c -> disguise(c, false)))
-                    .then(Commands.literal("showrank").executes(c -> disguise(c, true)))));
-            d.register(Commands.literal("undisguise").requires(Disguise::allowed).executes(c -> {
-                ServerPlayer p = c.getSource().getPlayerOrException();
-                KEEP_RANK.remove(p.getUUID());
-                String old = NAMES.remove(p.getUUID());
-                if (old == null) {
-                    c.getSource().sendFailure(Component.literal("You're not disguised"));
-                    return 0;
-                }
-                Ranks.forgetTeamEntry(old);
-                save();
-                apply(p);
-                c.getSource().sendSuccess(() -> Component.literal("You show as yourself again").withStyle(ChatFormatting.GREEN), false);
-                return 1;
-            }));
+                    .executes(c -> disguise(c, c.getSource().getPlayerOrException(), false))
+                    .then(Commands.literal("hiderank").executes(c -> disguise(c, c.getSource().getPlayerOrException(), false)))
+                    .then(Commands.literal("showrank").executes(c -> disguise(c, c.getSource().getPlayerOrException(), true))))
+                .then(Commands.argument("player", EntityArgument.player()).requires(Disguise::mayDisguiseOthers)
+                    .then(Commands.argument("name", StringArgumentType.word())
+                        .executes(c -> disguise(c, EntityArgument.getPlayer(c, "player"), false))
+                        .then(Commands.literal("hiderank").executes(c -> disguise(c, EntityArgument.getPlayer(c, "player"), false)))
+                        .then(Commands.literal("showrank").executes(c -> disguise(c, EntityArgument.getPlayer(c, "player"), true))))));
+            d.register(Commands.literal("undisguise")
+                .requires(s -> allowed(s) || s.getPlayer() != null && nameOf(s.getPlayer()) != null)
+                .executes(c -> undisguise(c.getSource(), c.getSource().getPlayerOrException()))
+                .then(Commands.argument("player", EntityArgument.player()).requires(Disguise::mayDisguiseOthers)
+                    .executes(c -> undisguise(c.getSource(), EntityArgument.getPlayer(c, "player")))));
             d.register(Commands.literal("realname").requires(Disguise::allowed).executes(c -> {
                 StringBuilder sb = new StringBuilder();
                 for (ServerPlayer o : c.getSource().getServer().getPlayerList().getPlayers()) {
@@ -169,9 +185,45 @@ public final class Disguise {
         });
     }
 
-    private static int disguise(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, boolean showRank)
-        throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        ServerPlayer p = c.getSource().getPlayerOrException();
+    private static int undisguise(CommandSourceStack source, ServerPlayer p) {
+        String real = p.getGameProfile().name();
+        boolean self = p == typedBy(source);
+        KEEP_RANK.remove(p.getUUID());
+        String old = NAMES.remove(p.getUUID());
+        if (old == null) {
+            source.sendFailure(Component.literal(self ? "You're not disguised" : real + " isn't disguised"));
+            return 0;
+        }
+        Ranks.forgetTeamEntry(old);
+        save();
+        apply(p);
+        if (!self) {
+            p.sendSystemMessage(Component.literal(who(source) + " took off your disguise. You show as yourself again").withStyle(ChatFormatting.GREEN));
+        }
+        source.sendSuccess(() -> Component.literal(self ? "You show as yourself again" : real + " shows as themselves again")
+            .withStyle(ChatFormatting.GREEN), false);
+        return 1;
+    }
+
+    /** Who did it, for the player it was done to: an op who is disguised isn't given away. */
+    private static String who(CommandSourceStack source) {
+        ServerPlayer p = typedBy(source);
+        return p == null ? "The server" : shownName(p);
+    }
+
+    /** The player who typed a command (/execute as Bob is still whoever typed it), or null for the console and command blocks. */
+    private static ServerPlayer typedBy(CommandSourceStack source) {
+        CommandSource from = ((CommandSourceAccessor) source).solsmod$source();
+        for (ServerPlayer p : source.getServer().getPlayerList().getPlayers()) {
+            if (p.commandSource() == from) {
+                return p;
+            }
+        }
+        // what the assistant runs for a player has its own source
+        return from instanceof MinecraftServer || onlyRealNames(source) ? null : source.getPlayer();
+    }
+
+    private static int disguise(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, ServerPlayer p, boolean showRank) {
         String n = StringArgumentType.getString(c, "name");
         if (!n.matches("[A-Za-z0-9_]{3,16}")) {
             c.getSource().sendFailure(Component.literal("A name is 3 to 16 letters, numbers or _"));
@@ -194,14 +246,23 @@ public final class Disguise {
         }
         save();
         apply(p);
-        c.getSource().sendSuccess(() -> Component.literal("You now show as " + n + (showRank ? " with your rank" : " with no rank")
-            + ". /undisguise to stop.").withStyle(ChatFormatting.GREEN), false);
+        if (p == typedBy(c.getSource())) {
+            c.getSource().sendSuccess(() -> Component.literal("You now show as " + n + (showRank ? " with your rank" : " with no rank")
+                + ". /undisguise to stop.").withStyle(ChatFormatting.GREEN), false);
+            return 1;
+        }
+        String real = p.getGameProfile().name();
+        p.sendSystemMessage(Component.literal(who(c.getSource()) + " disguised you: you now show as " + n
+            + (showRank ? " with your rank" : " with no rank") + ". /undisguise to stop.").withStyle(ChatFormatting.GREEN));
+        c.getSource().sendSuccess(() -> Component.literal(real + " now shows as " + n + (showRank ? " with their rank" : " with no rank")
+            + ". /undisguise " + real + " to stop.").withStyle(ChatFormatting.GREEN), false);
         return 1;
     }
 
     /** Re-sends the player to everyone so the new (or real) name shows above the head and in the tab list. */
     static void apply(ServerPlayer p) {
         MinecraftServer s = p.level().getServer();
+        s.getCommands().sendCommands(p); // /undisguise is there for whoever is disguised
         Ranks.forceRefresh(p);
         s.getPlayerList().broadcastAll(new ClientboundPlayerInfoRemovePacket(List.of(p.getUUID())));
         s.getPlayerList().broadcastAll(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(p)));

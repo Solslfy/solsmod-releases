@@ -50,6 +50,7 @@ public final class ServerTests implements ModInitializer {
         CodeAgentTest.register(TESTS);
         RankTest.register(TESTS);
         CommandNamesTest.register(TESTS);
+        DisguiseTest.register(TESTS);
     }
 
     public final MinecraftServer server;

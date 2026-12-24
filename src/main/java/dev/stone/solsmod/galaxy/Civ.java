@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.sub.Disguise;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -10,7 +11,8 @@ import net.minecraft.nbt.StringTag;
 /** One player's civilization in a galaxy. */
 final class Civ {
     final UUID id;
-    String name;
+    /** Their account's name. Only for ops and finding them: everyone else reads {@link #name()}. */
+    String realName;
     Age age = Age.BASIC;
     /** The id of the planet they live and respawn on, or -1 when they need a new one. */
     int home = -1;
@@ -39,15 +41,21 @@ final class Civ {
     /** They heard that their small planet can be bigger now. Not saved: it's said again after a restart, until they do it. */
     boolean toldBigger;
 
-    Civ(UUID id, String name) {
+    Civ(UUID id, String realName) {
         this.id = id;
-        this.name = name;
+        this.realName = realName;
+    }
+
+    /** The name everyone in the galaxy knows them by: their disguise while they have one, also when they're offline or elsewhere. */
+    String name() {
+        String disguise = Disguise.nameOf(this.id);
+        return disguise != null ? disguise : this.realName;
     }
 
     CompoundTag save() {
         CompoundTag t = new CompoundTag();
         t.putString("id", this.id.toString());
-        t.putString("name", this.name);
+        t.putString("name", this.realName);
         t.putInt("age", this.age.ordinal());
         t.putInt("home", this.home);
         t.putInt("shield", this.shield);

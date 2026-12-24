@@ -62,7 +62,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
 - **Names in commands** (`mixin/CommandNamesMixin`, `pearl/NpcCommands`): a name typed for a player or entity finds the real
   player first, then who's disguised as it (`Disguise.find`, where RCON and command blocks only get real names), then the Pearl Drop NPCs called that in the same sub server.
   `/give` and `/clear` have their own NPC version; other player-only commands say it's an NPC. In a new command, look
-  players up with `Disguise.find`, show `Disguise.shownName`, and refuse `Disguise.onlyDisguise` when it gives an account something.
+  players up with `Disguise.find`, show `Disguise.shownName` (suggest `Disguise.shownNames`, never `getOnlinePlayerNames`: ops disguise others who aren't ops), and refuse `Disguise.onlyDisguise` when it gives an account something.
 - **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a planet per player, each in
   the middle of its own 400 block square. Everything about one is in `solsmod_galaxy.dat` in that world's folder, so
   backups, restores and deleting include it. It adds **no blocks, items or entities** (vanilla players use all of it):
@@ -75,7 +75,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   so growing (`Galaxy.growMore`) only adds blocks where the old size had none (`covers`) and never touches what people
   built. `BallShape` is the small planets of before that, which stay the middle of the bigger one. `/galaxy giveup` (`Galaxy.giveUp`, `resetMore`) makes the
   same planet like new again from that shape, while its owner (`Civ.startOver`) waits on the station; `/galaxy stuck` only gets
-  someone home. A shield is seen as particles (`ShieldDome`). Who may be on a
+  someone home. Players are shown `Civ.name()` (the disguise, also offline); `Civ.realName` is only for ops. A shield is seen as particles (`ShieldDome`). Who may be on a
   planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
 - **Settings**: a new server setting needs the config field in all five places above, an

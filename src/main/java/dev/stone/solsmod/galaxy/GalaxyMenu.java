@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.sub.Disguise;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -114,7 +115,7 @@ final class GalaxyMenu extends ChestMenu {
         about.add(Gear.line("Lose your last planet and you start over.", ChatFormatting.DARK_GRAY));
         about.add(Gear.line("Conquer others and you live on there.", ChatFormatting.DARK_GRAY));
         about.add(Gear.line("/galaxy giveup resets your planet and you start over.", ChatFormatting.DARK_GRAY));
-        this.box.setItem(CIV, named(new ItemStack(Items.RECOVERY_COMPASS), c.name + "'s civilization", ChatFormatting.GOLD, about, false));
+        this.box.setItem(CIV, named(new ItemStack(Items.RECOVERY_COMPASS), c.name() + "'s civilization", ChatFormatting.GOLD, about, false));
         this.box.setItem(MAP, named(new ItemStack(Items.SPYGLASS), "Galaxy map", ChatFormatting.GOLD, List.of(
             Gear.line("Every planet and who owns it.", ChatFormatting.GRAY), Gear.line("Click to open", ChatFormatting.YELLOW)), false));
         this.box.setItem(VISITORS, named(new ItemStack(Items.PLAYER_HEAD), "Visitors", ChatFormatting.GOLD, List.of(
@@ -266,7 +267,7 @@ final class GalaxyMenu extends ChestMenu {
     private ItemStack head(Civ of) {
         ItemStack s = new ItemStack(Items.PLAYER_HEAD);
         ServerPlayer online = this.galaxy.server.getPlayerList().getPlayer(of.id);
-        s.set(DataComponents.PROFILE, online != null ? ResolvableProfile.createResolved(online.getGameProfile()) : ResolvableProfile.createUnresolved(of.name));
+        s.set(DataComponents.PROFILE, online != null ? ResolvableProfile.createResolved(Disguise.shownProfile(online)) : ResolvableProfile.createUnresolved(of.realName));
         return s;
     }
 
@@ -288,7 +289,7 @@ final class GalaxyMenu extends ChestMenu {
         if (this.listed != of) { // sorted once, so nobody moves under the mouse while they click
             this.listed = of;
             this.list = new ArrayList<>(this.galaxy.civs().stream().filter(x -> x != of && !x.id.equals(this.player.getUUID())).toList());
-            this.list.sort(Comparator.<Civ>comparingInt(x -> of.friends.contains(x.id) ? 0 : this.galaxy.online(x.id) != null ? 1 : 2).thenComparing(x -> x.name, String.CASE_INSENSITIVE_ORDER));
+            this.list.sort(Comparator.<Civ>comparingInt(x -> of.friends.contains(x.id) ? 0 : this.galaxy.online(x.id) != null ? 1 : 2).thenComparing(x -> x.name(), String.CASE_INSENSITIVE_ORDER));
         }
         List<Civ> all = this.list;
         int pages = Math.max(1, (all.size() + PER_PAGE - 1) / PER_PAGE);
@@ -309,7 +310,7 @@ final class GalaxyMenu extends ChestMenu {
             if (mine) {
                 lore.add(Gear.line(helps ? "Right-click: don't let them invite others" : "Right-click: let them invite others too", ChatFormatting.YELLOW));
             }
-            this.box.setItem(i, named(this.head(x), x.name, can ? ChatFormatting.GREEN : ChatFormatting.WHITE, lore, false));
+            this.box.setItem(i, named(this.head(x), x.name(), can ? ChatFormatting.GREEN : ChatFormatting.WHITE, lore, false));
             this.people.put(i, x);
         }
         if (all.isEmpty()) {
@@ -322,7 +323,7 @@ final class GalaxyMenu extends ChestMenu {
                 Gear.line(of.open ? "Click to close" : "Click to open", ChatFormatting.YELLOW)), false));
         }
         if (owners.size() > 1) {
-            this.box.setItem(OWNER, named(this.head(of), mine ? "Your planets" : of.name + "'s planets", ChatFormatting.GOLD, List.of(
+            this.box.setItem(OWNER, named(this.head(of), mine ? "Your planets" : of.name() + "'s planets", ChatFormatting.GOLD, List.of(
                 Gear.line("You can choose visitors for " + (owners.size() - 1) + (owners.size() == 2 ? " other player" : " other players"), ChatFormatting.GRAY), Gear.line("Click to switch", ChatFormatting.YELLOW)), false));
         }
     }
@@ -429,7 +430,7 @@ final class GalaxyMenu extends ChestMenu {
             this.galaxy.save(true);
             SubServers.savePlayer(this.player);
             Galaxy.title(this.player, a.title, a.about, ChatFormatting.GOLD);
-            this.galaxy.announce(c.name + " reached the " + a.title, ChatFormatting.GOLD);
+            this.galaxy.announce(c.name() + " reached the " + a.title, ChatFormatting.GOLD);
             this.player.level().playSound(null, this.player.blockPosition(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 1.0F, 1.0F);
             return;
         }
