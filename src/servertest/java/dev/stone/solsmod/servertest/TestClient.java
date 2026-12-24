@@ -16,6 +16,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
@@ -28,6 +29,7 @@ import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
@@ -332,6 +334,9 @@ public final class TestClient {
         return dropped.copy();
     }
 
+    /** The big dust dots they were sent: what a planet's shield is drawn with. */
+    public final java.util.Queue<ClientboundLevelParticlesPacket> domeDots = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
     /** Did a message with this in it show up in their chat? */
     public boolean wasTold(String part) {
         return this.chat.stream().anyMatch(m -> m.getString().contains(part));
@@ -523,6 +528,7 @@ public final class TestClient {
                 this.pearls.clear();
                 this.conn.send(new ServerboundPlayerLoadedPacket());
             }
+            case ClientboundLevelParticlesPacket l when l.getParticle() instanceof DustParticleOptions d && d.getScale() == 4.0F -> this.domeDots.add(l);
             case ClientboundSetHeldSlotPacket h -> {
                 this.slot = h.slot();
                 this.waitingForSlot = false;
