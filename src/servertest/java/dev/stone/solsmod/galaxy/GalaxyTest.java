@@ -916,7 +916,7 @@ public final class GalaxyTest {
         });
         int before = this.a.chat().size();
         this.t.command("disguise GalB Stormy");
-        this.t.waitFor("the galaxy to know GalB as Stormy", () -> this.civ(this.b).name.equals("Stormy"));
+        this.t.waitFor("the galaxy to know GalB as Stormy", () -> this.civ(this.b).name().equals("Stormy"));
         var offered = this.t.fromServer(() -> {
             var d = this.t.server.getCommands().getDispatcher();
             return d.getCompletionSuggestions(d.parse("galaxy friend ", this.p(this.a).createCommandSourceStack()));
@@ -933,7 +933,37 @@ public final class GalaxyTest {
         this.t.command("solsmod-sub galaxy " + NAME + " shield GalB 5");
         this.t.waitFor("GalB's shield", () -> this.civ(this.b).shield > 0);
         this.b.command("undisguise");
-        this.t.waitFor("the galaxy to know GalB again", () -> this.civ(this.b).name.equals("GalB"));
+        this.t.waitFor("the galaxy to know GalB again, first time", () -> this.civ(this.b).name().equals("GalB"));
+
+        // disguised outside the galaxy: nobody in it has seen them under that name yet
+        this.t.onServer(() -> {
+            this.civ(this.a).friends.clear();
+            this.civ(this.a).helpers.clear();
+        });
+        this.b.command("lobby");
+        this.t.waitFor("GalB to be in the lobby", () -> this.g.online(this.b.uuid()) == null);
+        int then = this.a.chat().size();
+        this.t.command("disguise GalB Cloudy");
+        this.t.waitFor("the disguise", () -> this.b.wasTold("you now show as Cloudy"));
+        this.a.command("galaxy friend Cloudy");
+        this.t.waitFor("an answer about Cloudy", () -> this.a.wasTold("Cloudy can visit your planets now"));
+        this.a.command("galaxy friends");
+        sleep(400);
+        // and once they're offline: ops can use both names, others only the one they show
+        this.t.leave(this.b);
+        this.t.onServer(() -> this.civ(this.b).shield = 0);
+        this.t.command("solsmod-sub galaxy " + NAME + " shield GalB 5");
+        this.t.waitFor("the shield of GalB, who's offline", () -> this.civ(this.b).shield > 0);
+        this.t.command("solsmod-sub galaxy " + NAME + " shield Cloudy off");
+        this.t.waitFor("the shield of Cloudy, who's offline", () -> this.civ(this.b).shield == 0);
+        this.a.command("galaxy friend Cloudy");
+        this.t.waitFor("Cloudy not to be a visitor any more", () -> !this.civ(this.a).friends.contains(this.b.uuid()));
+        check(this.a.chat().stream().skip(then).noneMatch(m -> m.getString().contains("GalB")), "GalA was told the real name of someone disguised outside the galaxy");
+        this.a.command("galaxy friend GalB");
+        this.t.waitFor("GalB not to be found", () -> this.a.chat().stream().skip(then).anyMatch(m -> m.getString().contains("GalB has never been in this galaxy")));
+        this.b = this.t.join("GalB");
+        this.b.command("undisguise");
+        this.t.waitFor("the galaxy to know GalB again", () -> this.civ(this.b).name().equals("GalB"));
         this.t.onServer(() -> {
             this.civ(this.a).friends.clear();
             this.civ(this.a).helpers.clear();

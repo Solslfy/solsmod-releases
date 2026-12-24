@@ -75,7 +75,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   so growing (`Galaxy.growMore`) only adds blocks where the old size had none (`covers`) and never touches what people
   built. `BallShape` is the small planets of before that, which stay the middle of the bigger one. `/galaxy giveup` (`Galaxy.giveUp`, `resetMore`) makes the
   same planet like new again from that shape, while its owner (`Civ.startOver`) waits on the station; `/galaxy stuck` only gets
-  someone home. A shield is seen as particles (`ShieldDome`). Who may be on a
+  someone home. Players are shown `Civ.name()` (the disguise, also offline); `Civ.realName` is only for ops. A shield is seen as particles (`ShieldDome`). Who may be on a
   planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
 - **Settings**: a new server setting needs the config field in all five places above, an

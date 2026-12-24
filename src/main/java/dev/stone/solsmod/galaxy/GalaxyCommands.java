@@ -113,7 +113,7 @@ public final class GalaxyCommands {
 
     private static int friends(ServerPlayer p, Galaxy g, Civ civ) {
         List<String> names = new ArrayList<>();
-        civ.friends.forEach(id -> names.add((g.civ(id) == null ? "?" : g.civ(id).name) + (civ.helpers.contains(id) ? " (can let others visit)" : "")));
+        civ.friends.forEach(id -> names.add((g.civ(id) == null ? "?" : g.civ(id).name()) + (civ.helpers.contains(id) ? " (can let others visit)" : "")));
         Galaxy.say(p, civ.open ? "Your planets are open: everyone can visit. /galaxy open off closes them" : names.isEmpty()
             ? "Nobody can visit your planets yet. /galaxy visitors shows everyone you can let in" : "Your planets are closed to everyone but your visitors", ChatFormatting.GRAY);
         if (!names.isEmpty()) {
@@ -130,11 +130,19 @@ public final class GalaxyCommands {
         return other;
     }
 
-    /** Who has this name in the galaxy: someone online (by their disguise too, as in every command), else whoever had it here last. */
+    /**
+     * Who has this name in the galaxy, online or not, as in every command: the one it really belongs to, else whoever is
+     * disguised as it. A disguised player's real name only finds them for who may know it.
+     */
     private static Civ called(CommandSourceStack source, Galaxy g, String name) {
         ServerPlayer online = Disguise.find(source, name);
         Civ civ = online == null ? null : g.civ(online.getUUID());
-        return civ != null ? civ : g.civs().stream().filter(x -> x.name.equalsIgnoreCase(name)).findFirst().orElse(null);
+        if (civ != null) {
+            return civ;
+        }
+        boolean knows = Disguise.allowed(source);
+        return g.civs().stream().filter(x -> x.realName.equalsIgnoreCase(name) && (knows || Disguise.nameOf(x.id) == null)).findFirst()
+            .or(() -> g.civs().stream().filter(x -> x.name().equalsIgnoreCase(name) && !Disguise.onlyRealNames(source)).findFirst()).orElse(null);
     }
 
     /** Can this player choose who visits these planets: their own, or those of someone who made them a helper? */
@@ -148,8 +156,8 @@ public final class GalaxyCommands {
             return 0;
         }
         boolean mine = owner.id.equals(p.getUUID());
-        String no = !manages(p, owner) ? owner.name + " hasn't let you choose their visitors" : other == owner ? mine ? "That's you" : "They live there"
-            : !mine && other.id.equals(p.getUUID()) ? "That's you" : !mine && owner.helpers.contains(other.id) ? "Only " + owner.name + " can change that for " + other.name : null;
+        String no = !manages(p, owner) ? owner.name() + " hasn't let you choose their visitors" : other == owner ? mine ? "That's you" : "They live there"
+            : !mine && other.id.equals(p.getUUID()) ? "That's you" : !mine && owner.helpers.contains(other.id) ? "Only " + owner.name() + " can change that for " + other.name() : null;
         if (no != null) {
             Galaxy.say(p, no, ChatFormatting.RED);
             return 0;
@@ -160,16 +168,16 @@ public final class GalaxyCommands {
             owner.helpers.remove(other.id);
         }
         g.changed();
-        String whose = mine ? "your" : owner.name + "'s";
-        Galaxy.say(p, added ? other.name + " can visit " + whose + " planets now, and build and open chests there too: the shield and turrets let them through. Do the same again to undo it"
-            : other.name + " can't visit " + whose + " planets any more: the turrets shoot at them again", added ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
+        String whose = mine ? "your" : owner.name() + "'s";
+        Galaxy.say(p, added ? other.name() + " can visit " + whose + " planets now, and build and open chests there too: the shield and turrets let them through. Do the same again to undo it"
+            : other.name() + " can't visit " + whose + " planets any more: the turrets shoot at them again", added ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
         ServerPlayer them = g.online(other.id);
         if (them != null) {
-            Galaxy.say(them, added ? "You can visit " + owner.name + "'s planets now" : owner.name + "'s planets are closed to you now: stay out of range of their turrets", added ? ChatFormatting.GREEN : ChatFormatting.RED);
+            Galaxy.say(them, added ? "You can visit " + owner.name() + "'s planets now" : owner.name() + "'s planets are closed to you now: stay out of range of their turrets", added ? ChatFormatting.GREEN : ChatFormatting.RED);
         }
         ServerPlayer boss = mine ? null : g.online(owner.id);
         if (boss != null) {
-            Galaxy.say(boss, Disguise.shownName(p) + (added ? " let " + other.name + " visit your planets" : " stopped " + other.name + " from visiting your planets"), ChatFormatting.YELLOW);
+            Galaxy.say(boss, Disguise.shownName(p) + (added ? " let " + other.name() + " visit your planets" : " stopped " + other.name() + " from visiting your planets"), ChatFormatting.YELLOW);
         }
         return 1;
     }
@@ -190,10 +198,10 @@ public final class GalaxyCommands {
             owner.helpers.remove(other.id);
         }
         g.changed();
-        Galaxy.say(p, added ? other.name + " can visit your planets, and let others visit and build there too" : other.name + " can still visit, but can't let others in any more", added ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
+        Galaxy.say(p, added ? other.name() + " can visit your planets, and let others visit and build there too" : other.name() + " can still visit, but can't let others in any more", added ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
         ServerPlayer them = g.online(other.id);
         if (them != null) {
-            Galaxy.say(them, added ? "You can choose who visits " + owner.name + "'s planets now: /galaxy visitors" : "You can't choose who visits " + owner.name + "'s planets any more", added ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
+            Galaxy.say(them, added ? "You can choose who visits " + owner.name() + "'s planets now: /galaxy visitors" : "You can't choose who visits " + owner.name() + "'s planets any more", added ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
         }
         return 1;
     }
@@ -243,7 +251,7 @@ public final class GalaxyCommands {
             .then(Commands.literal("shield").then(Commands.argument("player", StringArgumentType.word())
                 .suggests((c, b) -> {
                     Galaxy g = Galaxy.named(StringArgumentType.getString(c, "name"));
-                    return SharedSuggestionProvider.suggest(g == null ? List.<String>of() : g.civs().stream().map(x -> x.name).toList(), b);
+                    return SharedSuggestionProvider.suggest(g == null ? List.<String>of() : g.civs().stream().map(x -> x.realName).toList(), b);
                 })
                 .executes(c -> shield(c, -1))
                 .then(Commands.literal("off").executes(c -> shield(c, 0)))
@@ -282,8 +290,8 @@ public final class GalaxyCommands {
         Civ civ = called(c.getSource(), g, who);
         Planet home = civ == null ? null : g.home(civ);
         String no = civ == null ? who + " has never been in " + g.name
-            : home == null ? civ.name + " has no planet right now: they get a new one, with a new shield, when they're back in " + g.name
-            : minutes == 0 && civ.shield <= 0 ? civ.name + " has no shield"
+            : home == null ? civ.realName + " has no planet right now: they get a new one, with a new shield, when they're back in " + g.name
+            : minutes == 0 && civ.shield <= 0 ? civ.realName + " has no shield"
             : minutes > 0 && g.invasionOf(home) != null ? home.name + " is under attack right now: try again when that's over" : null;
         if (no != null) {
             c.getSource().sendFailure(Component.literal(no));
@@ -292,8 +300,8 @@ public final class GalaxyCommands {
         if (minutes >= 0) {
             g.setShield(civ, minutes);
         }
-        String text = minutes == 0 ? civ.name + "'s shield is off: anyone can land on " + home.name + " and invade it now"
-            : civ.shield > 0 ? civ.name + "'s shield lasts " + Galaxy.minutes(civ.shield) + " of playing from now" : civ.name + " has no shield";
+        String text = minutes == 0 ? civ.realName + "'s shield is off: anyone can land on " + home.name + " and invade it now"
+            : civ.shield > 0 ? civ.realName + "'s shield lasts " + Galaxy.minutes(civ.shield) + " of playing from now" : civ.realName + " has no shield";
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
         return 1;
     }

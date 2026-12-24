@@ -56,6 +56,11 @@ public final class Disguise {
         return NAMES.get(p.getUUID());
     }
 
+    /** The name this account is disguised as (also while they're offline), or null. */
+    public static String nameOf(UUID id) {
+        return NAMES.get(id);
+    }
+
     /** The name others know this player by. */
     public static String shownName(ServerPlayer p) {
         return NAMES.getOrDefault(p.getUUID(), p.getGameProfile().name());
@@ -77,9 +82,13 @@ public final class Disguise {
         if (real != null && (nameOf(real) == null || real == source.getPlayer() || allowed(source))) {
             return real;
         }
+        return onlyRealNames(source) ? null : disguisedAs(source.getServer(), name);
+    }
+
+    /** RCON and command blocks: a disguise's name finds nobody for them. */
+    public static boolean onlyRealNames(CommandSourceStack source) {
         CommandSource from = ((CommandSourceAccessor) source).solsmod$source();
-        return from instanceof RconConsoleSource || from.getClass().getEnclosingClass() == BaseCommandBlock.class ? null
-            : disguisedAs(source.getServer(), name);
+        return from instanceof RconConsoleSource || from.getClass().getEnclosingClass() == BaseCommandBlock.class;
     }
 
     private static ServerPlayer disguisedAs(MinecraftServer s, String name) {
@@ -124,7 +133,8 @@ public final class Disguise {
         return n == null ? real : new GameProfile(real.id(), n, real.properties());
     }
 
-    private static boolean allowed(CommandSourceStack s) {
+    /** Who may use /disguise, and know who is behind one. */
+    public static boolean allowed(CommandSourceStack s) {
         if (s.getPlayer() == null) {
             return s.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
         }
@@ -210,8 +220,7 @@ public final class Disguise {
             }
         }
         // what the assistant runs for a player has its own source
-        return from instanceof MinecraftServer || from instanceof RconConsoleSource || from.getClass().getEnclosingClass() == BaseCommandBlock.class
-            ? null : source.getPlayer();
+        return from instanceof MinecraftServer || onlyRealNames(source) ? null : source.getPlayer();
     }
 
     private static int disguise(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, ServerPlayer p, boolean showRank) {

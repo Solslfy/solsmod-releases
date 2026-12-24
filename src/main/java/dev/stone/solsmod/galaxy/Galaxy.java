@@ -1,7 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.SolsMod;
-import dev.stone.solsmod.sub.Disguise;
 import dev.stone.solsmod.sub.SubServers;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -302,7 +301,7 @@ public final class Galaxy {
 
     String ownerName(Planet p) {
         Civ c = p.owner == null ? null : this.civs.get(p.owner);
-        return c == null ? "nobody" : c.name;
+        return c == null ? "nobody" : c.name();
     }
 
     /** Is this someone's new home that can't be attacked yet, or is it being reset for them? */
@@ -438,14 +437,14 @@ public final class Galaxy {
 
     /** Their civilization; a new one with a new planet and a few things to start with when they have none. */
     Civ civ(ServerPlayer p) {
-        String name = Disguise.shownName(p); // everyone here reads it: their real one would give a disguise away
+        String name = p.getGameProfile().name();
         Civ c = this.civs.get(p.getUUID());
         if (c == null) {
             c = new Civ(p.getUUID(), name);
             this.civs.put(c.id, c);
         }
-        if (!c.name.equals(name)) {
-            c.name = name;
+        if (!c.realName.equals(name)) {
+            c.realName = name;
             this.changed();
         }
         return c;
@@ -865,7 +864,7 @@ public final class Galaxy {
         wipe(p);
         SubServers.teleportTo(p, this.level(), station(), p.getYRot(), 0.0F);
         SubServers.savePlayer(p);
-        this.announce(c.name + " gave up and starts over on " + home.name, ChatFormatting.YELLOW);
+        this.announce(c.name() + " gave up and starts over on " + home.name, ChatFormatting.YELLOW);
         say(p, home.name + " is being made new again. Wait here on the station: it usually takes less than a minute.", ChatFormatting.GREEN);
         return true;
     }
