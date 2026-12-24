@@ -143,6 +143,11 @@ public final class GalaxyTest {
         sleep(600);
     }
 
+    /** The galaxy menu is open, also for the player: a click before that goes to the menu that was open before and does nothing. */
+    private boolean menuOpen(TestClient c) {
+        return this.p(c).containerMenu instanceof GalaxyMenu m && c.menu() == m.containerId;
+    }
+
     private void hold(TestClient c, Gear gear) {
         this.t.onServer(() -> {
             ItemStack s = gear.stack();
@@ -621,7 +626,7 @@ public final class GalaxyTest {
     /** What the galaxy map tells this player about that planet. */
     private void mapSays(TestClient c, Planet about, String line) {
         c.command("galaxy map");
-        this.t.waitFor(c.name + "'s map", () -> this.p(c).containerMenu instanceof GalaxyMenu && c.menu() != 0);
+        this.t.waitFor(c.name + "'s map", () -> this.menuOpen(c));
         String lore = this.t.fromServer(() -> {
             for (int i = 0; i < 45; i++) {
                 ItemStack s = this.p(c).containerMenu.getSlot(i).getItem();
@@ -723,12 +728,12 @@ public final class GalaxyTest {
         check(this.t.fromServer(() -> this.civ(this.a).friends.size()) == 1, "a visitor who's no helper let someone in");
         // the owner makes B a helper in the menu, and B lets C in through theirs
         this.a.command("galaxy visitors");
-        this.t.waitFor("the visitors page", () -> this.p(this.a).containerMenu instanceof GalaxyMenu && this.a.menu() != 0);
+        this.t.waitFor("the visitors page", () -> this.menuOpen(this.a));
         this.a.clickMenu(0, 1); // visitors come first
         this.t.waitFor("GalB to be a helper", () -> this.civ(this.a).helpers.contains(this.b.uuid()));
         this.t.onServer(() -> this.p(this.a).closeContainer());
         this.b.command("galaxy visitors");
-        this.t.waitFor("GalB's visitors page", () -> this.p(this.b).containerMenu instanceof GalaxyMenu && this.b.menu() != 0);
+        this.t.waitFor("GalB's visitors page", () -> this.menuOpen(this.b));
         this.b.clickMenu(GalaxyMenu.OWNER);
         sleep(300);
         int slot = this.t.fromServer(() -> {
@@ -801,7 +806,7 @@ public final class GalaxyTest {
         sleep(500);
         check(this.t.fromServer(() -> !(this.p(this.b).containerMenu instanceof GalaxyMenu)), "someone who's no op opened the moderator menu");
         this.b.command("galaxy");
-        this.t.waitFor("GalB's menu", () -> this.p(this.b).containerMenu instanceof GalaxyMenu && this.b.menu() != 0);
+        this.t.waitFor("GalB's menu", () -> this.menuOpen(this.b));
         check(this.t.fromServer(() -> this.p(this.b).containerMenu.getSlot(GalaxyMenu.MOD).getItem().isEmpty()), "players see the moderator button");
         this.b.clickMenu(GalaxyMenu.MOD);
         sleep(300);
@@ -815,7 +820,7 @@ public final class GalaxyTest {
         try {
             sleep(300);
             this.b.command("galaxy");
-            this.t.waitFor("the op's menu", () -> this.p(this.b).containerMenu instanceof GalaxyMenu && this.b.menu() != 0);
+            this.t.waitFor("the op's menu", () -> this.menuOpen(this.b));
             this.b.clickMenu(GalaxyMenu.MOD);
             this.t.waitFor("the moderator menu", () -> this.p(this.b).containerMenu.getSlot(0).getItem().getHoverName().getString().startsWith("GalA"));
             sleep(300);
@@ -837,7 +842,7 @@ public final class GalaxyTest {
         for (Age age : List.of(Age.QUANTUM, Age.STELLAR, Age.INFINITY)) {
             this.pay(this.a, age.cost);
             this.a.command("galaxy");
-            this.t.waitFor("the menu", () -> this.p(this.a).containerMenu instanceof GalaxyMenu && this.a.menu() != 0);
+            this.t.waitFor("the menu", () -> this.menuOpen(this.a));
             this.a.clickMenu(GalaxyMenu.AGES + age.ordinal());
             this.t.waitFor("the " + age.title, () -> this.civ(this.a).age == age);
             check(this.count(this.a, s -> true) == 0, "the " + age.title + " cost the wrong things");
@@ -935,7 +940,7 @@ public final class GalaxyTest {
         this.a.selectSlot(0);
         sleep(300);
         this.a.use();
-        this.t.waitFor("the guide to open the menu", () -> this.p(this.a).containerMenu instanceof GalaxyMenu && this.a.menu() != 0);
+        this.t.waitFor("the guide to open the menu", () -> this.menuOpen(this.a));
         this.a.clickMenu(GalaxyMenu.AGES + 1); // one iron short
         sleep(400);
         check(this.t.fromServer(() -> this.civ(this.a).age) == Age.BASIC && this.count(this.a, s -> s.is(Items.COBBLESTONE)) == 64, "advanced (or paid) without enough iron");
@@ -961,7 +966,7 @@ public final class GalaxyTest {
         sleep(400);
         this.t.onServer(() -> this.p(this.a).closeContainer());
         this.a.command("galaxy map");
-        this.t.waitFor("the map", () -> this.p(this.a).containerMenu instanceof GalaxyMenu);
+        this.t.waitFor("the map", () -> this.menuOpen(this.a));
         this.a.clickMenu(1);
         this.t.waitFor("a course", () -> this.civ(this.a).course != -1 || this.g.planets().stream().filter(p -> !p.destroyed).count() < 2);
         this.t.onServer(() -> this.p(this.a).closeContainer());
@@ -1682,7 +1687,7 @@ public final class GalaxyTest {
             SubServers.savePlayer(this.p(fresh));
         });
         fresh.command("galaxy");
-        this.t.waitFor("the menu", () -> this.p(fresh).containerMenu instanceof GalaxyMenu && fresh.menu() != 0);
+        this.t.waitFor("the menu", () -> this.menuOpen(fresh));
         fresh.clickMenu(GalaxyMenu.AGES + 1);
         this.t.waitFor("the Industrial Age", () -> this.civ(fresh).age == Age.INDUSTRIAL);
         check(!this.file(fresh).contains("id:\"minecraft:iron_ingot\""), "a crash now would give back what the age cost");
