@@ -54,6 +54,8 @@
     "DisplayInvoker",
     "BlockDisplayInvoker",
     "EquipmentUpdateInvoker",
+    "CommandSourceAccessor",
+    "CodeAgentClickMixin",
     "MannequinInvoker",
     "NpcNameTagMixin",
     "PlayerInfoPacketAccessor"

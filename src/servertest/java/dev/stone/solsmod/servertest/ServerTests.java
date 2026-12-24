@@ -1,5 +1,6 @@
 package dev.stone.solsmod.servertest;
 
+import dev.stone.solsmod.agent.CodeAgentTest;
 import dev.stone.solsmod.galaxy.GalaxyTest;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -44,6 +45,7 @@ public final class ServerTests implements ModInitializer {
         CopycatPanelTest.register(TESTS);
         NpcNameTagTest.register(TESTS);
         GalaxyTest.register(TESTS);
+        CodeAgentTest.register(TESTS);
     }
 
     public final MinecraftServer server;
@@ -75,6 +77,9 @@ public final class ServerTests implements ModInitializer {
         }, "Server test time limit");
         limit.setDaemon(true);
         limit.start();
+
+        // Gradle was killed: nobody reads the result any more, and a server left behind holds a gigabyte the next run waits for
+        ProcessHandle.current().parent().ifPresent(gradle -> gradle.onExit().thenRun(() -> Runtime.getRuntime().halt(1)));
 
         Thread ticker = new Thread(() -> {
             while (true) {
