@@ -1,6 +1,7 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.SolsMod;
+import dev.stone.solsmod.sub.Disguise;
 import dev.stone.solsmod.sub.SubServers;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -437,13 +438,14 @@ public final class Galaxy {
 
     /** Their civilization; a new one with a new planet and a few things to start with when they have none. */
     Civ civ(ServerPlayer p) {
+        String name = Disguise.shownName(p); // everyone here reads it: their real one would give a disguise away
         Civ c = this.civs.get(p.getUUID());
         if (c == null) {
-            c = new Civ(p.getUUID(), p.getGameProfile().name());
+            c = new Civ(p.getUUID(), name);
             this.civs.put(c.id, c);
         }
-        if (!c.name.equals(p.getGameProfile().name())) {
-            c.name = p.getGameProfile().name();
+        if (!c.name.equals(name)) {
+            c.name = name;
             this.changed();
         }
         return c;

@@ -141,7 +141,7 @@ final class Invasion {
             Galaxy.say(p, "Your own planet's shield is down: whoever attacks can be attacked", ChatFormatting.YELLOW);
         }
         Vec3 where = crack ? new Vec3(planet.x() + 0.5, planet.spawn().getY() + 34, planet.z() + 0.5) : at;
-        Invasion i = new Invasion(g, planet, p.getUUID(), p.getGameProfile().name(), crack, where);
+        Invasion i = new Invasion(g, planet, p.getUUID(), c.name, crack, where);
         g.invasions.add(i);
         g.changed();
         g.save(true);

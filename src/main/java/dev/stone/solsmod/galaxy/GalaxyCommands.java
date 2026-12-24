@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import dev.stone.solsmod.sub.Disguise;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -45,14 +46,14 @@ public final class GalaxyCommands {
                 .then(Commands.literal("on").executes(c -> here(c, (p, g, civ) -> open(p, g, civ, true))))
                 .then(Commands.literal("off").executes(c -> here(c, (p, g, civ) -> open(p, g, civ, false)))))
             .then(Commands.literal("helper").then(Commands.argument("player", StringArgumentType.word())
-                .suggests((c, b) -> SharedSuggestionProvider.suggest(c.getSource().getOnlinePlayerNames(), b))
+                .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource().getServer()), b))
                 .executes(c -> here(c, (p, g, civ) -> helper(p, g, civ, find(p, g, StringArgumentType.getString(c, "player")))))))
             .then(Commands.literal("friends").executes(c -> here(c, GalaxyCommands::friends)))
             .then(Commands.literal("friend").then(Commands.argument("player", StringArgumentType.word())
-                .suggests((c, b) -> SharedSuggestionProvider.suggest(c.getSource().getOnlinePlayerNames(), b))
+                .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource().getServer()), b))
                 .executes(c -> here(c, (p, g, civ) -> friend(p, g, civ, find(p, g, StringArgumentType.getString(c, "player")))))
                 .then(Commands.argument("owner", StringArgumentType.word())
-                    .suggests((c, b) -> SharedSuggestionProvider.suggest(c.getSource().getOnlinePlayerNames(), b))
+                    .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource().getServer()), b))
                     .executes(c -> here(c, (p, g, civ) -> {
                         Civ owner = find(p, g, StringArgumentType.getString(c, "owner"));
                         return owner == null ? 0 : friend(p, g, owner, find(p, g, StringArgumentType.getString(c, "player")));
@@ -122,11 +123,18 @@ public final class GalaxyCommands {
     }
 
     private static Civ find(ServerPlayer p, Galaxy g, String name) {
-        Civ other = g.civs().stream().filter(x -> x.name.equalsIgnoreCase(name)).findFirst().orElse(null);
+        Civ other = called(p.createCommandSourceStack(), g, name);
         if (other == null) {
             Galaxy.say(p, name + " has never been in this galaxy", ChatFormatting.RED);
         }
         return other;
+    }
+
+    /** Who has this name in the galaxy: someone online (by their disguise too, as in every command), else whoever had it here last. */
+    private static Civ called(CommandSourceStack source, Galaxy g, String name) {
+        ServerPlayer online = Disguise.find(source, name);
+        Civ civ = online == null ? null : g.civ(online.getUUID());
+        return civ != null ? civ : g.civs().stream().filter(x -> x.name.equalsIgnoreCase(name)).findFirst().orElse(null);
     }
 
     /** Can this player choose who visits these planets: their own, or those of someone who made them a helper? */
@@ -161,7 +169,7 @@ public final class GalaxyCommands {
         }
         ServerPlayer boss = mine ? null : g.online(owner.id);
         if (boss != null) {
-            Galaxy.say(boss, p.getGameProfile().name() + (added ? " let " + other.name + " visit your planets" : " stopped " + other.name + " from visiting your planets"), ChatFormatting.YELLOW);
+            Galaxy.say(boss, Disguise.shownName(p) + (added ? " let " + other.name + " visit your planets" : " stopped " + other.name + " from visiting your planets"), ChatFormatting.YELLOW);
         }
         return 1;
     }
@@ -271,7 +279,7 @@ public final class GalaxyCommands {
             return 0;
         }
         String who = StringArgumentType.getString(c, "player");
-        Civ civ = g.civs().stream().filter(x -> x.name.equalsIgnoreCase(who)).findFirst().orElse(null);
+        Civ civ = called(c.getSource(), g, who);
         Planet home = civ == null ? null : g.home(civ);
         String no = civ == null ? who + " has never been in " + g.name
             : home == null ? civ.name + " has no planet right now: they get a new one, with a new shield, when they're back in " + g.name
