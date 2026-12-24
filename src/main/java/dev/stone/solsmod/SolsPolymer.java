@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import dev.stone.solsmod.copycat.CopycatPanelBlock;
 import dev.stone.solsmod.copycat.CopycatPanelBlockEntity;
 import dev.stone.solsmod.copycat.CopycatStairsBlock;
+import dev.stone.solsmod.copycat.CopycatTrapdoorBlock;
 import dev.stone.solsmod.copycat.CopycatTrapdoorBlockEntity;
 import eu.pb4.polymer.blocks.api.BlockModelType;
 import eu.pb4.polymer.blocks.api.PolymerBlockModel;
@@ -53,6 +54,7 @@ import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.MossyCarpetBlock;
 import net.minecraft.world.level.block.MultifaceBlock;
 import net.minecraft.world.level.block.RepeaterBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -342,8 +344,9 @@ public final class SolsPolymer {
                 .setValue(RepeaterBlock.DELAY, intProp(st, "length", 1))
                 .setValue(RepeaterBlock.POWERED, st.getValue(BlockStateProperties.POWERED));
             case "copycat_panel" -> SolsPolymer::panel;
-            case "copycat_trapdoor" -> st -> Blocks.OAK_TRAPDOOR.withPropertiesOf(st);
-            case "copycat_stairs" -> st -> Blocks.OAK_STAIRS.withPropertiesOf(st);
+            // what they copy isn't known here: see Shown.onPolymerBlockSend
+            case "copycat_trapdoor" -> st -> closest(EMPTY_COPYCAT, st);
+            case "copycat_stairs" -> st -> stairsOf(EMPTY_COPYCAT, st);
             default -> st -> Blocks.STONE.defaultBlockState();
         };
     }
@@ -527,19 +530,21 @@ public final class SolsPolymer {
 
         /**
          * Right after a block was sent to a player, alone or in its chunk. Copycat stairs with a material that has stairs
-         * of its own become those in their world: with the oak ones still there under a display, the oak flickered through.
+         * of its own become those in their world, without any display. Other copycats keep a stand-in under the display of
+         * what they copy, which can flicker through and is all you see from far away: the vanilla block that's closest in colour.
          */
         @Override
         public void onPolymerBlockSend(BlockState state, BlockPos.MutableBlockPos pos, net.minecraft.server.level.ServerPlayer player) {
-            if (!(state.getBlock() instanceof CopycatStairsBlock) || hasSolsmod(player.connection)) {
+            boolean isStairs = state.getBlock() instanceof CopycatStairsBlock;
+            if (!isStairs && !(state.getBlock() instanceof CopycatTrapdoorBlock) || hasSolsmod(player.connection)) {
                 return;
             }
             var chunk = player.level().getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-            if (chunk != null && chunk.getBlockEntity(pos) instanceof CopycatTrapdoorBlockEntity be && be.getCopied() != null) {
-                BlockState stairs = stairsOf(be.getCopied(), state);
-                if (stairs != null) {
-                    player.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(pos.immutable(), stairs));
-                }
+            if (chunk != null && chunk.getBlockEntity(pos) instanceof CopycatTrapdoorBlockEntity be) {
+                BlockState look = look(be);
+                BlockState show = isStairs ? stairsOf(look, state) : null;
+                player.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(pos.immutable(),
+                    show != null ? show : closest(look, state)));
             }
         }
     }
@@ -611,8 +616,7 @@ public final class SolsPolymer {
             if (this.level.getBlockEntity(this.pos) instanceof CopycatPanelBlockEntity be) {
                 for (Direction d : Direction.values()) {
                     if (st.hasProperty(CopycatPanelBlock.SIDE.get(d)) && CopycatPanelBlock.has(st, d)) {
-                        // not copying anything yet: about the colour of the empty panel, and nothing shows through it
-                        BlockState show = Objects.requireNonNullElse(be.getCopied(d), Blocks.POLISHED_DEEPSLATE.defaultBlockState());
+                        BlockState show = Objects.requireNonNullElse(be.getCopied(d), EMPTY_COPYCAT);
                         double thick = panelThickness(st, d);
                         if (thick == CopycatPanelBlock.T || !HIDDEN_PANELS.containsKey(st)) {
                             this.box(new BlockDisplayElement(show), sideBox(d, thick), 0.01);
@@ -623,17 +627,15 @@ public final class SolsPolymer {
                         }
                     }
                 }
-            } else if (this.level.getBlockEntity(this.pos) instanceof CopycatTrapdoorBlockEntity be && be.getCopied() != null) {
-                BlockState copied = be.getCopied();
-                if (st.getBlock() instanceof CopycatStairsBlock && stairsOf(copied, st) != null) {
-                    // no display: they get the real stairs of that material (Shown.onPolymerBlockSend). When only the material
-                    // changed nothing sent the block yet
-                    if (!first) {
-                        this.level.getChunkSource().blockChanged(this.pos);
-                    }
-                } else {
+            } else if (this.level.getBlockEntity(this.pos) instanceof CopycatTrapdoorBlockEntity be) {
+                if (!first) {
+                    // when only the material changed, nothing sent the block that goes with it yet (Shown.onPolymerBlockSend)
+                    this.level.getChunkSource().blockChanged(this.pos);
+                }
+                BlockState look = look(be);
+                if (!(st.getBlock() instanceof CopycatStairsBlock) || stairsOf(look, st) == null) {
                     for (AABB b : st.getShape(this.level, this.pos).toAabbs()) {
-                        this.box(new BlockDisplayElement(copied), b, 0.015);
+                        this.box(new BlockDisplayElement(look), b, 0.015);
                     }
                 }
             }
@@ -677,6 +679,44 @@ public final class SolsPolymer {
                 super.startWatching(player, packets);
             }
         }
+    }
+
+    /** What a copycat that doesn't copy anything yet looks like: about the colour of the real one, and it has its own stairs. */
+    private static final BlockState EMPTY_COPYCAT = Blocks.POLISHED_DEEPSLATE.defaultBlockState();
+
+    private static BlockState look(CopycatTrapdoorBlockEntity be) {
+        return Objects.requireNonNullElse(be.getCopied(), EMPTY_COPYCAT);
+    }
+
+    private static final Map<Block, Block> CLOSEST_STAIRS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Block, Block> CLOSEST_TRAPDOOR = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The vanilla stairs or trapdoor (whichever the copycat is) that's closest in colour to this block, in the copycat's shape. */
+    private static BlockState closest(BlockState look, BlockState copycat) {
+        boolean stairs = copycat.getBlock() instanceof CopycatStairsBlock;
+        return (stairs ? CLOSEST_STAIRS : CLOSEST_TRAPDOOR).computeIfAbsent(look.getBlock(), block -> {
+            // glass has no colour: a light one shows least through it
+            int want = block.defaultMapColor() == net.minecraft.world.level.material.MapColor.NONE ? 0xFFFFFF : block.defaultMapColor().col;
+            Block best = stairs ? Blocks.POLISHED_DEEPSLATE_STAIRS : Blocks.DARK_OAK_TRAPDOOR;
+            int bestOff = Integer.MAX_VALUE;
+            for (Block b : BuiltInRegistries.BLOCK) {
+                // iron trapdoors can't be opened by hand, copycats can
+                if (!BuiltInRegistries.BLOCK.getKey(b).getNamespace().equals("minecraft") || b == Blocks.IRON_TRAPDOOR
+                    || !(stairs ? b instanceof StairBlock : b instanceof TrapDoorBlock)) {
+                    continue;
+                }
+                int has = b.defaultMapColor().col;
+                int r = (want >> 16 & 255) - (has >> 16 & 255);
+                int g = (want >> 8 & 255) - (has >> 8 & 255);
+                int bl = (want & 255) - (has & 255);
+                int off = r * r + g * g + bl * bl;
+                if (off < bestOff) {
+                    bestOff = off;
+                    best = b;
+                }
+            }
+            return best;
+        }).withPropertiesOf(copycat);
     }
 
     /** The vanilla stairs made of the copied block (stone_bricks -> stone_brick_stairs), if there is one. */
