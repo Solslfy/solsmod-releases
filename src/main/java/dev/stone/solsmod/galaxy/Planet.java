@@ -53,6 +53,8 @@ final class Planet {
     boolean destroyed;
     /** How many of a destroyed planet's chunks have been blown up so far (it goes on after a restart). */
     int blown = Integer.MAX_VALUE;
+    /** The same, but only counting what the world has saved too: after a crash the rest is blown up again. */
+    int blownSaved = Integer.MAX_VALUE;
     private volatile PlanetShape shape;
 
     Planet(int id, int cellX, int cellZ, long seed, PlanetType type, int radius, int old, String name) {
@@ -195,7 +197,7 @@ final class Planet {
             t.putString("owner", this.owner.toString());
         }
         t.putBoolean("destroyed", this.destroyed);
-        t.putInt("blown", this.blown);
+        t.putInt("blown", this.blownSaved);
         return t;
     }
 
@@ -211,6 +213,7 @@ final class Planet {
         p.owner = Galaxy.uuid(t.getStringOr("owner", ""));
         p.destroyed = t.getBooleanOr("destroyed", false);
         p.blown = t.getIntOr("blown", Integer.MAX_VALUE);
+        p.blownSaved = p.blown;
         return p;
     }
 }

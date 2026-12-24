@@ -763,6 +763,7 @@ public final class Galaxy {
         this.lost(planet, "was destroyed by " + byName);
         planet.destroyed = true;
         planet.blown = 0;
+        planet.blownSaved = 0;
         this.changed();
         this.save(true);
         this.announce(byName + " destroyed " + planet.name + ", the planet of " + loser + "!", ChatFormatting.DARK_RED);
@@ -952,14 +953,15 @@ public final class Galaxy {
         return new Vec3(at.x, level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(at.x), (int) Math.floor(at.z)) + 0.1, at.z);
     }
 
-    /** The world is on the disk now, so what grew before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
+    /** The world is on the disk now, so what grew or blew up before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
     void worldSaved(boolean forced) {
         if (this.level().noSave && !forced) {
             return;
         }
         for (Planet p : this.planets.values()) {
-            if (p.grownSaved != p.grown) {
+            if (p.grownSaved != p.grown || p.blownSaved != p.blown) {
                 p.grownSaved = p.grown;
+                p.blownSaved = p.blown;
                 this.changed();
             }
         }

@@ -1324,6 +1324,15 @@ public final class GalaxyTest {
         this.a.respawn();
         this.t.waitFor("GalA to get another planet", () -> this.p(this.a).isAlive() && this.home(this.a) != null && this.g.planetAt(this.p(this.a).position()) == this.home(this.a));
         check(this.count(this.a, s -> s.is(Items.DIAMOND)) == 0, "GalA kept their things");
+        // a crash halfway: what the world hadn't saved yet is blown up again, or pieces of the planet would stay
+        this.t.waitFor("it to be cleared away for a part", () -> pa.blown > 5);
+        this.t.onServer(() -> {
+            this.g.server.saveEverything(true, false, false);
+            int saved = pa.blown;
+            pa.blown += 3;
+            check(Planet.load(pa.save()).blown == saved, "after a crash it would go on after chunks that weren't saved");
+            pa.blown = saved;
+        });
         this.t.waitFor("the planet to be cleared away", () -> pa.blown == Integer.MAX_VALUE);
         this.t.onServer(() -> {
             int left = 0;
