@@ -2,9 +2,12 @@ package dev.stone.solsmod.servertest;
 
 import static dev.stone.solsmod.servertest.ServerTests.check;
 
+import dev.stone.solsmod.sub.Disguise;
 import java.util.Map;
+import net.minecraft.commands.CommandSource;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
 
 /** /solsmod-rank: an op with a rank above OP shows that rank (tab list, tab order, above the head); below OP they show OP. */
 final class RankTest {
@@ -41,6 +44,110 @@ final class RankTest {
             shows(t, c, "[OP] RankOp", 30, "rank taken away");
             t.command("solsmod-rank delete vip");
             t.command("deop RankOp");
+        });
+        registerOffline(tests);
+    }
+
+    private static void registerOffline(Map<String, ServerTests.Test> tests) {
+        tests.put("ranks: of players who are offline", t -> {
+            TestClient away = t.join("RankAway");
+            t.leave(away);
+            TestClient op = t.join("RankOp2");
+            t.command("op RankOp2");
+            t.command("solsmod-rank create vip2 gold");
+
+            check(suggests(t, op, "solsmod-rank Ranka").contains("RankAway"), "an offline player isn't suggested: " + suggests(t, op, "solsmod-rank "));
+            check(suggests(t, op, "solsmod-rank rankop").contains("RankOp2"), "an online player isn't suggested");
+            says(t, op, "solsmod-rank rankaway", "RankAway has no rank");
+            says(t, op, "solsmod-rank rankaway vip2", "RankAway is now [VIP2]. They're offline");
+            says(t, op, "solsmod-rank RankAway", "RankAway has the rank vip2");
+            away = t.join("RankAway");
+            shows(t, away, "[VIP2] RankAway", 10, "ranked while offline");
+            t.leave(away);
+            says(t, op, "solsmod-rank RankAway builder", "RankAway is now builder. They're offline");
+            says(t, op, "solsmod-rank RankAway none", "RankAway is now unranked. They're offline");
+            TestClient back = t.join("RankAway");
+            ServerTests.sleep(1500);
+            check(t.fromServer(() -> t.player(back).getTabListDisplayName() == null), "still has a rank that was taken away while they were offline");
+            t.leave(back);
+
+            // someone who never joined can have one ready
+            says(t, op, "solsmod-rank RankNew vip2", "Nobody called that has joined yet");
+            shows(t, t.join("RankNew"), "[VIP2] RankNew", 10, "ranked before they ever joined");
+
+            // an op can't take the Owner's rank away, online or offline; the console (or the Owner) can
+            t.command("solsmod-rank RankAway owner");
+            says(t, op, "solsmod-rank RankAway none", "Only the Owner can change the Owner's rank");
+            says(t, op, "solsmod-rank RankAway vip2", "Only the Owner can change the Owner's rank");
+            // not by running it as something or someone else either, nor to become the Owner
+            TestClient owner = t.join("RankAway");
+            t.command("execute at RankOp2 run summon cow ~ ~ ~ {NoAI:1b,Tags:[\"rankcow\"]}");
+            String no = "Only the Owner can";
+            says(t, op, "execute as @e[tag=rankcow,limit=1] run solsmod-rank RankAway none", no);
+            says(t, op, "execute as RankAway run solsmod-rank RankAway none", no);
+            says(t, op, "execute as RankAway run solsmod-rank RankOp2 owner", no);
+            says(t, op, "execute as RankAway run solsmod-rank create mine gold", no);
+            // a sign says it's from whoever clicked it, and the assistant runs things for whoever asked, both with an op's powers or more
+            t.onServer(() -> {
+                var clicked = t.player(owner).createCommandSourceStack().withPermission(LevelBasedPermissionSet.OWNER);
+                t.server.getCommands().performPrefixedCommand(clicked.withSource(CommandSource.NULL), "solsmod-rank RankOp2 owner");
+                t.server.getCommands().performPrefixedCommand(t.player(op).createCommandSourceStack().withPermission(LevelBasedPermissionSet.OWNER)
+                    .withSource(new Assisted(t.player(op))), "execute as RankAway run solsmod-rank RankOp2 owner");
+            });
+            says(t, op, "solsmod-rank RankOp2", "RankOp2 is an op");
+            // the Owner can, also through /execute
+            t.command("op RankAway");
+            says(t, owner, "execute as @e[tag=rankcow,limit=1] run solsmod-rank RankOp2 vip2", "RankOp2 is now [VIP2]");
+            says(t, owner, "solsmod-rank RankOp2 none", "RankOp2 is now unranked");
+            t.command("deop RankAway");
+            t.command("kill @e[tag=rankcow]");
+            t.leave(owner);
+            says(t, op, "solsmod-rank RankAway", "RankAway has the rank owner");
+            says(t, op, "solsmod-rank RankAway nothing", "Rank must be");
+            t.command("solsmod-rank RankAway none");
+            says(t, op, "solsmod-rank RankAway", "RankAway has no rank");
+            t.command("solsmod-rank RankNew none");
+            t.command("solsmod-rank delete vip2");
+            t.command("deop RankOp2");
+        });
+    }
+
+    /** Like the assistant's commands. */
+    private record Assisted(ServerPlayer player) implements Disguise.RunFor {
+        @Override
+        public void sendSystemMessage(Component said) {
+        }
+
+        @Override
+        public boolean acceptsSuccess() {
+            return true;
+        }
+
+        @Override
+        public boolean acceptsFailure() {
+            return true;
+        }
+
+        @Override
+        public boolean shouldInformAdmins() {
+            return false;
+        }
+    }
+
+    private static void says(ServerTests t, TestClient c, String command, String answer) {
+        c.chat().clear();
+        c.command(command);
+        for (int i = 0; i < 100 && !c.wasTold(answer); i++) {
+            ServerTests.sleep(50);
+        }
+        check(c.wasTold(answer), "/" + command + " says " + c.chat().stream().map(Component::getString).toList() + " instead of " + answer);
+    }
+
+    private static java.util.List<String> suggests(ServerTests t, TestClient c, String typed) {
+        return t.fromServer(() -> {
+            var commands = t.server.getCommands().getDispatcher();
+            return commands.getCompletionSuggestions(commands.parse(typed, t.player(c).createCommandSourceStack())).join()
+                .getList().stream().map(com.mojang.brigadier.suggestion.Suggestion::getText).toList();
         });
     }
 

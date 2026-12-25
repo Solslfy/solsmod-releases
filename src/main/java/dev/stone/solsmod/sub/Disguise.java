@@ -216,15 +216,28 @@ public final class Disguise {
         return p == null ? "The server" : shownName(p);
     }
 
+    /** Commands something else (the assistant) runs for a player, who counts as the one who typed them. */
+    public interface RunFor extends CommandSource {
+        ServerPlayer player();
+    }
+
+    /** Does nobody say who's behind this command? A sign's looks like it's from whoever clicked it, whoever wrote it. */
+    static boolean unknown(CommandSourceStack source) {
+        return ((CommandSourceAccessor) source).solsmod$source() == CommandSource.NULL;
+    }
+
     /** The player who typed a command (/execute as Bob is still whoever typed it), or null for the console and command blocks. */
-    private static ServerPlayer typedBy(CommandSourceStack source) {
+    static ServerPlayer typedBy(CommandSourceStack source) {
         CommandSource from = ((CommandSourceAccessor) source).solsmod$source();
+        if (from instanceof RunFor run) {
+            return run.player();
+        }
         for (ServerPlayer p : source.getServer().getPlayerList().getPlayers()) {
             if (p.commandSource() == from) {
                 return p;
             }
         }
-        // what the assistant runs for a player has its own source
+        // a sign's command: whoever clicked it
         return from instanceof MinecraftServer || onlyRealNames(source) ? null : source.getPlayer();
     }
 

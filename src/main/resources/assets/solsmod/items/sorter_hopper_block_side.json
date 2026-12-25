@@ -1,0 +1,6 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "solsmod:block/sorter_hopper_side"
+  }
+}

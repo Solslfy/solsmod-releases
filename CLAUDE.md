@@ -46,6 +46,11 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   block right after it, in `Shown.onPolymerBlockSend`. A display over a stand-in flickers and is gone from far away: only
   do that when there's no block for it, over the vanilla block closest in colour (`SolsPolymer.closest`), not an invisible
   one (Polymer's still hide the sides of the blocks next to them).
+- **Without the resource pack** (`StandInLook`, `TexturesHint`): a player who once pressed No to the pack is never asked again
+  by the game, it says no by itself. Only a pack that's `required` asks again, which `/solsmod-textures` does. They see a plain
+  vanilla block with the picture drawn on its sides by displays, so a new block with its own texture gets a look in
+  `StandInLook` too. Displays that depend on the pack go in a holder that implements `SolsPolymer.PackLook` (it's sent
+  again when the pack loads), without a visibility predicate on them: that one also holds back taking them away.
 - **Sub servers** are Fantasy runtime worlds `solsmod:sub_<name>[_nether|_end]`, each with its own player
   state and its own settings file (`world/solsmod/subservers/settings/<name>.json`). `getConfig()` returns
   the settings of the sub server in context: wrap code that runs outside a level tick or packet in
@@ -124,7 +129,7 @@ The jar is `build/libs/Solsmod-26.2-fabric-<version>.jar`.
 
 `src/servertest/` holds the server tests: a real server on a new flat world, with players that connect over TCP and
 only know what the server sent them (`TestClient`). It's its own mod and is never in the released jar. Run all of them
-before every PR (about 15 minutes), or only the ones with a word in their name:
+before every PR (about 15 minutes), or only the ones with a word in their name (`-Ponly=drop,ranks` for several):
 
 ```
 ./gradlew runServerTest --no-daemon > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log

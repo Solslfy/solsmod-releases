@@ -429,6 +429,7 @@ public final class Ranks {
     public static void register() {
         ServerLifecycleEvents.SERVER_STARTED.register(s -> {
             server = s;
+            knownUntil = 0;
             load();
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
@@ -452,10 +453,15 @@ public final class Ranks {
 
     /** The Owner (or the console). Until someone is made the Owner, ops count, so the server can be set up. */
     private static boolean owner(CommandSourceStack s) {
-        if (s.getPlayer() == null) {
+        if (Disguise.unknown(s)) {
+            return false;
+        }
+        // whoever typed it: an op's /execute as the Owner isn't the Owner
+        ServerPlayer p = Disguise.typedBy(s);
+        if (p == null) {
             return s.permissions().hasPermission(Permissions.COMMANDS_OWNER);
         }
-        if (of(s.getPlayer()) == Rank.OWNER) {
+        if (of(p) == Rank.OWNER) {
             return true;
         }
         return !SET.containsValue(Rank.OWNER) && s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
@@ -705,52 +711,139 @@ public final class Ranks {
                         .then(Commands.literal("off").executes(c -> perm(c, false)))))))
             // giving ranks
             .then(Commands.argument("player", StringArgumentType.word())
-                .suggests((c, b) -> SharedSuggestionProvider.suggest(c.getSource().getOnlinePlayerNames(), b))
+                .suggests((c, b) -> SharedSuggestionProvider.suggest(knownNames(), b))
+                .executes(c -> tell(c.getSource(), StringArgumentType.getString(c, "player")))
                 .then(Commands.argument("rank", StringArgumentType.word())
                     .suggests((c, b) -> {
                         List<String> all = new java.util.ArrayList<>(List.of("owner", "builder", "none"));
                         all.addAll(CUSTOM.keySet());
                         return SharedSuggestionProvider.suggest(all, b);
                     })
-                    .executes(c -> {
-                        String name = StringArgumentType.getString(c, "player");
-                        String rank = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
-                        Rank r = switch (rank) {
-                            case "owner" -> Rank.OWNER;
-                            case "builder" -> Rank.BUILDER;
-                            case "none" -> Rank.NONE;
-                            default -> null;
-                        };
-                        Custom custom = r == null ? CUSTOM.get(rank) : null;
-                        if (r == null && custom == null) {
-                            c.getSource().sendFailure(Component.literal("Rank must be owner, builder, none or one you made (/solsmod-rank list). OP is automatic for ops."));
-                            return 0;
-                        }
-                        if (r == Rank.OWNER && !owner(c.getSource())) {
-                            c.getSource().sendFailure(Component.literal("Only the Owner can make someone the Owner"));
-                            return 0;
-                        }
-                        if (r != Rank.NONE && Disguise.onlyDisguise(c.getSource(), name)) {
-                            return 0;
-                        }
-                        ServerPlayer p = c.getSource().getServer().getPlayerList().getPlayerByName(name);
-                        UUID id = p != null ? p.getUUID()
-                            : c.getSource().getServer().services().nameToIdCache().get(name).map(NameAndId::id).orElse(null);
-                        if (id == null) {
-                            c.getSource().sendFailure(Component.literal("No player called " + name + " has joined this server"));
-                            return 0;
-                        }
-                        SET.remove(id);
-                        CUSTOM_SET.remove(id);
-                        if (custom != null) {
-                            CUSTOM_SET.put(id, custom.id);
-                        } else if (r != Rank.NONE) {
-                            SET.put(id, r);
-                        }
-                        return ok(c, name + " is now " + (custom != null ? "[" + custom.tag + "]" : r == Rank.NONE ? "unranked" : r.name().toLowerCase(java.util.Locale.ROOT))
-                            + (p != null && of(p) == Rank.OP && (custom != null ? !aboveOp(custom) : r == Rank.BUILDER && !aboveOp(BUILTIN.get(Rank.BUILDER)))
-                                ? " (they show OP until this rank is above OP: /solsmod-rank order)" : ""));
-                    }))));
+                    .executes(c -> give(c, StringArgumentType.getString(c, "player"), StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT))))));
+    }
+
+    /** Gives a player a rank, whether they're online or not. */
+    private static int give(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, String name, String rank) {
+        CommandSourceStack source = c.getSource();
+        Rank r = switch (rank) {
+            case "owner" -> Rank.OWNER;
+            case "builder" -> Rank.BUILDER;
+            case "none" -> Rank.NONE;
+            default -> null;
+        };
+        Custom custom = r == null ? CUSTOM.get(rank) : null;
+        if (r == null && custom == null) {
+            source.sendFailure(Component.literal("Rank must be owner, builder, none or one you made (/solsmod-rank list). OP is automatic for ops."));
+            return 0;
+        }
+        if (r == Rank.OWNER && !owner(source)) {
+            source.sendFailure(Component.literal("Only the Owner can make someone the Owner"));
+            return 0;
+        }
+        if (r != Rank.NONE && Disguise.onlyDisguise(source, name)) {
+            return 0;
+        }
+        NameAndId who = account(source, name);
+        if (who == null) {
+            return 0;
+        }
+        if (SET.get(who.id()) == Rank.OWNER && r != Rank.OWNER && !owner(source)) {
+            source.sendFailure(Component.literal("Only the Owner can change the Owner's rank"));
+            return 0;
+        }
+        SET.remove(who.id());
+        CUSTOM_SET.remove(who.id());
+        if (custom != null) {
+            CUSTOM_SET.put(who.id(), custom.id);
+        } else if (r != Rank.NONE) {
+            SET.put(who.id(), r);
+        }
+        Custom given = custom != null ? custom : BUILTIN.get(r);
+        boolean staysOp = r != Rank.OWNER && given != null && !aboveOp(given) && server.getPlayerList().isOp(who);
+        return ok(c, who.name() + " is now " + (custom != null ? "[" + custom.tag + "]" : r == Rank.NONE ? "unranked" : r.name().toLowerCase(java.util.Locale.ROOT))
+            + (staysOp ? " (they show OP until this rank is above OP: /solsmod-rank order)" : "")
+            + (seenOnline(source, who.id()) ? "" : joined(who.id()) ? ". They're offline: it shows when they're back"
+                : ". Nobody called that has joined yet: they have it when they do"));
+    }
+
+    /** Says which rank a player has, whether they're online or not. */
+    private static int tell(CommandSourceStack source, String name) {
+        if (Disguise.onlyDisguise(source, name)) {
+            return 0;
+        }
+        NameAndId who = account(source, name);
+        if (who == null) {
+            return 0;
+        }
+        Custom own = SET.containsKey(who.id()) ? BUILTIN.get(SET.get(who.id())) : CUSTOM.get(CUSTOM_SET.getOrDefault(who.id(), ""));
+        boolean op = server.getPlayerList().isOp(who);
+        String has = own == null ? op ? "is an op" : "has no rank" : "has the rank " + own.id + (op && own.id.equals("owner") ? "" : op ? " and is an op" : "");
+        source.sendSuccess(() -> Component.literal(who.name() + " " + has + ". Change it with /solsmod-rank " + who.name() + " <rank>").withStyle(ChatFormatting.GRAY), false);
+        return 1;
+    }
+
+    /** The account with this name: online, seen here before, or one that never joined. Null (and it says so) when there's none. */
+    private static NameAndId account(CommandSourceStack source, String name) {
+        ServerPlayer p = server.getPlayerList().getPlayerByName(name);
+        NameAndId who = p != null ? new NameAndId(p.getGameProfile()) : server.services().nameToIdCache().get(name).orElse(null);
+        if (!server.usesAuthentication() && (who == null || !joined(who.id()))) {
+            // without real accounts who someone is comes from their exact name, and the game looked it up in lower case
+            who = NameAndId.createOffline(name);
+        }
+        if (who == null) {
+            source.sendFailure(Component.literal("There's no player called " + name));
+        }
+        return who;
+    }
+
+    /** Online, as far as whoever typed the command may know. */
+    private static boolean seenOnline(CommandSourceStack source, UUID id) {
+        ServerPlayer p = server.getPlayerList().getPlayer(id);
+        return p != null && !Vanish.hiddenFrom(source, p);
+    }
+
+    private static boolean joined(UUID id) {
+        return server.getPlayerList().getPlayer(id) != null || Files.exists(server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(id + ".dat"));
+    }
+
+    private static List<String> known = List.of();
+    private static long knownUntil;
+
+    /** The real names of everyone who ever joined, online or not (so it says nothing about who's vanished or disguised). */
+    private static List<String> knownNames() {
+        java.util.TreeSet<String> names = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (joinedByThemselves(p)) {
+                names.add(p.getGameProfile().name());
+            }
+        }
+        // it's asked for on every letter typed: look at the saved players at most every 10 seconds
+        if (System.currentTimeMillis() > knownUntil) {
+            known = savedNames();
+            knownUntil = System.currentTimeMillis() + 10_000;
+        }
+        names.addAll(known);
+        return List.copyOf(names);
+    }
+
+    /** Not a player the server made up, like the assistant. */
+    private static boolean joinedByThemselves(ServerPlayer p) {
+        return !(p instanceof dev.stone.solsmod.assistant.AssistantPlayer);
+    }
+
+    private static List<String> savedNames() {
+        List<String> names = new java.util.ArrayList<>();
+        try (var files = Files.list(server.getWorldPath(LevelResource.PLAYER_DATA_DIR))) {
+            files.map(f -> f.getFileName().toString()).filter(f -> f.endsWith(".dat")).forEach(f -> {
+                try {
+                    server.services().nameToIdCache().get(UUID.fromString(f.substring(0, f.length() - 4))).ifPresent(n -> names.add(n.name()));
+                } catch (IllegalArgumentException ignored) {
+                }
+            });
+        } catch (IOException e) {
+            SolsMod.LOGGER.warn("Couldn't list who has joined: {}", e.toString());
+        }
+        return names;
     }
 
     private static int bold(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, boolean on) {

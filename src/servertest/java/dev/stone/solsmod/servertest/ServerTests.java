@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,7 @@ public final class ServerTests implements ModInitializer {
         HopperBlinkTest.register(TESTS);
         RestartDetectorTest.register(TESTS);
         CopycatLookTest.register(TESTS);
+        StandInLookTest.register(TESTS);
         CopycatPanelTest.register(TESTS);
         CopycatStairsWalkTest.register(TESTS);
         CopycatProtectTest.register(TESTS);
@@ -104,7 +106,7 @@ public final class ServerTests implements ModInitializer {
         int ran = 0;
         List<String> failed = new ArrayList<>();
         for (var test : TESTS.entrySet()) {
-            if (!test.getKey().contains(only)) {
+            if (Arrays.stream(only.split(",", -1)).noneMatch(test.getKey()::contains)) {
                 continue;
             }
             ran++;
