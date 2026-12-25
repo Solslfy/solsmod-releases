@@ -1,6 +1,5 @@
 package dev.stone.solsmod.galaxy;
 
-import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -12,13 +11,8 @@ final class Planet {
     /** Every planet sits in the middle of its own square of space this wide, so neighbours are a short flight apart. */
     static final int CELL = 400;
     static final int CENTER_Y = 96;
-    /** How big a planet can be, from its middle to its rim: what everyone starts with, then each upgrade. */
+    /** How big a planet can be, from its middle to its rim: what every planet is, then the sizes it could be made until 1.93.1 (those keep theirs). */
     static final int[] RADII = {64, 76, 88, 100};
-    /** What each of those sizes costs. The first is only for the small planets of before 1.92.0, and free. */
-    private static final List<List<Cost>> UPGRADES = List.of(List.of(),
-        List.of(new Cost("cobblestone", 128), new Cost("iron_ingot", 48), new Cost("coal", 32)),
-        List.of(new Cost("cobblestone", 256), new Cost("iron_ingot", 96), new Cost("copper_ingot", 64), new Cost("gold_ingot", 16), new Cost("diamond", 2)),
-        List.of(new Cost("cobblestone", 384), new Cost("iron_ingot", 160), new Cost("gold_ingot", 40), new Cost("quartz", 48), new Cost("diamond", 8)));
     /** How far a planet's sky reaches above its ground. Beyond it is space. */
     static final int SKY = 26;
     private static final String[] FIRST = {"Kep", "Vor", "Tal", "Zer", "Ori", "Nex", "Cal", "Dra", "Hel", "Ix", "Myr", "Sol", "Ty", "Quo", "Arc", "Bel"};
@@ -33,13 +27,11 @@ final class Planet {
     volatile int radius;
     /** How big it was made before 1.92.0, when planets were small balls, or 0. That part keeps its shape for good. */
     final int old;
-    /** How big it was before it started to grow, and how many of its chunks have the new land so far (it goes on after a restart). */
+    /** How big it was before it was made bigger, and how many of its chunks have the new land so far (it goes on after a restart). */
     int from;
     int grown = Integer.MAX_VALUE;
     /** The same, but only counting what the world has saved too: a crash must never leave a hole in the planet. */
     int grownSaved = Integer.MAX_VALUE;
-    /** It started to grow before this start of the server, so some of the new land may be there already. */
-    boolean resumed;
     /** While it grows: its shape before, and the column of the current chunk that's next (also while it's reset). */
     PlanetShape before;
     int column;
@@ -154,45 +146,9 @@ final class Planet {
         return size == this.old ? new BallShape(this, size) : new IslandShape(this, size, this.old);
     }
 
-    // ------------------------------------------------------------------ growing
-
-    /** The next size, or 0 when it can't get any bigger. */
-    int nextSize() {
-        for (int r : RADII) {
-            if (r > this.radius) {
-                return r;
-            }
-        }
-        return 0;
-    }
-
-    /** What the next size costs. */
-    List<Cost> growCost() {
-        for (int i = 0; i < RADII.length; i++) {
-            if (RADII[i] > this.radius) {
-                return UPGRADES.get(i);
-            }
-        }
-        return List.of();
-    }
-
+    /** It was made bigger with an older Solsmod, and its new land isn't all there yet. */
     boolean growing() {
         return this.grown != Integer.MAX_VALUE;
-    }
-
-    /** From now on it's this big: chunks nobody has seen yet come out right, Galaxy adds the land to the others. */
-    void grow(int size) {
-        PlanetShape next = this.shape(size);
-        synchronized (this) {
-            this.from = this.radius;
-            this.radius = size;
-            this.shape = next;
-            this.grown = 0;
-            this.grownSaved = 0;
-            this.resumed = false;
-            this.before = null;
-            this.column = 0;
-        }
     }
 
     /** Where people land: the ground in the middle of the top, before anyone built there. */
@@ -231,7 +187,6 @@ final class Planet {
         p.from = t.getIntOr("from", radius);
         p.grown = t.getIntOr("grown", Integer.MAX_VALUE);
         p.grownSaved = p.grown;
-        p.resumed = p.growing();
         p.generator = t.getLong("generator").map(BlockPos::of).orElse(null);
         p.owner = Galaxy.uuid(t.getStringOr("owner", ""));
         p.destroyed = t.getBooleanOr("destroyed", false);

@@ -47,8 +47,9 @@ public final class GalaxyTest {
         tests.put("galaxy: everyone gets their own planet", t -> new GalaxyTest(t).ownPlanet());
         tests.put("galaxy: enough of every ore, close to the top", t -> new GalaxyTest(t).enoughOre());
         tests.put("galaxy: starter house", t -> new GalaxyTest(t).house());
-        tests.put("galaxy: a planet grows", t -> new GalaxyTest(t).grows());
-        tests.put("galaxy: a small planet from before grows", t -> new GalaxyTest(t).oldGrows());
+        tests.put("galaxy: a planet can't be made bigger", t -> new GalaxyTest(t).staysTheSize());
+        tests.put("galaxy: a planet that was growing is finished", t -> new GalaxyTest(t).grows());
+        tests.put("galaxy: a small planet from before that was growing is finished", t -> new GalaxyTest(t).oldGrows());
         tests.put("galaxy: giving up resets the planet", t -> new GalaxyTest(t).givesUp());
         tests.put("galaxy: giving up, a restart halfway and when it isn't possible", t -> new GalaxyTest(t).givesUpHalfway());
         tests.put("galaxy: visitors and helpers", t -> new GalaxyTest(t).visitors());
@@ -282,7 +283,7 @@ public final class GalaxyTest {
         this.t.waitFor("GalA to respawn at home", () -> this.p(this.a).isAlive() && this.g.planetAt(this.p(this.a).position()) == pa);
     }
 
-    /** What one player needs for every age, one of everything in the workshop and the biggest planet, at least one and a half times. */
+    /** What one player needs for every age, and one of everything in the workshop, at least one and a half times. */
     private void enoughOre() {
         Map<String, Double> need = new java.util.TreeMap<>();
         List<List<Cost>> all = new java.util.ArrayList<>();
@@ -291,11 +292,6 @@ public final class GalaxyTest {
         }
         for (Gear gear : Gear.values()) {
             all.add(gear.cost);
-        }
-        Planet p = new Planet(1, 9, 9, 7, PlanetType.TERRA, Planet.RADII[0], 0, "x");
-        for (int size : Planet.RADII) {
-            p.radius = size;
-            all.add(p.growCost());
         }
         // ore and how many of the thing one block of it gives at least, on average
         Map<String, Object[]> from = Map.of("iron_ingot", new Object[]{"iron", 1.0}, "copper_ingot", new Object[]{"copper", 3.0}, "gold_ingot", new Object[]{"gold", 1.0},
@@ -435,20 +431,64 @@ public final class GalaxyTest {
         return kinds;
     }
 
-    private void grows() {
-        TestClient fresh = this.t.join("GalGrow");
+    /** The server starts with this Solsmod while an older one was making this planet bigger, and had put none of the new land on the disk. */
+    private Planet wasGrowing(Planet p, int size) {
+        return this.t.fromServer(() -> {
+            net.minecraft.nbt.CompoundTag t = p.save();
+            t.putInt("from", p.radius);
+            t.putInt("radius", size);
+            t.putInt("grown", 0);
+            Planet read = Planet.load(t);
+            check(read.growing() && read.from == p.radius && read.radius == size, "a planet that was growing isn't read right");
+            this.g.add(read);
+            return read;
+        });
+    }
+
+    /** No command and no button makes a planet bigger, whatever they carry; one that was made bigger before stays like that. */
+    private void staysTheSize() {
+        TestClient fresh = this.t.join("GalStay");
         this.in(fresh);
         Planet p = this.t.fromServer(() -> this.home(fresh));
         check(this.t.fromServer(() -> p.radius) == Planet.RADII[0], "a new planet should have the first size");
-        // not without paying
-        this.t.onServer(() -> this.p(fresh).getInventory().clearContent());
+        List<Cost> plenty = List.of(new Cost("cobblestone", 384), new Cost("iron_ingot", 160), new Cost("coal", 64), new Cost("copper_ingot", 64), new Cost("gold_ingot", 64), new Cost("quartz", 64), new Cost("diamond", 64));
+        this.pay(fresh, plenty);
+        String had = this.t.fromServer(() -> this.items(fresh));
         fresh.command("galaxy grow");
+        fresh.command("galaxy");
+        this.t.waitFor("the menu", () -> this.menuOpen(fresh));
+        for (int slot = 0; slot < GalaxyMenu.AGES; slot++) {
+            if (slot == GalaxyMenu.VISITORS || slot == GalaxyMenu.MAP) {
+                continue; // they open another page
+            }
+            int at = slot;
+            String name = this.t.fromServer(() -> this.p(fresh).containerMenu.getSlot(at).getItem().getHoverName().getString());
+            check(!name.contains("bigger"), "the menu still has " + name);
+            fresh.clickMenu(slot);
+        }
         sleep(500);
-        check(this.t.fromServer(() -> p.radius) == Planet.RADII[0], "it grew for free");
+        this.t.onServer(() -> {
+            check(this.home(fresh) == p && p.radius == Planet.RADII[0] && !p.growing(), "it grew to " + p.radius);
+            check(this.items(fresh).equals(had), "it cost them something: " + this.items(fresh));
+            check(this.g.server.getCommands().getDispatcher().getRoot().getChild("galaxy").getChild("grow") == null, "/galaxy grow is still there");
+            this.p(fresh).closeContainer();
+            net.minecraft.nbt.CompoundTag big = p.save();
+            big.putInt("radius", Planet.RADII[2]);
+            big.putInt("from", Planet.RADII[1]);
+            Planet read = Planet.load(big);
+            check(read.radius == Planet.RADII[2] && !read.growing(), "a planet that was made bigger before doesn't keep its size");
+        });
+        this.t.leave(fresh);
+    }
+
+    private void grows() {
+        TestClient fresh = this.t.join("GalGrow");
+        this.in(fresh);
+        Planet first = this.t.fromServer(() -> this.home(fresh));
         // a tower on the rim, a cellar, a room out in space with them in it, and a mob where the ground will be
         int r = Planet.RADII[0];
-        BlockPos rim = new BlockPos(p.x() - r + 3, this.t.fromServer(() -> p.shape().top(-r + 3, 0)), p.z());
-        BlockPos out = new BlockPos(p.x() - r - 7, rim.getY() - 3, p.z());
+        BlockPos rim = new BlockPos(first.x() - r + 3, this.t.fromServer(() -> first.shape().top(-r + 3, 0)), first.z());
+        BlockPos out = new BlockPos(first.x() - r - 7, rim.getY() - 3, first.z());
         this.t.onServer(() -> {
             for (int y = 1; y < 6; y++) {
                 this.g.level().setBlockAndUpdate(rim.above(y), Blocks.GOLD_BLOCK.defaultBlockState());
@@ -464,16 +504,12 @@ public final class GalaxyTest {
             SubServers.teleportTo(this.p(fresh), this.g.level(), Vec3.atBottomCenterOf(out.above()), 0, 0);
         });
         // both a few blocks deep in what will be ground, however high the land is there
-        BlockPos mobIn = this.t.fromServer(() -> new BlockPos(p.x() - r - 8, p.shape(Planet.RADII[1]).top(-r - 8, 9) - 2, p.z() + 9));
-        BlockPos shipIn = this.t.fromServer(() -> new BlockPos(p.x() - r - 7, p.shape(Planet.RADII[1]).top(-r - 7, -12) - 3, p.z() - 12));
+        BlockPos mobIn = this.t.fromServer(() -> new BlockPos(first.x() - r - 8, first.shape(Planet.RADII[1]).top(-r - 8, 9) - 2, first.z() + 9));
+        BlockPos shipIn = this.t.fromServer(() -> new BlockPos(first.x() - r - 7, first.shape(Planet.RADII[1]).top(-r - 7, -12) - 3, first.z() - 12));
         Zombie floating = this.zombie(mobIn);
         this.t.onServer(() -> floating.setNoGravity(true));
         Rig ship = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.FIGHTER, Vec3.atBottomCenterOf(shipIn), 0, fresh.uuid(), null));
-        this.pay(fresh, p.growCost());
-        fresh.command("galaxy grow");
-        this.t.waitFor("it to grow", () -> p.radius == Planet.RADII[1]);
-        check(this.count(fresh, s -> true) == 0, "growing cost the wrong things: " + this.items(fresh));
-        check(this.t.fromServer(() -> !this.g.grow(this.p(fresh), p)), "it can grow twice at once");
+        Planet p = this.wasGrowing(first, Planet.RADII[1]);
         this.waitGrown(p);
         sleep(500);
         this.t.onServer(() -> {
@@ -497,87 +533,76 @@ public final class GalaxyTest {
             check(level.getBiome(new BlockPos(p.x() + p.radius - 2, rim.getY(), p.z())).is(p.type.biome), "the new land still has the biome of space");
         });
         this.checkBlocks(p);
-        // while a backup pauses saving, a save doesn't put the new land on the disk, so it doesn't count and the next size has to wait
-        this.pay(fresh, p.growCost());
+        // while a backup pauses saving, a save doesn't put the new land on the disk, so it doesn't count
         this.t.onServer(() -> {
             p.grownSaved = 0;
             this.g.level().noSave = true;
             try {
                 this.g.server.saveEverything(true, false, false);
                 check(p.grownSaved == 0, "land that isn't on the disk counts as saved during a backup");
-                check(!this.g.grow(this.p(fresh), p) && Cost.canPay(this.p(fresh), p.growCost()), "it can grow again during a backup, over land that isn't saved");
             } finally {
                 this.g.level().noSave = false;
             }
             this.g.server.saveEverything(true, false, false);
             check(p.grownSaved == Integer.MAX_VALUE, "the new land doesn't count as saved after the backup");
         });
-        // a restart in the middle of growing: what's done is left alone, the rest still comes
-        BlockPos dug = new BlockPos(p.x() + 82, this.t.fromServer(() -> p.shape(Planet.RADII[2]).top(82, 0)), p.z());
-        this.pay(fresh, p.growCost());
-        this.t.onServer(() -> {
-            check(this.g.grow(this.p(fresh), p), "it can't grow again");
-            p.grown = 0;
-        });
-        this.waitGrown(p);
-        this.t.onServer(() -> {
-            check(!this.g.level().getBlockState(dug).isAir(), "no new land at " + dug);
-            for (int y = 0; y < 5; y++) {
-                this.g.level().setBlockAndUpdate(dug.below(y), Blocks.AIR.defaultBlockState());
+        // a crash before the new land was saved: what's done is left alone. And a drill (close to them, or it stands still) that had run out of ore
+        // (the hole is at the very bottom: anywhere higher, the land below it would keep it open anyway)
+        BlockPos dug = this.t.fromServer(() -> {
+            BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos(p.x() + 71, GalaxyGenerator.LOW, p.z());
+            while (this.g.level().getBlockState(at).isAir() && at.getY() < GalaxyGenerator.HIGH) {
+                at.move(0, 1, 0);
             }
-            // as it's read back after a crash: it only knows what was sure to be saved
-            p.grownSaved = 0;
-            Planet again = Planet.load(p.save());
-            check(again.growing() && again.resumed && again.from == Planet.RADII[1] && again.radius == Planet.RADII[2], "a planet that's growing isn't saved right");
-            p.grown = 0;
-            p.resumed = true;
+            return at.immutable();
         });
-        this.waitGrown(p);
-        check(this.t.fromServer(() -> this.g.level().getBlockState(dug.below(2)).isAir()), "a hole they dug was filled in after the restart");
-        // the biggest there is, with a drill on it (close to them, or it stands still) that had run out of ore
-        this.pay(fresh, p.growCost());
         Rig drill = this.t.fromServer(() -> {
+            check(p.shape().at(71, dug.getY(), 0) != null, "no new land at " + dug);
+            for (int y = 0; y < 3; y++) {
+                this.g.level().setBlockAndUpdate(dug.above(y), Blocks.AIR.defaultBlockState());
+            }
             Rig d = Rig.place(this.g.level(), RigType.DRILL, Vec3.atBottomCenterOf(rim.offset(8, p.shape().top(-r + 11, 0) - rim.getY() + 1, 0)), 0, fresh.uuid(), null);
             d.ores = new java.util.ArrayList<>();
             d.nextScan = this.g.level().getGameTime() + 12000;
+            p.grown = 0;
+            p.grownSaved = 0;
+            Planet again = Planet.load(p.save());
+            check(again.growing() && again.from == Planet.RADII[0] && again.radius == Planet.RADII[1], "a planet that's growing isn't saved right");
             return d;
         });
-        this.t.onServer(() -> check(this.g.grow(this.p(fresh), p), "it can't get to the biggest size"));
         this.waitGrown(p);
-        check(this.t.fromServer(() -> p.nextSize() == 0 && !this.g.grow(this.p(fresh), p)), "it's bigger than the biggest");
+        check(this.t.fromServer(() -> this.g.level().getBlockState(dug).isAir() && this.g.level().getBlockState(dug.above(2)).isAir()), "a hole they dug was filled in after the restart");
         this.t.waitFor("the drill to find the new ore", () -> drill.ores != null && !drill.ores.isEmpty());
         this.t.onServer(drill::remove);
         this.checkBlocks(p);
         this.t.leave(fresh);
     }
 
-    /** One of the small balls of before 1.92.0 becomes the middle of a big planet: nothing on it moves, and it gets more ore. */
+    /** One of the small balls of before 1.92.0 was becoming the middle of a big planet: nothing on it moves, and it gets more ore. */
     private void oldGrows() {
         this.in(this.a);
-        Planet p = this.t.fromServer(() -> {
+        Planet ball = this.t.fromServer(() -> {
             Planet small = new Planet(9001, 11, 11, 4242L, PlanetType.FOREST, 41, 41, "Old Rock");
             this.g.add(small);
             small.owner = this.a.uuid();
             return small;
         });
-        Planet read = Planet.load(this.withoutNew(p.save()));
+        Planet read = Planet.load(this.withoutNew(ball.save()));
         check(read.old == 41 && read.radius == 41 && !read.growing() && read.shape() instanceof BallShape, "a planet saved by an older Solsmod isn't kept as it is");
-        this.t.onServer(() -> SubServers.teleportTo(this.p(this.a), this.g.level(), this.g.standOn(p), 0, 0));
+        this.t.onServer(() -> SubServers.teleportTo(this.p(this.a), this.g.level(), this.g.standOn(ball), 0, 0));
         this.ready(this.a);
-        BlockPos home = this.t.fromServer(p::spawn);
+        BlockPos home = this.t.fromServer(ball::spawn);
         Map<BlockPos, net.minecraft.world.level.block.state.BlockState> before = new java.util.HashMap<>();
         this.t.onServer(() -> {
             this.g.level().setBlockAndUpdate(home.above(3), Blocks.GOLD_BLOCK.defaultBlockState());
             this.g.level().setBlockAndUpdate(home.below(9), Blocks.AIR.defaultBlockState());
-            for (BlockPos pos : BlockPos.betweenClosed(p.x() - 42, 40, p.z() - 42, p.x() + 42, 150, p.z() + 42)) {
-                if (p.shape().covers(pos.getX() - p.x(), pos.getY(), pos.getZ() - p.z())) {
+            for (BlockPos pos : BlockPos.betweenClosed(ball.x() - 42, 40, ball.z() - 42, ball.x() + 42, 150, ball.z() + 42)) {
+                if (ball.shape().covers(pos.getX() - ball.x(), pos.getY(), pos.getZ() - ball.z())) {
                     before.put(pos.immutable(), this.g.level().getBlockState(pos));
                 }
             }
             this.p(this.a).getInventory().clearContent();
         });
-        this.a.command("galaxy grow"); // free, and the planet they stand on
-        this.t.waitFor("the small planet to grow", () -> p.radius == Planet.RADII[0]);
+        Planet p = this.wasGrowing(ball, Planet.RADII[0]);
         this.waitGrown(p);
         this.t.onServer(() -> {
             int ore = 0;
@@ -634,10 +659,7 @@ public final class GalaxyTest {
     private void givesUp() throws Exception {
         TestClient fresh = this.t.join("GalQuit");
         this.in(fresh, this.a);
-        Planet was = this.t.fromServer(() -> this.home(fresh));
-        this.pay(fresh, was.growCost());
-        fresh.command("galaxy grow");
-        this.t.waitFor("it to grow", () -> was.radius == Planet.RADII[1]);
+        Planet was = this.wasGrowing(this.t.fromServer(() -> this.home(fresh)), Planet.RADII[1]); // made bigger with an older Solsmod: it's the normal size again
         this.waitGrown(was);
         BlockPos top = this.t.fromServer(was::spawn);
         BlockPos rim = new BlockPos(was.x() + 70, 120, was.z());

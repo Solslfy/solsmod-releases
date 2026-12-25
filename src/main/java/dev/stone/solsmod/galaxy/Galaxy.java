@@ -496,7 +496,7 @@ public final class Galaxy {
         SubServers.savePlayer(p); // right away too: a crash would lose these things, or bring back what they had before starting over
         title(p, "Planet " + planet.name, "It's yours, but it won't last forever", ChatFormatting.GREEN);
         say(p, "This is " + planet.name + ", your own planet. The house next to you is yours too: there's a bed, a furnace and a chest with things to start with.", ChatFormatting.GREEN);
-        say(p, "Its ore is all there is: once it runs out, make the planet bigger or take someone else's.", ChatFormatting.GREEN);
+        say(p, "Its ore is all there is: once it runs out, take someone else's planet.", ChatFormatting.GREEN);
         say(p, "Type /galaxy (or right-click the Galaxy Guide) to advance your civilization, build machines and ships, and see every planet.", ChatFormatting.YELLOW);
         if (this.protection > 0) {
             say(p, "A shield keeps everyone else away for your first " + minutes(c.shield) + " of playing here.", ChatFormatting.GRAY);
@@ -1009,51 +1009,7 @@ public final class Galaxy {
         }
     }
 
-    // ------------------------------------------------------------------ growing a planet
-
-    /** Someone still lives on one of the small planets of before 1.92.0: once after they come in, they hear that it can be bigger. */
-    private void tellBigger(ServerPlayer p, Civ c) {
-        c.toldBigger = true;
-        Planet home = this.home(c);
-        if (home != null && home.radius == home.old) {
-            say(p, "Planets are much bigger now, with more ore closer to the surface. Make " + home.name + " bigger for free: /galaxy grow. Everything you built stays where it is.", ChatFormatting.GOLD);
-        }
-    }
-
-    /** Makes this planet of theirs a size bigger, or says why not. */
-    boolean grow(ServerPlayer p, Planet planet) {
-        int size = planet.nextSize();
-        String no = planet.destroyed || !p.getUUID().equals(planet.owner) ? "That isn't your planet"
-            : planet.growing() ? planet.name + " is still growing" : size == 0 ? planet.name + " is as big as a planet gets"
-            : this.invasionOf(planet) != null ? planet.name + " is under attack: that comes first" : null;
-        if (no != null) {
-            say(p, no, ChatFormatting.RED);
-            return false;
-        }
-        boolean unsaved = planet.grownSaved != Integer.MAX_VALUE;
-        if (unsaved && this.level().noSave) {
-            say(p, "The world is being backed up. Try again in a minute", ChatFormatting.RED);
-            return false;
-        }
-        List<Cost> cost = planet.growCost();
-        if (!Cost.pay(p, cost)) {
-            say(p, "You still need " + Cost.missing(p, cost) + " to make " + planet.name + " bigger", ChatFormatting.RED);
-            return false;
-        }
-        if (unsaved) {
-            // the land of the last time isn't on the disk yet: a crash now would leave a hole, because this time starts from there
-            this.level().getChunkSource().save(true);
-            this.worldSaved(false);
-        }
-        planet.grow(size);
-        this.changed();
-        // both right away, as with an age: a crash in between would give back what it cost, or take the size away again
-        this.save(true);
-        SubServers.savePlayer(p);
-        say(p, planet.name + " is growing to " + size * 2 + " blocks wide. New land comes up around and below it for about a minute.", ChatFormatting.GREEN);
-        this.level().playSound(null, p.blockPosition(), SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 1.0F, 0.6F);
-        return true;
-    }
+    // ------------------------------------------------------------------ finishing a planet that was growing when growing was taken out (1.93.1)
 
     /** Adds the new land to the chunks there are already, for a few milliseconds each tick. */
     private void growMore(Planet planet) {
@@ -1118,8 +1074,8 @@ public final class Galaxy {
             BlockPos pos = new BlockPos(x, y, z);
             BlockState was = chunk.getBlockState(pos);
             if (!planet.before.covers(rx, y, rz)) {
-                if (planet.resumed && was == now) {
-                    return; // this column was done before the restart, and they may have dug here since
+                if (was == now) {
+                    return; // this column was done before the last restart, and they may have dug here since
                 }
                 if (!was.isAir()) {
                     built.add(pos);
@@ -1324,9 +1280,6 @@ public final class Galaxy {
         }
         Vec3 at = p.position();
         Planet here = this.planetAt(at);
-        if (!c.toldBigger && now % 100 == 0) {
-            this.tellBigger(p, c);
-        }
         if (c.shield > 0 && !p.isSpectator()) {
             c.shield--;
             if (c.shield == 0) {

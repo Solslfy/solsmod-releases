@@ -23,7 +23,7 @@ import net.minecraft.world.level.levelgen.synth.SimplexNoise;
 /**
  * A big planet: gently rolling land on top, a round belly of rock below, most of its ore close under the grass and a
  * little house to start in. Everything is made for the biggest size there is, and a smaller planet shows less of it. So
- * a planet that grows only gets new land around and below what's there: nothing people built on ever moves.
+ * a planet that was made bigger (before 1.93.1) only got new land around and below what was there.
  */
 final class IslandShape extends PlanetShape {
     /** Ore veins on the biggest planet, about how many blocks each has, and how deep below the ground they are. This is all there'll ever be. */

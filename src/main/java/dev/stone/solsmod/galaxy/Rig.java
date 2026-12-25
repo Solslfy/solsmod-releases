@@ -758,7 +758,7 @@ final class Rig {
 
     // ------------------------------------------------------------------ machines
 
-    /** The planet has grown: a drill that found nothing any more looks again right away. */
+    /** The planet got new land: a drill that found nothing any more looks again right away. */
     void newOre() {
         this.ores = null;
     }
@@ -777,7 +777,7 @@ final class Rig {
         ServerLevel level = this.level();
         BlockPos base = BlockPos.containing(this.position());
         if (this.ores == null || this.ores.isEmpty() && level.getGameTime() >= this.nextScan) {
-            this.nextScan = level.getGameTime() + 12000; // it found everything there is: new ore only comes when the planet grows (newOre)
+            this.nextScan = level.getGameTime() + 12000; // it found everything there is: new ore only comes with new land (newOre)
             this.ores = new ArrayList<>();
             for (BlockPos pos : BlockPos.betweenClosed(base.offset(-reach, -110, -reach), base.offset(reach, 0, reach))) {
                 if (pos.getY() >= level.getMinY() && level.isLoaded(pos) && isOre(level.getBlockState(pos))) {

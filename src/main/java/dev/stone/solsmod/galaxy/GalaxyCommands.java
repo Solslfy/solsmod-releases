@@ -41,7 +41,6 @@ public final class GalaxyCommands {
                 GalaxyMenu.open(p, g, GalaxyMenu.Page.MOD);
                 return 1;
             })))
-            .then(Commands.literal("grow").executes(c -> here(c, (p, g, civ) -> g.grow(p, theirs(p, g, civ)) ? 1 : 0)))
             .then(Commands.literal("open")
                 .then(Commands.literal("on").executes(c -> here(c, (p, g, civ) -> open(p, g, civ, true))))
                 .then(Commands.literal("off").executes(c -> here(c, (p, g, civ) -> open(p, g, civ, false)))))
@@ -211,12 +210,6 @@ public final class GalaxyCommands {
         g.changed();
         Galaxy.say(p, open ? "Everyone can visit your planets now. While your shield is up they can't break, build or hurt anything there" : "Only the visitors you chose can visit your planets now", open ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
         return 1;
-    }
-
-    /** The planet of theirs they're on, or else their home. */
-    static Planet theirs(ServerPlayer p, Galaxy g, Civ civ) {
-        Planet here = g.planetAt(p.position());
-        return here != null && civ.id.equals(here.owner) ? here : g.home(civ);
     }
 
     private static int rename(ServerPlayer p, Galaxy g, Civ civ, String name) {
