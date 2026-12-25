@@ -27,6 +27,8 @@ final class Planet {
     volatile int radius;
     /** How big it was made before 1.92.0, when planets were small balls, or 0. That part keeps its shape for good. */
     final int old;
+    /** Which starter house it has: 0 the plain one of before 1.97.1, 1 the cottage. Saved, so a house that's there is never changed. */
+    int house = 1;
     /** How big it was before it was made bigger, and how many of its chunks have the new land so far (it goes on after a restart). */
     int from;
     int grown = Integer.MAX_VALUE;
@@ -165,6 +167,7 @@ final class Planet {
         t.putString("type", this.type.name());
         t.putInt("radius", this.radius);
         t.putInt("old", this.old);
+        t.putInt("house", this.house);
         t.putInt("from", this.from);
         t.putInt("grown", this.grownSaved);
         if (this.generator != null) {
@@ -184,6 +187,7 @@ final class Planet {
         int radius = Math.clamp(t.getIntOr("radius", RADII[0]), 20, RADII[RADII.length - 1]);
         Planet p = new Planet(t.getIntOr("id", 0), t.getIntOr("cx", 0), t.getIntOr("cz", 0), t.getLongOr("seed", 0L),
             PlanetType.byName(t.getStringOr("type", "")), radius, t.getIntOr("old", radius), t.getStringOr("name", "?")); // saved without "old": from before 1.92.0
+        p.house = t.getIntOr("house", 0); // saved without it: the plain house is what's built there
         p.from = t.getIntOr("from", radius);
         p.grown = t.getIntOr("grown", Integer.MAX_VALUE);
         p.grownSaved = p.grown;

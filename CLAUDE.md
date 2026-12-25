@@ -87,6 +87,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `ENTITY_LOAD`/`ENTITY_UNLOAD` (it crashes the server while a chunk unloads): schedule it. Anything shot from a rig must
   pass that rig to `Arms.shoot`, or it hits its own box. A planet's shape comes only from its seed and size (`PlanetShape`):
   changing that code changes the planets of galaxies that already exist, in the chunks nobody has seen yet.
+  The one other thing is `Planet.house` (saved): planets from before 1.97.1 keep the plain starter house, new ones get the cottage.
   `IslandShape` is every planet since 1.92.0. It's worked out for the biggest size, and a smaller planet shows less of it.
   Planets can't be made bigger (`/galaxy grow` was taken out in 1.93.1, so nobody
   gets endless land and ore), but the ones that were keep their size, so keep every size in `Planet.RADII`. `Galaxy.growMore`
