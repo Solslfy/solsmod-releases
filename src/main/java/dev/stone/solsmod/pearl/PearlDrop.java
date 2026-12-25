@@ -450,11 +450,17 @@ public final class PearlDrop {
         int z = (int) Math.floorDiv(sz, spots.size());
         if (underRoof(level, block.getY())) {
             // (the middle itself can be lava or another cave, and those whose own spot is like that go towards here)
-            List<BlockPos> floors = spots.stream()
+            List<Long> near = spots.stream()
                 .sorted(java.util.Comparator.comparingDouble(s -> Math.hypot(SpawnMap.x(s) - x, SpawnMap.z(s) - z))).limit(200)
-                .filter(s -> level.getChunkSource().getChunkNow(SpawnMap.x(s) >> 4, SpawnMap.z(s) >> 4) != null)
-                .map(s -> new BlockPos(SpawnMap.x(s), floorNear(level, SpawnMap.x(s), SpawnMap.z(s), block.getY(), level.getHeight()), SpawnMap.z(s)))
+                .filter(s -> level.getChunkSource().getChunkNow(SpawnMap.x(s) >> 4, SpawnMap.z(s) >> 4) != null).toList();
+            List<BlockPos> floors = near.stream()
+                .map(s -> new BlockPos(SpawnMap.x(s), openFloor(level, SpawnMap.x(s), SpawnMap.z(s), block.getY(), level.getHeight()), SpawnMap.z(s)))
                 .filter(at -> at.getY() != NO_FLOOR).toList();
+            if (floors.isEmpty()) { // none in the block's own cave
+                floors = near.stream()
+                    .map(s -> new BlockPos(SpawnMap.x(s), floorNear(level, SpawnMap.x(s), SpawnMap.z(s), block.getY(), level.getHeight()), SpawnMap.z(s)))
+                    .filter(at -> at.getY() != NO_FLOOR).toList();
+            }
             if (floors.isEmpty()) {
                 return new BlockPos(x, block.getY() - 1, z);
             }
@@ -665,8 +671,38 @@ public final class PearlDrop {
         if (!underRoof(level, near)) {
             return top;
         }
-        int floor = floorNear(level, x, z, near, level.getHeight());
+        int floor = openFloor(level, x, z, near, FLOOR_REACH[0]);
+        if (floor == NO_FLOOR) {
+            floor = floorNear(level, x, z, near, level.getHeight());
+        }
         return floor == NO_FLOOR ? top : floor;
+    }
+
+    /**
+     * The floor in this same cave: straight down from this height with nothing in between, or on top of the rock when this height is
+     * inside it. NO_FLOOR when that's further than this, or over lava: a floor right below the lava is another cave.
+     */
+    static int openFloor(ServerLevel level, int x, int z, int near, int reach) {
+        int top = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        boolean up = isSolid(level, x, near, z);
+        for (int d = 0; d <= reach; d++) {
+            int y = up ? near + d : near - d;
+            if (y >= top || y <= level.getMinY()) {
+                return NO_FLOOR;
+            }
+            if (isFloor(level, x, y, z)) {
+                return y;
+            }
+            if (isSolid(level, x, y, z) != up || !level.getFluidState(new BlockPos(x, y, z)).isEmpty()) {
+                return NO_FLOOR;
+            }
+        }
+        return NO_FLOOR;
+    }
+
+    private static boolean isSolid(ServerLevel level, int x, int y, int z) {
+        BlockPos at = new BlockPos(x, y, z);
+        return !level.getBlockState(at).getCollisionShape(level, at).isEmpty();
     }
 
     /** The floor under the roof that's nearest to this height, at most this far up or down, or NO_FLOOR. */
@@ -705,7 +741,8 @@ public final class PearlDrop {
                 if (level.getChunkSource().getChunkNow((int) Math.floor(px) >> 4, (int) Math.floor(pz) >> 4) == null) {
                     break;
                 }
-                int floor = floorNear(level, (int) Math.floor(px), (int) Math.floor(pz), middle.near(), reach);
+                int floor = reach == FLOOR_REACH[0] ? openFloor(level, (int) Math.floor(px), (int) Math.floor(pz), middle.near(), reach)
+                    : floorNear(level, (int) Math.floor(px), (int) Math.floor(pz), middle.near(), reach);
                 if (floor != NO_FLOOR) {
                     return new Vec3(px, floor, pz);
                 }

@@ -497,11 +497,16 @@ final class PearlDropTest {
             String in = "execute in minecraft:the_nether run ";
             this.t.command(in + "forceload add -16 -16 32 32");
             this.t.waitFor("the nether's chunks", () -> BlockPos.betweenClosedStream(-1, 60, -1, 1, 60, 1).allMatch(c -> nether.isPositionEntityTicking(c.multiply(16).atY(60))));
-            this.t.command(in + "fill -7 58 -7 23 59 23 minecraft:stone");
-            // over lava they land beside it
+            // a floor with a strip of lava in it and a lake of lava around it, in a cave: over lava they land beside it
+            this.t.command(in + "fill -16 58 -16 32 58 32 minecraft:stone");
+            // (with another cave right below it)
+            this.t.command(in + "fill -16 54 -16 32 57 32 minecraft:air");
+            this.t.command(in + "fill -16 53 -16 32 53 32 minecraft:stone");
+            this.t.command(in + "fill -16 71 -16 32 71 32 minecraft:stone");
+            this.t.command(in + "fill -16 60 -16 32 70 32 minecraft:air");
+            this.t.command(in + "fill -16 59 -16 32 59 32 minecraft:lava");
+            this.t.command(in + "fill 0 59 0 16 59 16 minecraft:stone");
             this.t.command(in + "fill 11 59 4 12 59 12 minecraft:lava");
-            this.t.command(in + "fill -7 60 -7 23 70 23 minecraft:air");
-            this.t.command(in + "fill -7 71 -7 23 71 23 minecraft:stone");
             List<Vec3> came = new ArrayList<>();
             ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
                 if (e instanceof Mannequin && level == nether) {
@@ -518,23 +523,47 @@ final class PearlDropTest {
                 return found;
             };
             try {
-                // (out of a portal they fly anywhere near it, also into the lava)
-                for (boolean portals : new boolean[]{false, true}) {
+                // (portals open somewhere else each time, so that's done a few times, also with a wall behind the lava that stops who flies over it, and a low ceiling)
+                for (int round = 0; round < 10; round++) {
+                    boolean portals = round > 0;
                     this.portal = portals;
+                    this.t.onServer(came::clear);
+                    this.t.command(in + "fill -16 60 -16 32 64 32 minecraft:air");
+                    this.t.command(in + "fill -16 65 -16 32 70 32 minecraft:" + (round >= 7 ? "stone" : "air"));
+                    if (round > 3 && round < 7) {
+                        this.t.command(in + "fill 13 60 -16 13 70 32 minecraft:stone");
+                    }
                     this.t.onServer(() -> place(nether, block, 20, List.of()));
                     power(nether, block.east(), true);
                     this.t.waitFor("all 20 NPCs to come", () -> npcs.get().size() == 20);
                     sleep(portals ? 4000 : 500);
-                    List<Double> off = this.t.fromServer(() -> npcs.get().stream().map(Entity::getY).filter(y -> y < (portals ? 58.9 : 59.9) || y > 62.5).toList());
-                    check(off.isEmpty(), (portals ? "portal drop: " : "") + "they should stand on the floor around the block (y 60), not at " + off + ", they came at " + came);
+                    List<Vec3> off = this.t.fromServer(() -> npcs.get().stream().map(Entity::position).filter(v -> v.y < 59.9 || v.y > 62.5).toList());
+                    int alive = this.t.fromServer(() -> npcs.get().size());
+                    check(alive == 20, "round " + round + ": only " + alive + " of 20 NPCs are alive, they came at " + came);
+                    check(off.isEmpty(), "round " + round + (portals ? " (portal drop)" : "") + ": they should stand on the floor around the block (y 60), not at " + off + ", they came at " + came);
                     this.t.onServer(() -> {
                         npcs.get().forEach(Entity::discard);
                         nether.setBlockAndUpdate(block.east(), Blocks.AIR.defaultBlockState());
                         nether.setBlockAndUpdate(block, Blocks.AIR.defaultBlockState());
                     });
                 }
+                // a block in a low ceiling: they come out below it
+                BlockPos ceiling = block.atY(64);
+                this.t.command(in + "fill -16 64 -16 32 70 32 minecraft:stone");
+                this.t.onServer(() -> place(nether, ceiling, 8, List.of()));
+                power(nether, ceiling.west(), true);
+                this.t.waitFor("the 8 NPCs under the ceiling to come", () -> npcs.get().size() == 8);
+                sleep(4000);
+                List<Vec3> under = this.t.fromServer(() -> npcs.get().stream().map(Entity::position).toList());
+                check(under.size() == 8 && under.stream().allMatch(v -> v.y > 59.9 && v.y < 60.1), "under a low ceiling they should stand on the floor (y 60), not at " + under);
+                this.t.onServer(() -> {
+                    npcs.get().forEach(Entity::discard);
+                    nether.setBlockAndUpdate(ceiling, Blocks.AIR.defaultBlockState());
+                });
+                this.t.command(in + "fill -16 60 -16 32 70 32 minecraft:air");
                 // spots around lava, with their middle over it (and one spot too)
                 this.portal = false;
+                this.t.command(in + "fill 13 60 -16 13 70 32 minecraft:air");
                 List<Long> spots = List.of(SpawnMap.pack(9, 8), SpawnMap.pack(14, 8), SpawnMap.pack(11, 2), SpawnMap.pack(12, 14), SpawnMap.pack(11, 8));
                 this.t.onServer(() -> place(nether, block, 5, spots));
                 power(nether, block.west(), true);

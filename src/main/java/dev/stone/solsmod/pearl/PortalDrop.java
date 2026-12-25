@@ -29,12 +29,14 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -58,6 +60,12 @@ public final class PortalDrop {
     private static final int UNDER_ROOF = 6;
     private static final int MAX_PORTALS = 30;
     private static final int MIN_FLIGHT = 18;
+    /** Under a roof: how many throws are tried to find one that comes down on a floor. */
+    private static final int THROWS = 16;
+    /** Under a roof: how far from lava that's aimed at there's looked for ground. */
+    private static final int SHORE = 32;
+    /** Ticks after which a flight that hasn't come down counts as one that doesn't. */
+    private static final int LONGEST = 100;
     private static final int MAX_FLIGHT = 70;
     private static final int VANISH_AFTER = 10; // ticks after the last one comes out (half a second)
     private static final int OPEN_DELAY = 40; // ticks a portal swirls after opening before the first one comes out
@@ -101,8 +109,9 @@ public final class PortalDrop {
     }
 
     /** Sends the players, then this drop's NPCs, out of portals. */
-    static void start(ServerLevel level, BlockPos target, List<PearlDrop.Target> players, BigDrop.Slots slots,
+    static void start(ServerLevel level, BlockPos aimed, List<PearlDrop.Target> players, BigDrop.Slots slots,
                       String blockTag, String owner, boolean fresh, long drop, List<Long> picked) {
+        BlockPos target = PearlDrop.underRoof(level, aimed.getY() + 1) ? onGround(level, aimed) : aimed;
         int total = players.size() + slots.size();
         int n = Math.max(1, Math.min(MAX_PORTALS, (total + PER_PORTAL - 1) / PER_PORTAL));
         RandomSource rnd = level.getRandom();
@@ -128,8 +137,9 @@ public final class PortalDrop {
                 }
             }
             if (ok) {
-                int y = PearlDrop.ground(level, x, z, target.getY() + 1);
-                if (PearlDrop.underRoof(level, target.getY() + 1) && Math.abs(y - target.getY() - 1) > UNDER_ROOF) {
+                int y = PearlDrop.underRoof(level, target.getY() + 1) ? PearlDrop.openFloor(level, x, z, target.getY() + 1, UNDER_ROOF)
+                    : PearlDrop.ground(level, x, z, target.getY() + 1);
+                if (y == PearlDrop.NO_FLOOR) {
                     continue; // over lava or in rock: that's the roof, or another cave
                 }
                 // (in a cave they stay under its ceiling)
@@ -149,7 +159,7 @@ public final class PortalDrop {
             run.plans.get(i % run.plans.size()).queue.add(i);
         }
         run.fallback = target.above(3);
-        run.near = target.getY() + 1;
+        run.middle = new BigDrop.Middle(target.getX() + 0.5, target.getZ() + 0.5, target.getY() + 1);
         if (!picked.isEmpty()) {
             // spawn map: everyone flies out of the portal to their own picked block
             List<Long> order = new ArrayList<>(picked);
@@ -164,6 +174,33 @@ public final class PortalDrop {
         }
         dev.stone.solsmod.SolsMod.LOGGER.info("Portal drop: {} portals for {} NPCs/players", run.plans.size(), total);
         RUNS.add(run);
+    }
+
+    /** Under a roof: what's aimed at, or the ground nearest to it when that's lava, a wall or the ceiling. */
+    private static BlockPos onGround(ServerLevel level, BlockPos aimed) {
+        int x = aimed.getX();
+        int z = aimed.getZ();
+        int near = aimed.getY() + 1;
+        if (PearlDrop.openFloor(level, x, z, near, UNDER_ROOF) != PearlDrop.NO_FLOOR) {
+            return aimed;
+        }
+        if (!level.getBlockState(aimed.above()).getCollisionShape(level, aimed.above()).isEmpty()) {
+            int below = PearlDrop.floorNear(level, x, z, near, UNDER_ROOF); // a ceiling or a wall
+            if (below != PearlDrop.NO_FLOOR) {
+                return new BlockPos(x, below - 1, z);
+            }
+        }
+        for (int i = 1; i <= SHORE * SHORE; i++) { // a sunflower outwards: about one try per 3 blocks
+            double far = Math.sqrt(i);
+            BlockPos at = BlockPos.containing(x + 0.5 + Math.cos(i * 2.399963) * far, near, z + 0.5 + Math.sin(i * 2.399963) * far);
+            if (level.getChunkSource().getChunkNow(at.getX() >> 4, at.getZ() >> 4) != null) {
+                int floor = PearlDrop.openFloor(level, at.getX(), at.getZ(), near, UNDER_ROOF);
+                if (floor != PearlDrop.NO_FLOOR) {
+                    return at.atY(floor - 1);
+                }
+            }
+        }
+        return aimed;
     }
 
     /** Under a roof: a picked block over lava or in rock becomes the nearest one towards the middle with a floor. */
@@ -236,7 +273,8 @@ public final class PortalDrop {
             return;
         }
         Long goal = flight.goal;
-        Vec3 at = landing(flight.level, goal != null ? SpawnMap.x(goal) + 0.5 : player.getX(), goal != null ? SpawnMap.z(goal) + 0.5 : player.getZ(), player.getBlockY());
+        Vec3 at = landing(flight.level, goal != null ? SpawnMap.x(goal) + 0.5 : player.getX(), goal != null ? SpawnMap.z(goal) + 0.5 : player.getZ(),
+            goal != null ? flight.height : player.getBlockY());
         player.teleportTo(at.x, at.y, at.z);
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
@@ -249,7 +287,7 @@ public final class PortalDrop {
         return ground != null ? ground : PearlDrop.underRoof(level, near) ? new Vec3(x, near, z) : new Vec3(x, SpawnMap.height(level, (int) Math.floor(x), (int) Math.floor(z)), z);
     }
 
-    private record Flight(ServerLevel level, String blockTag, Long goal, long since) {
+    private record Flight(ServerLevel level, String blockTag, Long goal, int height, long since) {
     }
 
     private static void tick(MinecraftServer server) {
@@ -337,12 +375,27 @@ public final class PortalDrop {
         final Vec3 center;
         final Axis axis;
         final ArrayDeque<Integer> queue = new ArrayDeque<>();
+        /** Under a roof: no throw from here came down on a floor. */
+        boolean hemmedIn;
         int wait = OPEN_DELAY; // swirls for a moment after opening before anyone comes out
 
         Portal(Vec3 center, Axis axis) {
             this.center = center;
             this.axis = axis;
         }
+
+        /** Which side of the portal that is on: 1, -1, or 0 for in it. */
+        double outTo(Vec3 at) {
+            return Math.signum(this.axis == Axis.X ? at.z - this.center.z : at.x - this.center.x);
+        }
+
+        /** The place this far along the portal and this far out of it, from its middle. */
+        Vec3 beside(double across, double out) {
+            return this.axis == Axis.X ? this.center.add(across, 0.0, out) : this.center.add(out, 0.0, across);
+        }
+    }
+
+    private record Launch(Vec3 pos, Vec3 vel) {
     }
 
     private static final class Run {
@@ -358,8 +411,7 @@ public final class PortalDrop {
         /** Where each one should land (spawn map), or nothing. */
         final Map<Integer, Long> dest = new HashMap<>();
         BlockPos fallback;
-        /** The height it was aimed at (see PearlDrop.ground). */
-        int near;
+        BigDrop.Middle middle;
         /** Spawn map: ticks everyone spends in the air, so they all land on the same tick. */
         int flight = MIN_FLIGHT;
         int age;
@@ -391,17 +443,12 @@ public final class PortalDrop {
 
         /** Opens a planned portal (with a sound and a burst); if it can't be built there, its people go elsewhere. */
         void open(Plan plan) {
-            Portal p = this.build(plan.spot, plan.axis);
-            if (p == null) {
-                p = this.build(plan.spot, plan.axis == Axis.X ? Axis.Z : Axis.X);
-            }
+            Portal p = this.buildEither(plan.spot, plan.axis);
             if (p != null) {
-                p.queue.addAll(plan.queue);
-                this.portals.add(p);
-                this.level.sendParticles(ParticleTypes.REVERSE_PORTAL, p.center.x, p.center.y, p.center.z, 60, 0.8, 1.4, 0.8, 0.1);
+                this.opened(p, plan);
                 return;
             }
-            // blocked: hand the people to a portal that's still coming, else one that's open, else one at the aim point
+            // blocked: hand the people to a portal that's still coming, else one that's open, else one near there
             for (Plan other : this.plans) {
                 if (!other.done) {
                     other.queue.addAll(plan.queue);
@@ -412,12 +459,30 @@ public final class PortalDrop {
                 this.portals.get(0).queue.addAll(plan.queue);
                 return;
             }
-            if (this.fallback != null && !this.fallback.equals(plan.spot)) {
-                Plan last = new Plan(this.fallback, Axis.X, 0);
-                last.queue.addAll(plan.queue);
-                this.fallback = null;
-                this.open(last);
+            for (int i = 1; i <= 60 && p == null; i++) { // a sunflower outwards, up to about 12 blocks
+                double far = 1.5 * Math.sqrt(i);
+                int x = plan.spot.getX() + (int) Math.round(Math.cos(i * 2.399963) * far);
+                int z = plan.spot.getZ() + (int) Math.round(Math.sin(i * 2.399963) * far);
+                int y = PearlDrop.underRoof(this.level, this.middle.near()) ? PearlDrop.openFloor(this.level, x, z, this.middle.near(), UNDER_ROOF)
+                    : PearlDrop.ground(this.level, x, z, this.middle.near());
+                p = y == PearlDrop.NO_FLOOR ? null : this.buildEither(new BlockPos(x, y, z), plan.axis);
             }
+            if (p == null) {
+                p = this.buildEither(this.fallback, plan.axis);
+            }
+            // no room for a portal anywhere: they come without one rather than not at all
+            this.opened(p != null ? p : new Portal(Vec3.atBottomCenterOf(plan.spot).add(0.0, 2.5, 0.0), plan.axis), plan);
+        }
+
+        private void opened(Portal p, Plan plan) {
+            p.queue.addAll(plan.queue);
+            this.portals.add(p);
+            this.level.sendParticles(ParticleTypes.REVERSE_PORTAL, p.center.x, p.center.y, p.center.z, 60, 0.8, 1.4, 0.8, 0.1);
+        }
+
+        private Portal buildEither(BlockPos spot, Axis axis) {
+            Portal p = this.build(spot, axis);
+            return p != null ? p : this.build(spot, axis == Axis.X ? Axis.Z : Axis.X);
         }
 
         /** A 4x5 obsidian frame standing on the ground at s, or null if something there can't be replaced. */
@@ -480,21 +545,34 @@ public final class PortalDrop {
 
         /** Sends out the one with this number: the players come first, then the NPCs. */
         void spit(Portal p, int who) {
-            RandomSource rnd = this.level.getRandom();
-            double side = rnd.nextBoolean() ? 1.0 : -1.0;
-            double across = (rnd.nextDouble() - 0.5) * 1.2;
-            double y = p.center.y; // same height and lift for everyone, so they land together
-            double out = 1.3 * side; // start just outside the portal plane so nobody gets pulled through it
-            double speedOut = (0.55 + rnd.nextDouble() * 0.4) * side;
-            double speedAcross = (rnd.nextDouble() - 0.5) * 0.4;
-            double up = 0.7;
-            Vec3 pos = p.axis == Axis.X ? new Vec3(p.center.x + across, y, p.center.z + out) : new Vec3(p.center.x + out, y, p.center.z + across);
-            Vec3 vel = p.axis == Axis.X ? new Vec3(speedAcross, up, speedOut) : new Vec3(speedOut, up, speedAcross);
-            Long goal = this.dest.get(who);
-            if (goal != null) {
-                vel = arcTo(this.level, pos, goal, this.flight, this.near);
+            Launch launch = this.throwFrom(p);
+            Long dest = this.dest.get(who);
+            Long goal = dest;
+            int height = this.middle.near();
+            if (dest != null) {
+                launch = new Launch(launch.pos, arcTo(launch.pos, standingOn(this.level, dest, height), this.flight));
+            } else if (PearlDrop.underRoof(this.level, height)) {
+                // there can be lava, a wall or a low ceiling right beside the portal
+                Vec3 floor = null;
+                int tries = p.hemmedIn ? 1 : THROWS;
+                for (int i = 0; i < tries && floor == null; i++) {
+                    launch = i == 0 ? launch : this.throwFrom(p);
+                    floor = this.comesDown(p, launch, i < THROWS / 2);
+                }
+                if (floor == null) {
+                    p.hemmedIn = true;
+                    floor = this.nearestFloor(p);
+                    if (floor != null) {
+                        launch = this.hopTo(p, floor);
+                    }
+                }
+                if (floor != null) {
+                    goal = SpawnMap.pack((int) Math.floor(floor.x), (int) Math.floor(floor.z));
+                    height = (int) Math.floor(floor.y + 0.5);
+                }
             }
-            final Long dest = goal;
+            Vec3 pos = launch.pos;
+            Vec3 vel = launch.vel;
             float yaw = (float) (Math.toDegrees(Math.atan2(-vel.x, vel.z)));
             Entity launched = null;
             int index = who - this.players.size();
@@ -516,7 +594,7 @@ public final class PortalDrop {
                 member.teleport(new TeleportTransition(this.level, pos, Vec3.ZERO, yaw, 0.0F, Set.of(), TeleportTransition.DO_NOTHING));
                 member.resetFallDistance();
                 launched = member;
-                FLYERS.put(member.getUUID(), new Flight(this.level, this.blockTag, goal, this.level.getGameTime()));
+                FLYERS.put(member.getUUID(), new Flight(this.level, this.blockTag, goal, height, this.level.getGameTime()));
             }
             if (launched != null) {
                 // no fall damage from the launch (or from landing on a frame that then vanishes)
@@ -528,26 +606,144 @@ public final class PortalDrop {
             }
         }
 
-        /** The launch speed that lands a falling living entity (gravity 0.08, air drag) on that block after that many ticks. */
-        static Vec3 arcTo(ServerLevel level, Vec3 from, long spot, int ticks, int near) {
+        /** Any way out of this portal: the same height and lift for everyone, so they land together. */
+        private Launch throwFrom(Portal p) {
+            RandomSource rnd = this.level.getRandom();
+            double side = rnd.nextBoolean() ? 1.0 : -1.0;
+            double across = (rnd.nextDouble() - 0.5) * 1.2;
+            Vec3 pos = this.start(p, across, side);
+            if (p.outTo(pos) != side) {
+                side = -side; // there's a wall on that side
+            }
+            double speedOut = (0.55 + rnd.nextDouble() * 0.4) * side;
+            double speedAcross = (rnd.nextDouble() - 0.5) * 0.4;
+            double up = 0.7;
+            return new Launch(pos, p.axis == Axis.X ? new Vec3(speedAcross, up, speedOut) : new Vec3(speedOut, up, speedAcross));
+        }
+
+        /**
+         * Just outside the portal plane so nobody gets pulled through it: on this side, or the other one when there's a wall there
+         * (or in the portal, with a wall on both sides).
+         */
+        private Vec3 start(Portal p, double across, double side) {
+            for (double out : new double[]{1.3 * side, -1.3 * side}) {
+                Vec3 at = p.beside(across, out);
+                if (this.level.noCollision(EntityTypes.PLAYER.getDimensions().makeBoundingBox(at))) {
+                    return at;
+                }
+            }
+            return p.beside(across, 0.0);
+        }
+
+        /**
+         * Where this throw comes down, worked out as it will really fly, or null when that isn't on a floor (or, with room, when
+         * there's lava or a hole right beside it).
+         */
+        private Vec3 comesDown(Portal p, Launch launch, boolean room) {
+            Vec3 at = launch.pos;
+            Vec3 speed = launch.vel;
+            boolean down = false;
+            AABB box = EntityTypes.PLAYER.getDimensions().makeBoundingBox(at);
+            for (int t = 0; t < LONGEST; t++) {
+                Vec3 step = Entity.collideBoundingBox((Entity) null, speed, box, this.level, List.of());
+                box = box.move(step);
+                at = at.add(step);
+                if (!this.level.getFluidState(BlockPos.containing(at)).isEmpty() || at.y < p.center.y - 3.0 - UNDER_ROOF) {
+                    return null;
+                }
+                double slows = down ? 0.546 : 0.91; // on the ground they slide on for a bit
+                down = speed.y < 0.0 && step.y > speed.y + 1.0E-5;
+                speed = new Vec3(step.x == speed.x ? speed.x * slows : 0.0, ((step.y == speed.y ? speed.y : 0.0) - 0.08) * 0.98, step.z == speed.z ? speed.z * slows : 0.0);
+                if (down && speed.horizontalDistance() < 0.01) {
+                    return this.holds(at, room) ? at : null;
+                }
+            }
+            return null;
+        }
+
+        /** Whether somebody who came down here stays there. A portal's own blocks don't count: they vanish, and there can be lava under them. */
+        private boolean holds(Vec3 at, boolean room) {
+            BlockPos feet = BlockPos.containing(at.x, at.y + 0.01, at.z);
+            BlockPos under = BlockPos.containing(at.x, at.y - 0.01, at.z);
+            if (isPortal(this.level, under) || !this.solid(under)) {
+                return false;
+            }
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                BlockPos beside = feet.relative(d);
+                if (room && !this.solid(beside) && (isPortal(this.level, beside.below())
+                    || PearlDrop.openFloor(this.level, beside.getX(), beside.getZ(), beside.getY(), UNDER_ROOF) == PearlDrop.NO_FLOOR)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean solid(BlockPos at) {
+            return !this.level.getBlockState(at).getCollisionShape(this.level, at).isEmpty();
+        }
+
+        /** The first floor on the way from the portal to the middle of the drop (with room around it, if there is one like that), or null. */
+        private Vec3 nearestFloor(Portal p) {
+            Vec3 to = new Vec3(this.middle.x() - p.center.x, 0.0, this.middle.z() - p.center.z);
+            int steps = (int) Math.ceil(to.length());
+            for (boolean room : new boolean[]{true, false}) {
+                for (int k = 0; k <= steps; k++) {
+                    Vec3 on = steps == 0 ? p.center : p.center.add(to.scale((double) k / steps));
+                    int floor = PearlDrop.openFloor(this.level, (int) Math.floor(on.x), (int) Math.floor(on.z), this.middle.near(), UNDER_ROOF);
+                    Vec3 at = new Vec3(awayFromEdge(on.x), floor, awayFromEdge(on.z));
+                    if (floor != PearlDrop.NO_FLOOR && this.holds(at, room)) {
+                        return at;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /** Out of the portal onto that floor, or straight there when something is in the way. */
+        private Launch hopTo(Portal p, Vec3 floor) {
+            Vec3 pos = this.start(p, 0.0, p.outTo(floor));
+            for (int ticks : new int[]{22, 16, 30}) {
+                Launch hop = new Launch(pos, arcTo(pos, floor, ticks));
+                Vec3 at = this.comesDown(p, hop, false);
+                if (at != null && at.distanceTo(floor) < 1.5) {
+                    return hop;
+                }
+            }
+            return new Launch(floor, Vec3.ZERO);
+        }
+
+        /** Not at the edge of its block, or they slide off it. */
+        private static double awayFromEdge(double v) {
+            double block = Math.floor(v);
+            return block + 0.3 + 0.4 * (v - block);
+        }
+
+        /** How far something thrown at 1 block a tick gets in that many ticks (air drag). */
+        private static double drift(int ticks) {
+            return (1.0 - Math.pow(0.91, ticks)) / 0.09;
+        }
+
+        /** The middle of a picked block, at the height somebody stands there. */
+        private static Vec3 standingOn(ServerLevel level, long spot, int near) {
             int x = SpawnMap.x(spot);
             int z = SpawnMap.z(spot);
-            double tx = x + 0.5;
-            double tz = z + 0.5;
             level.getChunk(x >> 4, z >> 4);
-            double ty = PearlDrop.underRoof(level, near) ? PearlDrop.ground(level, x, z, near) : SpawnMap.height(level, x, z);
+            return new Vec3(x + 0.5, PearlDrop.underRoof(level, near) ? PearlDrop.ground(level, x, z, near) : SpawnMap.height(level, x, z), z + 0.5);
+        }
+
+        /** The launch speed that lands a falling living entity (gravity 0.08, air drag) there after that many ticks. */
+        static Vec3 arcTo(Vec3 from, Vec3 to, int ticks) {
             double a = 0;
             double b = 0;
-            double h = 0;
             double gSum = 0;
             for (int k = 0; k < ticks; k++) {
                 a += Math.pow(0.98, k);
                 b += gSum;
                 gSum = (gSum + 0.08) * 0.98;
-                h += Math.pow(0.91, k);
             }
-            double vy = (ty - from.y + b) / a;
-            return new Vec3((tx - from.x) / h, vy, (tz - from.z) / h);
+            double vy = (to.y - from.y + b) / a;
+            double h = drift(ticks);
+            return new Vec3((to.x - from.x) / h, vy, (to.z - from.z) / h);
         }
 
         void vanish() {
