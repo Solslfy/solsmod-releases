@@ -323,7 +323,12 @@ public final class Assistant {
         final List<String> out = new ArrayList<>();
         String root = c.split(" ", 2)[0].toLowerCase(Locale.ROOT);
         final boolean show = root.startsWith("npc-") || root.startsWith("solsmod-") || root.equals("give") || root.equals("withercannon");
-        CommandSource capture = new CommandSource() {
+        CommandSource capture = new dev.stone.solsmod.sub.Disguise.RunFor() {
+            @Override
+            public ServerPlayer player() {
+                return player;
+            }
+
             @Override
             public void sendSystemMessage(Component component) {
                 out.add(component.getString());

@@ -2,9 +2,12 @@ package dev.stone.solsmod.servertest;
 
 import static dev.stone.solsmod.servertest.ServerTests.check;
 
+import dev.stone.solsmod.sub.Disguise;
 import java.util.Map;
+import net.minecraft.commands.CommandSource;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
 
 /** /solsmod-rank: an op with a rank above OP shows that rank (tab list, tab order, above the head); below OP they show OP. */
 final class RankTest {
@@ -76,6 +79,29 @@ final class RankTest {
             t.command("solsmod-rank RankAway owner");
             says(t, op, "solsmod-rank RankAway none", "Only the Owner can change the Owner's rank");
             says(t, op, "solsmod-rank RankAway vip2", "Only the Owner can change the Owner's rank");
+            // not by running it as something or someone else either, nor to become the Owner
+            TestClient owner = t.join("RankAway");
+            t.command("execute at RankOp2 run summon cow ~ ~ ~ {NoAI:1b,Tags:[\"rankcow\"]}");
+            String no = "Only the Owner can";
+            says(t, op, "execute as @e[tag=rankcow,limit=1] run solsmod-rank RankAway none", no);
+            says(t, op, "execute as RankAway run solsmod-rank RankAway none", no);
+            says(t, op, "execute as RankAway run solsmod-rank RankOp2 owner", no);
+            says(t, op, "execute as RankAway run solsmod-rank create mine gold", no);
+            // a sign says it's from whoever clicked it, and the assistant runs things for whoever asked, both with an op's powers or more
+            t.onServer(() -> {
+                var clicked = t.player(owner).createCommandSourceStack().withPermission(LevelBasedPermissionSet.OWNER);
+                t.server.getCommands().performPrefixedCommand(clicked.withSource(CommandSource.NULL), "solsmod-rank RankOp2 owner");
+                t.server.getCommands().performPrefixedCommand(t.player(op).createCommandSourceStack().withPermission(LevelBasedPermissionSet.OWNER)
+                    .withSource(new Assisted(t.player(op))), "execute as RankAway run solsmod-rank RankOp2 owner");
+            });
+            says(t, op, "solsmod-rank RankOp2", "RankOp2 is an op");
+            // the Owner can, also through /execute
+            t.command("op RankAway");
+            says(t, owner, "execute as @e[tag=rankcow,limit=1] run solsmod-rank RankOp2 vip2", "RankOp2 is now [VIP2]");
+            says(t, owner, "solsmod-rank RankOp2 none", "RankOp2 is now unranked");
+            t.command("deop RankAway");
+            t.command("kill @e[tag=rankcow]");
+            t.leave(owner);
             says(t, op, "solsmod-rank RankAway", "RankAway has the rank owner");
             says(t, op, "solsmod-rank RankAway nothing", "Rank must be");
             t.command("solsmod-rank RankAway none");
@@ -84,6 +110,28 @@ final class RankTest {
             t.command("solsmod-rank delete vip2");
             t.command("deop RankOp2");
         });
+    }
+
+    /** Like the assistant's commands. */
+    private record Assisted(ServerPlayer player) implements Disguise.RunFor {
+        @Override
+        public void sendSystemMessage(Component said) {
+        }
+
+        @Override
+        public boolean acceptsSuccess() {
+            return true;
+        }
+
+        @Override
+        public boolean acceptsFailure() {
+            return true;
+        }
+
+        @Override
+        public boolean shouldInformAdmins() {
+            return false;
+        }
     }
 
     private static void says(ServerTests t, TestClient c, String command, String answer) {

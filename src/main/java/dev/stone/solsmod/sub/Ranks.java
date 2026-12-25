@@ -453,10 +453,15 @@ public final class Ranks {
 
     /** The Owner (or the console). Until someone is made the Owner, ops count, so the server can be set up. */
     private static boolean owner(CommandSourceStack s) {
-        if (s.getPlayer() == null) {
+        if (Disguise.unknown(s)) {
+            return false;
+        }
+        // whoever typed it: an op's /execute as the Owner isn't the Owner
+        ServerPlayer p = Disguise.typedBy(s);
+        if (p == null) {
             return s.permissions().hasPermission(Permissions.COMMANDS_OWNER);
         }
-        if (of(s.getPlayer()) == Rank.OWNER) {
+        if (of(p) == Rank.OWNER) {
             return true;
         }
         return !SET.containsValue(Rank.OWNER) && s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
