@@ -71,6 +71,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.AirBlock;
 import net.minecraft.world.level.block.BaseFireBlock;
@@ -85,6 +86,7 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 public final class NpcBrain {
@@ -92,6 +94,14 @@ public final class NpcBrain {
     private static final double RUN_SPEED = 0.281;
     private static final double WANDER_RADIUS = 8.0;
     private static final double SIGHT = 16.0;
+    /** Chungie mode: how far away NPCs see and chase a player. */
+    private static final double HUNT_RANGE = 32.0;
+    /** While a chungie NPC hits a player, see NpcPeacefulDamageMixin. */
+    private static boolean hunting;
+    /** Chungie mode: how far from the player the front ring stands (they hit from 2.8), how far apart the rings are, and the room each gets in one. */
+    private static final double FIRST_RING = 2.0;
+    private static final double RING_GAP = 1.2;
+    private static final double RING_SPACE = 1.2;
     private static final Map<LivingEntity, NpcBrain.State> NPCS = new WeakHashMap<>();
     /** The NPCs this tick is about: all of them, or in a crowd the ones that aren't resting. */
     private static Map<LivingEntity, NpcBrain.State> NOW = NPCS;
@@ -332,6 +342,11 @@ public final class NpcBrain {
         }
     }
 
+    /** Whether the hit that's happening right now is by an NPC hunting a player (chungie mode). */
+    public static boolean huntingHit() {
+        return hunting;
+    }
+
     public static void track(LivingEntity e, UUID owner) {
         NpcBrain.State s = new NpcBrain.State();
         s.home = e.position();
@@ -486,7 +501,12 @@ public final class NpcBrain {
                     GROUP.put(list.get(i), list.size());
                 }
             });
-            crowd(level);
+            boolean chungie = mode.equals("chungie");
+            if (chungie) {
+                surround(level);
+            } else {
+                crowd(level, false);
+            }
             updateFields(level);
             Entry<LivingEntity, NpcBrain.State>[] all = NOW.entrySet().toArray(new Entry[0]);
             int start = all.length == 0 ? 0 : Math.floorMod(level.getGameTime() * 7L, all.length);
@@ -501,6 +521,10 @@ public final class NpcBrain {
                     }
                     if (s.owner == null && npc.tickCount % 20 == 0) {
                         s.owner = ownerOf(npc);
+                    }
+
+                    if (!chungie) {
+                        s.ringOf = null;
                     }
 
                     if (s.cooldown > 0) {
@@ -577,7 +601,7 @@ public final class NpcBrain {
 
                                             for (ServerPlayer p : level.players()) {
                                                 double d = npc.distanceToSqr(p);
-                                                if (huntable(p, npc) && d < 1024.0 && d < best && npc.hasLineOfSight(p)) {
+                                                if (huntable(p, npc) && d < best && npc.hasLineOfSight(p)) {
                                                     best = d;
                                                     s.target = p;
                                                 }
@@ -641,6 +665,10 @@ public final class NpcBrain {
                         }
                     }
                 }
+            }
+
+            if (chungie) {
+                crowd(level, true); // after they chose where to go: a chase sets its own speed, and undid the push of before it
             }
 
             for (Entry<LivingEntity, NpcBrain.State> ex : NOW.entrySet()) {
@@ -896,8 +924,144 @@ public final class NpcBrain {
         return owner.position();
     }
 
-    private static void crowd(ServerLevel level) {
-        if ((level.getGameTime() & 1L) == 0L) {
+    /** Gives every hunter of a player a place of its own around them: a ring that can hit them, the rest in rings behind it. */
+    private static void surround(ServerLevel level) {
+        Map<LivingEntity, List<LivingEntity>> hunters = new HashMap<>();
+        for (Entry<LivingEntity, NpcBrain.State> e : NOW.entrySet()) {
+            LivingEntity npc = e.getKey();
+            NpcBrain.State s = e.getValue();
+            if (npc instanceof Mannequin && npc.level() == level && npc.isAlive() && s.job == null && s.build == null
+                && s.target instanceof ServerPlayer p && p.level() == level) {
+                hunters.computeIfAbsent(p, k -> new ArrayList<>()).add(npc);
+                if (s.ringOf != p) {
+                    s.ringOf = p;
+                    s.ring = -1;
+                    s.canReach = canReach(npc, p);
+                } else if (npc.tickCount % 10 == 0) {
+                    s.canReach = canReach(npc, p);
+                }
+            } else if (npc.level() == level) {
+                s.ringOf = null;
+            }
+        }
+
+        hunters.forEach((t, all) -> {
+            // the nearest go in front, but whoever has a place there already doesn't swap it all the time
+            Map<LivingEntity, Double> order = new HashMap<>();
+            for (LivingEntity npc : all) {
+                double d = flat(npc, t);
+                NpcBrain.State s = NPCS.get(npc);
+                double near = s.ring < 0 ? d : (d + FIRST_RING + s.ring * RING_GAP) / 2.0;
+                order.put(npc, s.canReach ? near : near + 1000.0); // (one under a bridge doesn't keep a place from one on it)
+            }
+            all.sort(Comparator.comparingDouble(order::get));
+
+            int from = 0;
+            for (int ring = 0; from < all.size(); ring++) {
+                double r = FIRST_RING + ring * RING_GAP;
+                int n = Math.min(all.size() - from, (int)(Math.PI * 2.0 * r / RING_SPACE));
+                List<LivingEntity> in = all.subList(from, from + n);
+                from += n;
+                Map<LivingEntity, Double> angles = new HashMap<>();
+                for (LivingEntity npc : in) {
+                    angles.put(npc, Math.atan2(npc.getZ() - t.getZ(), npc.getX() - t.getX()));
+                }
+                in.sort(Comparator.comparingDouble(angles::get));
+
+                // the same gap between all of them, turned to where they are now
+                double step = Math.PI * 2.0 / n;
+                double x = 0.0;
+                double z = 0.0;
+                for (int i = 0; i < n; i++) {
+                    double a = angles.get(in.get(i)) - i * step;
+                    x += Math.cos(a);
+                    z += Math.sin(a);
+                }
+                double turn = Math.atan2(z, x);
+                for (int i = 0; i < n; i++) {
+                    NpcBrain.State s = NPCS.get(in.get(i));
+                    s.ring = ring;
+                    s.ringAngle = turn + i * step;
+                }
+            }
+        });
+    }
+
+    /** Whether a hunter in the front ring could hit them from where it is: not far below, above or behind a wall. */
+    private static boolean canReach(LivingEntity npc, LivingEntity t) {
+        return Math.abs(npc.getY() - t.getY()) < 2.8 && npc.hasLineOfSight(t);
+    }
+
+    /** Goes to its place around the player it hunts (see surround), then circles them in front or waits behind. */
+    private static void hunt(ServerLevel level, LivingEntity npc, NpcBrain.State s, LivingEntity t, double reach) {
+        double r = FIRST_RING + s.ring * RING_GAP;
+        double flat = flat(npc, t);
+        boolean front = s.ring == 0;
+        if (front && flat < r + 0.7 && npc.distanceTo(t) > reach - 0.3) {
+            moveToward(npc, s, t.position(), RUN_SPEED); // they stand higher or lower: closer, or it can't reach them
+            return;
+        }
+
+        double angle = s.ringAngle;
+        if (front) {
+            angle += (level.getGameTime() / 80L & 1L) == 0L ? 0.4 : -0.4;
+        }
+        if (flat < r + 2.5) {
+            // around the player, not through them
+            double now = Math.atan2(npc.getZ() - t.getZ(), npc.getX() - t.getX());
+            double off = Math.IEEEremainder(angle - now, Math.PI * 2.0);
+            if (Math.abs(off) > 0.7) {
+                angle = now + Math.copySign(0.7, off);
+            }
+        }
+
+        Vec3 spot = ringSpot(level, t, r, angle);
+        if (spot == null) {
+            // a wall or a drop there: straight at them, the ones behind stop at their distance
+            if (front ? flat > 1.2 : flat > r) {
+                moveToward(npc, s, t.position(), RUN_SPEED);
+            } else {
+                stop(npc);
+            }
+            return;
+        }
+
+        double d = Math.hypot(spot.x - npc.getX(), spot.z - npc.getZ());
+        if (d < 0.35) {
+            stop(npc);
+        } else if (d < 1.2) {
+            moveToward(npc, s, spot, 0.13);
+        } else {
+            moveToward(npc, s, spot, RUN_SPEED);
+        }
+    }
+
+    /** Where to stand at this angle and distance from the player, or null when that's in a wall, behind one or over a drop. */
+    private static Vec3 ringSpot(ServerLevel level, LivingEntity t, double r, double angle) {
+        double x = t.getX() + Math.cos(angle) * r;
+        double z = t.getZ() + Math.sin(angle) * r;
+        BlockPos base = BlockPos.containing(x, t.getY() + 0.2, z);
+        for (int dy : new int[]{0, -1, 1, -2, 2}) {
+            BlockPos q = base.above(dy);
+            if (NpcPath.standable(level, q)) {
+                Vec3 spot = new Vec3(x, q.getY(), z);
+                HitResult wall = level.clip(new ClipContext(t.getEyePosition(), spot.add(0.0, 1.6, 0.0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, t));
+                return wall.getType() == HitResult.Type.MISS ? spot : null;
+            }
+        }
+        return null;
+    }
+
+    private static double flat(LivingEntity a, LivingEntity b) {
+        return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
+    }
+
+    /** Keeps NPCs out of each other. Wide: a full block apart, for a horde that all runs at the same player. */
+    private static void crowd(ServerLevel level, boolean wide) {
+        double gap = wide ? 1.0 : 0.7;
+        double force = wide ? 0.12 : 0.05;
+        double most = wide ? 0.16 : 0.09;
+        if (wide || (level.getGameTime() & 1L) == 0L) {
             Map<Long, List<LivingEntity>> grid = new HashMap<>();
 
             for (LivingEntity n : NOW.keySet()) {
@@ -908,6 +1072,11 @@ public final class NpcBrain {
 
             for (Entry<Long, List<LivingEntity>> cell : grid.entrySet()) {
                 for (LivingEntity nx : cell.getValue()) {
+                    NpcBrain.State st = NOW.get(nx);
+                    if (wide && (st.job != null || st.build != null || nx.isFallFlying() || PortalDrop.stillFlying(nx) || leaping(nx, st))) {
+                        unstickFromBlocks(level, nx);
+                        continue;
+                    }
                     double px = 0.0;
                     double pz = 0.0;
                     int bx = Mth.floor(nx.getX());
@@ -924,7 +1093,7 @@ public final class NpcBrain {
                                             double ox = nx.getX() - o.getX();
                                             double oz = nx.getZ() - o.getZ();
                                             double d2 = ox * ox + oz * oz;
-                                            if (!(d2 > 0.48999999999999994) && !(Math.abs(nx.getY() - o.getY()) > 1.5)) {
+                                            if (!(d2 > gap * gap) && !(Math.abs(nx.getY() - o.getY()) > 1.5)) {
                                                 if (d2 < 1.0E-4) {
                                                     ox = nx.getId() % 7 - 3;
                                                     oz = nx.getId() % 5 - 2;
@@ -932,7 +1101,7 @@ public final class NpcBrain {
                                                 }
 
                                                 double d = Math.sqrt(d2);
-                                                double push = (0.7 - Math.min(0.7, d)) / 0.7;
+                                                double push = (gap - Math.min(gap, d)) / gap;
                                                 px += ox / d * push;
                                                 pz += oz / d * push;
                                             }
@@ -945,9 +1114,9 @@ public final class NpcBrain {
 
                     if (px != 0.0 || pz != 0.0) {
                         double len = Math.sqrt(px * px + pz * pz);
-                        double k = Math.min(0.09, 0.05 * len) / len;
+                        double k = Math.min(most, force * len) / len;
                         BlockPos to = BlockPos.containing(nx.getX() + px / len * 0.5, nx.getY() + 0.2, nx.getZ() + pz / len * 0.5);
-                        if (!nx.onGround() || NpcPath.standable(level, to) && !edgeAhead(nx, px, pz)) {
+                        if (nx.onGround() ? NpcPath.standable(level, to) && !edgeAhead(nx, px, pz) : !wide || nx.isInWater() || !edgeAhead(nx, px, pz)) {
                             Vec3 v = nx.getDeltaMovement();
                             nx.setDeltaMovement(v.x + px * k, v.y, v.z + pz * k);
                         }
@@ -957,6 +1126,11 @@ public final class NpcBrain {
                 }
             }
         }
+    }
+
+    /** In the middle of a jump over a gap. */
+    private static boolean leaping(LivingEntity npc, NpcBrain.State s) {
+        return !npc.onGround() && s.path != null && s.pathIdx < s.path.size() && s.path.get(s.pathIdx).move() == NpcPath.Move.JUMP_GAP;
     }
 
     private static void unstickFromBlocks(ServerLevel level, LivingEntity n) {
@@ -1072,7 +1246,7 @@ public final class NpcBrain {
     }
 
     private static boolean huntable(ServerPlayer p, LivingEntity npc) {
-        return p.isAlive() && !p.isRemoved() && p.level() == npc.level() && !p.isSpectator() && !p.isCreative() && !Vanish.is(p) && npc.distanceTo(p) <= 32.0;
+        return p.isAlive() && !p.isRemoved() && p.level() == npc.level() && !p.isSpectator() && !p.isCreative() && !Vanish.is(p) && npc.distanceTo(p) <= HUNT_RANGE;
     }
 
     private static boolean hasShield(LivingEntity npc) {
@@ -1185,7 +1359,7 @@ public final class NpcBrain {
             || !s.target.isAlive()
             || s.target.isRemoved()
             || s.target.level() != level
-            || npc.distanceTo(s.target) > 24.0
+            || npc.distanceTo(s.target) > (chungie && s.target instanceof Player ? HUNT_RANGE : 24.0)
             || untouchable(s.target)
             || !chungie && isOwner(s.target, s)) {
             s.target = null;
@@ -1219,7 +1393,10 @@ public final class NpcBrain {
         lookAt(npc, t.position());
         double reach = 2.5 + t.getBbWidth() / 2.0;
         double dist = npc.distanceTo(t);
-        if (dist > reach - 0.5) {
+        if (chungie && s.ringOf == t && s.ring >= 0) {
+            hunt(level, npc, s, t, reach);
+            lookAt(npc, t.position());
+        } else if (dist > reach - 0.5) {
             moveToward(npc, s, t.position(), 0.281);
             npc.setSprinting(true);
         } else {
@@ -1251,7 +1428,15 @@ public final class NpcBrain {
 
             npc.swing(InteractionHand.MAIN_HAND, true);
             DamageSource src = level.damageSources().mobAttack(npc);
-            if (t.hurtServer(level, src, damage)) {
+            hunting = chungie && t instanceof Player;
+            boolean hurt;
+            try {
+                hurt = t.hurtServer(level, src, damage);
+            } finally {
+                hunting = false;
+            }
+
+            if (hurt) {
                 t.knockback(0.4, npc.getX() - t.getX(), npc.getZ() - t.getZ(), src, damage);
                 npc.setLastHurtMob(t);
                 if (crit) {
@@ -1412,6 +1597,9 @@ public final class NpcBrain {
                     }
 
                     NpcPath.Field field = s.build == null && s.job == null ? fieldFor(level, target) : null;
+                    if (field != null && s.ringOf != null && field.goal.distManhattan(target) > 1 && npc.distanceToSqr(goal) < 64.0) {
+                        field = null; // it leads to the player's feet, not to its own place around them
+                    }
                     if ((urgent || routine) && field != null && field.knows(feet)) {
                         s.path = field.pathFrom(feet, 24);
                         s.pathIdx = 0;
@@ -3048,6 +3236,11 @@ public final class NpcBrain {
         int gatherTicks;
         int strafeDir = 1;
         int strafeTicks;
+        /** Its place around the player it hunts (chungie mode), see surround. */
+        LivingEntity ringOf;
+        int ring;
+        double ringAngle;
+        boolean canReach;
         int lookTick = -1;
         final LinkedHashMap<BlockPos, Long> pillars = new LinkedHashMap<>();
         int eatCooldown;

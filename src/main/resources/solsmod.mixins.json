@@ -27,6 +27,7 @@
     "ConnectionAccessor",
     "EntityFlagInvoker",
     "NpcNoPushMixin",
+    "NpcPeacefulDamageMixin",
     "CrowdNpcMixin",
     "CrowdLevelMixin",
     "CrowdEventMixin",

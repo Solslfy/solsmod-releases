@@ -56,6 +56,7 @@ public final class ServerTests implements ModInitializer {
         DisguiseTest.register(TESTS);
         VanishTest.register(TESTS);
         ModerationTest.register(TESTS);
+        ChungieTest.register(TESTS);
     }
 
     public final MinecraftServer server;
