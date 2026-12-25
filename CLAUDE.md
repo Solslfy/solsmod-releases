@@ -72,6 +72,12 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   The tab list is filtered in one place (`VanishTabMixin`, every packet a player is sent), and tracking, sounds, chests, mobs, the
   locator bar, `/list` and the server list each have their own hook. Anything new that names, counts, finds or targets players
   for others must skip `Vanish.is(player)` (`Vanish.seen(list)`; in a command `Disguise.find`/`shownNames`, or `Vanish.hiddenFrom`).
+- **Moderation** (`sub/Moderation`, `ModRecords`, `Freeze`, `InvSee`): /kick, /ban, /mute, /warn, /freeze, /invsee and the like. The
+  game's own /kick, /ban and /pardon aren't registered (`ModerationReplaceMixin`), so these must keep taking what those took (selectors,
+  RCON, functions). Who may use one is `Moderation.may` (an op's level, or a `Ranks.Perm` of whoever really typed it) and on whom is
+  `refuse` (never upwards). A new staff command needs a `Ranks.Perm` with `staff`, both of those checks, `done` (history and staff
+  messages) and an icon in `RankMenu.PermMenu`. What staff read goes through `nameFor`/`staffName`, or it gives a disguise or a vanished
+  player away. A new way to talk belongs in `TALK`; a new delayed teleport must stop for `Freeze.is`.
 - **Galaxies** (`galaxy/`, `/solsmod-sub create <name> galaxy`): one void world with a planet per player, each in
   the middle of its own 400 block square. Everything about one is in `solsmod_galaxy.dat` in that world's folder, so
   backups, restores and deleting include it. It adds **no blocks, items or entities** (vanilla players use all of it):

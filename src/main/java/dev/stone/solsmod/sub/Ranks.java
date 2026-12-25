@@ -42,7 +42,8 @@ import net.minecraft.world.level.storage.LevelResource;
 
 /**
  * Ranks: Owner, OP (everyone opped, automatically) and Builder (can build in the lobby and use /gamemode on
- * themselves). The Owner picks which game modes a rank can switch to.
+ * themselves), and the ones the Owner makes, with what each may do (Perm), like the commands in Moderation. The Owner also picks
+ * which game modes a rank can switch to.
  * The rank shows before the name in chat and the tab list, and the tab list is sorted by rank.
  * An op with a rank whose layer is above OP's shows that rank instead of OP.
  */
@@ -60,21 +61,35 @@ public final class Ranks {
     private static final Map<UUID, Rank> SET = new HashMap<>();
     private static final Map<UUID, String> SHOWN = new HashMap<>();
 
-    /** What a rank can let you do. Ops and the Owner can do all of it; Builders the first three (the Owner can limit their game modes). */
+    /** What a rank can let you do. Ops and the Owner can do all of it; Builders the first three (the Owner can limit their game modes). The staff ones are for Moderation. */
     public enum Perm {
         LOBBY_BUILD("lobby_build", "build in the lobby"),
         GAMEMODE("gamemode", "use /gamemode on themselves"),
         SPAWN_BYPASS("spawn_bypass", "build in spawn protection and use /spawnzone"),
         NO_RTP_COOLDOWN("no_rtp_cooldown", "use /rtp with no cooldown"),
         DISGUISE("disguise", "use /disguise on themselves"),
-        VANISH("vanish", "use /vanish");
+        VANISH("vanish", "use /vanish"),
+        TELEPORT("teleport", "use /tp to go to a player"),
+        KICK("kick", "kick players", true),
+        BAN("ban", "ban and unban players", true),
+        MUTE("mute", "mute and unmute players", true),
+        WARN("warn", "warn players", true),
+        FREEZE("freeze", "freeze and unfreeze players", true),
+        INVSEE("invsee", "look in inventories and ender chests", true);
 
         final String id;
         final String what;
+        /** Moderation: it also lets them see staff messages, /staffchat and /history, and lower staff can't moderate them. */
+        final boolean staff;
 
         Perm(String id, String what) {
+            this(id, what, false);
+        }
+
+        Perm(String id, String what, boolean staff) {
             this.id = id;
             this.what = what;
+            this.staff = staff;
         }
 
         static Perm byId(String id) {
@@ -142,8 +157,23 @@ public final class Ranks {
         if (r == Rank.OP || r == Rank.OWNER || p.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {
             return true;
         }
-        Custom c = r == Rank.BUILDER ? BUILTIN.get(r) : customOf(p);
-        return c != null && c.perms.contains(perm);
+        return r == Rank.BUILDER ? BUILTIN.get(r).perms.contains(perm) : given(p, perm);
+    }
+
+    /** Is this from their rank, without looking at whether they're an op? The Owner has everything. */
+    static boolean given(ServerPlayer p, Perm perm) {
+        Custom c = customOf(p);
+        return of(p) == Rank.OWNER || c != null && c.perms.contains(perm);
+    }
+
+    static boolean isOwner(NameAndId who) {
+        return SET.get(who.id()) == Rank.OWNER;
+    }
+
+    /** How high up the staff this player is (their rank's layer), or 0 for no staff. */
+    static int staffLayer(UUID id) {
+        Custom c = CUSTOM.get(CUSTOM_SET.getOrDefault(id, ""));
+        return c != null && c.perms.stream().anyMatch(perm -> perm.staff) ? c.layer : 0;
     }
 
     /** The game modes /gamemode gives whoever runs it: all of them for ops, the Owner and the console, else what their rank allows. */
@@ -156,7 +186,7 @@ public final class Ranks {
         return c == null || !c.perms.contains(Perm.GAMEMODE) ? EnumSet.noneOf(GameType.class) : c.modes;
     }
 
-    private static String names(java.util.Collection<GameType> modes) {
+    static String names(java.util.Collection<GameType> modes) {
         return String.join(", ", modes.stream().map(GameType::getName).toList());
     }
 
@@ -475,6 +505,9 @@ public final class Ranks {
         }
     }
 
+    /** After the commands of the game and everything else are there. */
+    static final Identifier LATE = Identifier.fromNamespaceAndPath("solsmod", "ranks_late");
+
     public static void register() {
         ServerLifecycleEvents.SERVER_STARTED.register(s -> {
             server = s;
@@ -492,9 +525,8 @@ public final class Ranks {
             }
         });
 
-        Identifier late = Identifier.fromNamespaceAndPath("solsmod", "ranks_late");
-        CommandRegistrationCallback.EVENT.addPhaseOrdering(Event.DEFAULT_PHASE, late);
-        CommandRegistrationCallback.EVENT.register(late, (d, ctx, env) -> {
+        CommandRegistrationCallback.EVENT.addPhaseOrdering(Event.DEFAULT_PHASE, LATE);
+        CommandRegistrationCallback.EVENT.register(LATE, (d, ctx, env) -> {
             commands(d);
             builderGamemode(d);
         });
@@ -595,7 +627,7 @@ public final class Ranks {
         }
         String id = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
         ChatFormatting col = colorByName(colorName);
-        if (!id.matches("[a-z0-9_]{1,16}") || List.of("owner", "op", "builder", "none", "create", "delete", "list", "edit", "order").contains(id)) {
+        if (!id.matches("[a-z0-9_]{1,16}") || List.of("owner", "op", "builder", "none", "create", "delete", "list", "edit", "order", "perms").contains(id)) {
             c.getSource().sendFailure(Component.literal("A rank name is 1 to 16 letters, numbers or _ (and not a built-in rank)"));
             return 0;
         }
@@ -611,7 +643,7 @@ public final class Ranks {
         r.color = col;
         r.bold = bold;
         CUSTOM.put(id, r);
-        return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id + ", add permissions with /solsmod-rank edit " + id + " perm, pick its game modes with /solsmod-rank edit " + id + " gamemodes");
+        return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id + ", pick what it can do with /solsmod-rank perms " + id);
     }
 
     private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> CUSTOM_IDS =
@@ -704,6 +736,24 @@ public final class Ranks {
                 RankMenu.open(p);
                 return 1;
             }))
+            .then(Commands.literal("perms")
+                .then(Commands.argument("rank", StringArgumentType.word()).suggests(CUSTOM_IDS).executes(c -> {
+                    Custom r = customArg(c);
+                    if (r == null) {
+                        return 0;
+                    }
+                    if (builtin(r)) {
+                        c.getSource().sendFailure(Component.literal(FIXED));
+                        return 0;
+                    }
+                    ServerPlayer p = c.getSource().getPlayer();
+                    if (p == null) {
+                        c.getSource().sendSuccess(() -> Component.literal(describe(r) + ". Change it with /solsmod-rank edit " + r.id + " perm").withStyle(ChatFormatting.GRAY), false);
+                        return 1;
+                    }
+                    RankMenu.PermMenu.open(p, r.id);
+                    return 1;
+                })))
             .then(Commands.literal("list").executes(c -> {
                 StringBuilder sb = new StringBuilder("Ranks (highest layer first in the tab list):");
                 sb.append("\n ").append(describe(BUILTIN.get(Rank.OWNER))).append(" (everything)");
@@ -713,7 +763,7 @@ public final class Ranks {
                     long n = CUSTOM_SET.values().stream().filter(r.id::equals).count();
                     sb.append("\n ").append(describe(r)).append(" (").append(n).append(n == 1 ? " player)" : " players)");
                 }
-                sb.append("\nPermissions: ").append(String.join(", ", java.util.Arrays.stream(Perm.values()).map(pm -> pm.id).toList()));
+                sb.append("\nPermissions: ").append(String.join(", ", permNames())).append(" (moderation is everything staff need)");
                 c.getSource().sendSuccess(() -> Component.literal(sb.toString()).withStyle(ChatFormatting.GRAY), false);
                 return 1;
             }))
@@ -761,7 +811,7 @@ public final class Ranks {
                         .then(Commands.literal("on").executes(c -> bold(c, true)))
                         .then(Commands.literal("off").executes(c -> bold(c, false))))
                     .then(Commands.literal("perm").then(Commands.argument("perm", StringArgumentType.word())
-                        .suggests((c, b) -> SharedSuggestionProvider.suggest(java.util.Arrays.stream(Perm.values()).map(pm -> pm.id), b))
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(permNames(), b))
                         .then(Commands.literal("on").executes(c -> perm(c, true)))
                         .then(Commands.literal("off").executes(c -> perm(c, false)))))
                     .then(Commands.literal("gamemodes")
@@ -848,7 +898,7 @@ public final class Ranks {
     }
 
     /** The account with this name: online, seen here before, or one that never joined. Null (and it says so) when there's none. */
-    private static NameAndId account(CommandSourceStack source, String name) {
+    static NameAndId account(CommandSourceStack source, String name) {
         ServerPlayer p = server.getPlayerList().getPlayerByName(name);
         NameAndId who = p != null ? new NameAndId(p.getGameProfile()) : server.services().nameToIdCache().get(name).orElse(null);
         if (!server.usesAuthentication() && (who == null || !joined(who.id()))) {
@@ -875,7 +925,7 @@ public final class Ranks {
     private static long knownUntil;
 
     /** The real names of everyone who ever joined, online or not (so it says nothing about who's vanished or disguised). */
-    private static List<String> knownNames() {
+    static List<String> knownNames() {
         java.util.TreeSet<String> names = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (joinedByThemselves(p)) {
@@ -920,23 +970,37 @@ public final class Ranks {
         return ok(c, describe(r));
     }
 
+    private static final String FIXED = "Owner and OP can do everything, and Builder's permissions are fixed (only its game modes aren't: /solsmod-rank edit builder gamemodes). Make your own rank for other permission sets.";
+    /** Everything staff need, in one go: the staff permissions and /tp. */
+    static final java.util.Set<Perm> MODERATION = EnumSet.of(Perm.TELEPORT, Perm.KICK, Perm.BAN, Perm.MUTE, Perm.WARN, Perm.FREEZE, Perm.INVSEE);
+
+    private static List<String> permNames() {
+        List<String> names = new java.util.ArrayList<>(List.of("moderation"));
+        for (Perm pm : Perm.values()) {
+            names.add(pm.id);
+        }
+        return names;
+    }
+
     private static int perm(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, boolean on) {
         Custom r = customArg(c);
-        Perm pm = Perm.byId(StringArgumentType.getString(c, "perm"));
-        if (r == null || pm == null) {
-            if (pm == null) {
-                c.getSource().sendFailure(Component.literal("Permissions: " + String.join(", ", java.util.Arrays.stream(Perm.values()).map(x -> x.id).toList())));
+        String typed = StringArgumentType.getString(c, "perm");
+        Perm pm = Perm.byId(typed);
+        java.util.Set<Perm> which = typed.equalsIgnoreCase("moderation") ? MODERATION : pm == null ? java.util.Set.of() : java.util.Set.of(pm);
+        if (r == null || which.isEmpty()) {
+            if (which.isEmpty()) {
+                c.getSource().sendFailure(Component.literal("Permissions: " + String.join(", ", permNames())));
             }
             return 0;
         }
         if (builtin(r)) {
-            c.getSource().sendFailure(Component.literal("Owner and OP can do everything, and Builder's permissions are fixed (only its game modes aren't: /solsmod-rank edit builder gamemodes). Make your own rank for other permission sets."));
+            c.getSource().sendFailure(Component.literal(FIXED));
             return 0;
         }
         if (on) {
-            r.perms.add(pm);
+            r.perms.addAll(which);
         } else {
-            r.perms.remove(pm);
+            r.perms.removeAll(which);
         }
         return ok(c, describe(r));
     }
@@ -1017,8 +1081,15 @@ public final class Ranks {
         return ok(c, modesText(r));
     }
 
-    /** Builders and ranks that may can use /gamemode on themselves (not on others), for the game modes their rank has. */
+    /** Changes who can use a part of a command that's already there. */
     @SuppressWarnings("unchecked")
+    static void require(CommandNode<CommandSourceStack> node, java.util.function.UnaryOperator<Predicate<CommandSourceStack>> change) throws ReflectiveOperationException {
+        Field f = CommandNode.class.getDeclaredField("requirement");
+        f.setAccessible(true);
+        f.set(node, change.apply((Predicate<CommandSourceStack>) f.get(node)));
+    }
+
+    /** Builders and ranks that may can use /gamemode on themselves (not on others), for the game modes their rank has. */
     private static void builderGamemode(CommandDispatcher<CommandSourceStack> d) {
         CommandNode<CommandSourceStack> gm = d.getRoot().getChild("gamemode");
         if (gm == null) {
@@ -1027,15 +1098,13 @@ public final class Ranks {
         Predicate<CommandSourceStack> builder = s -> s.getPlayer() != null && has(s.getPlayer(), Perm.GAMEMODE);
         Predicate<CommandSourceStack> op = s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
         try {
-            Field f = CommandNode.class.getDeclaredField("requirement");
-            f.setAccessible(true);
             for (CommandNode<CommandSourceStack> mode : gm.getChildren()) {
                 for (CommandNode<CommandSourceStack> target : mode.getChildren()) {
-                    f.set(target, ((Predicate<CommandSourceStack>) f.get(target)).and(op)); // others: ops only
+                    require(target, was -> was.and(op)); // others: ops only
                 }
                 onlyTheirModes(mode);
             }
-            f.set(gm, ((Predicate<CommandSourceStack>) f.get(gm)).or(builder)); // last: if a limit above couldn't be set, only ops have the command
+            require(gm, was -> was.or(builder)); // last: if a limit above couldn't be set, only ops have the command
         } catch (ReflectiveOperationException | RuntimeException e) {
             SolsMod.LOGGER.warn("Couldn't let builders use /gamemode: {}", e.toString());
         }

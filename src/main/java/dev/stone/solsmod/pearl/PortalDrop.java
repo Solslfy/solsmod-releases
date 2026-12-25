@@ -483,7 +483,7 @@ public final class PortalDrop {
                 npc.setYHeadRot(yaw);
                 AIRBORNE.add(npc);
                 launched = npc;
-            } else if (this.players.get(who).player() instanceof ServerPlayer member && member.isAlive()) {
+            } else if (this.players.get(who).player() instanceof ServerPlayer member && member.isAlive() && !dev.stone.solsmod.sub.Freeze.is(member)) {
                 member.stopRiding();
                 member.teleport(new TeleportTransition(this.level, pos, Vec3.ZERO, yaw, 0.0F, Set.of(), TeleportTransition.DO_NOTHING));
                 member.resetFallDistance();

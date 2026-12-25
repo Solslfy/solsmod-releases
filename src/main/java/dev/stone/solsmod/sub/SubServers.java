@@ -673,21 +673,33 @@ public final class SubServers {
         teleport(p, new Spot(level.dimension(), at, yaw, pitch));
     }
 
+    /** Why this player can't go into this sub server (it's locked, or they're death banned from it), or null. */
+    static String closedTo(ServerPlayer p, String name) {
+        Sub sub = SUBS.get(name);
+        if (sub == null) {
+            return null;
+        }
+        SubLock lock = sub.lock("join");
+        if (!lock.allows(p)) {
+            return name + " is " + lock.describe() + " only";
+        }
+        if (sub.isLocked(p.getUUID())) {
+            long until = sub.lockedUntil.getOrDefault(p.getUUID(), 0L);
+            String when = until > 0 ? " You can come back in " + Math.max(1, (until - System.currentTimeMillis() + 59999) / 60000) + " min." : " An op can let you back in.";
+            return "You were death banned from " + name + "." + when;
+        }
+        return null;
+    }
+
     public static boolean join(ServerPlayer p, String name) {
         Sub sub = SUBS.get(name);
         if (sub == null) {
             p.sendSystemMessage(Component.literal("There's no sub server called " + name).withStyle(ChatFormatting.RED));
             return false;
         }
-        SubLock lock = sub.lock("join");
-        if (!lock.allows(p)) {
-            p.sendSystemMessage(Component.literal(name + " is " + lock.describe() + " only").withStyle(ChatFormatting.RED));
-            return false;
-        }
-        if (sub.isLocked(p.getUUID())) {
-            long until = sub.lockedUntil.getOrDefault(p.getUUID(), 0L);
-            String when = until > 0 ? " You can come back in " + Math.max(1, (until - System.currentTimeMillis() + 59999) / 60000) + " min." : " An op can let you back in.";
-            p.sendSystemMessage(Component.literal("You were death banned from " + name + "." + when).withStyle(ChatFormatting.RED));
+        String no = closedTo(p, name);
+        if (no != null) {
+            p.sendSystemMessage(Component.literal(no).withStyle(ChatFormatting.RED));
             return false;
         }
         if (groupOf(p.level()).equals(name)) {

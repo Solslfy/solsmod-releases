@@ -59,7 +59,7 @@ public final class Vanish {
         return !VANISHED.isEmpty() && e instanceof ServerPlayer && VANISHED.contains(e.getUUID());
     }
 
-    private static boolean is(UUID id) {
+    static boolean is(UUID id) {
         return !VANISHED.isEmpty() && VANISHED.contains(id);
     }
 
@@ -77,7 +77,7 @@ public final class Vanish {
         return VANISHED.isEmpty() ? players : players.stream().filter(id -> !is(id)).toList();
     }
 
-    private static boolean allowed(CommandSourceStack s) {
+    static boolean allowed(CommandSourceStack s) {
         return s.getPlayer() == null ? s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) : Ranks.has(s.getPlayer(), Ranks.Perm.VANISH);
     }
 

@@ -167,7 +167,7 @@ final class Homes {
             var e = it.next();
             ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
             Pending pd = e.getValue();
-            if (p == null || p.isDeadOrDying() || !SubServers.groupOf(p.level()).equals(pd.sub())) {
+            if (p == null || p.isDeadOrDying() || Freeze.is(p) || !SubServers.groupOf(p.level()).equals(pd.sub())) {
                 it.remove();
                 continue;
             }

@@ -22,7 +22,7 @@ import net.minecraft.world.item.component.ItemLore;
 /**
  * /solsmod-rank order: the ranks top to bottom in tab-list order. Click a rank to pick it up, then click
  * where it goes (it takes that spot and the rest move down); click it again to put it back. Right-click a
- * rank for its color and bold. Hovering a rank shows who has it. The Owner only, checked on every click.
+ * rank for its color, bold and permissions. Hovering a rank shows who has it. The Owner only, checked on every click.
  */
 final class RankMenu {
     /** Ranks fit in the top 5 rows; the bottom row has the help and Close. */
@@ -147,7 +147,7 @@ final class RankMenu {
                     lore.add(line("Click: put the picked rank here", ChatFormatting.YELLOW));
                 } else {
                     lore.add(line("Left-click: pick up to move", ChatFormatting.YELLOW));
-                    lore.add(line("Right-click: color and bold", ChatFormatting.YELLOW));
+                    lore.add(line("Right-click: color, bold, permissions", ChatFormatting.YELLOW));
                 }
                 this.box.setItem(i, named(itemFor(r.color), rankName(r), lore, picked));
             }
@@ -155,7 +155,8 @@ final class RankMenu {
                 line("Ranks higher up show higher in the tab list.", ChatFormatting.GRAY),
                 line("Click a rank, then click where it goes.", ChatFormatting.GRAY),
                 line("Ops with a rank above OP show that rank.", ChatFormatting.GRAY),
-                line("Make ranks with /solsmod-rank create.", ChatFormatting.GRAY)), false));
+                line("Make ranks with /solsmod-rank create.", ChatFormatting.GRAY),
+                line("Right-click one to pick what it can do.", ChatFormatting.GRAY)), false));
             this.box.setItem(CLOSE, named(Items.OAK_DOOR, line("Close", ChatFormatting.GRAY), List.of(), false));
             this.broadcastChanges();
         }
@@ -215,10 +216,11 @@ final class RankMenu {
         }
     }
 
-    /** A rank's color (16 chat colors) and bold, with Back to the order. */
+    /** A rank's color (16 chat colors) and bold, with its permissions and Back to the order. */
     static final class StyleMenu extends ChestMenu {
         private static final int BOLD = 21;
         private static final int PREVIEW = 22;
+        private static final int PERMS = 23;
         private static final int BACK = 26;
         private final SimpleContainer box;
         private final ServerPlayer player;
@@ -233,7 +235,7 @@ final class RankMenu {
         }
 
         static void open(ServerPlayer p, String rank) {
-            p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new StyleMenu(id, inv, new SimpleContainer(27), p, rank), Component.literal("Color and bold: " + rank)));
+            p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new StyleMenu(id, inv, new SimpleContainer(27), p, rank), Component.literal("Change the rank " + rank)));
         }
 
         private Ranks.Custom find() {
@@ -263,6 +265,10 @@ final class RankMenu {
             this.box.setItem(BOLD, named(r.bold ? Items.IRON_INGOT : Items.IRON_NUGGET, line("Bold: " + (r.bold ? "on" : "off"), ChatFormatting.WHITE),
                 List.of(line("Click: turn bold " + (r.bold ? "off" : "on"), ChatFormatting.YELLOW)), r.bold));
             this.box.setItem(PREVIEW, named(Items.NAME_TAG, rankName(r), List.of(line("How it looks", ChatFormatting.GRAY)), false));
+            boolean fixed = Ranks.builtin(r);
+            this.box.setItem(PERMS, named(Items.IRON_SWORD, line("Permissions", ChatFormatting.GOLD), List.of(
+                line(!fixed ? "On: " + r.perms.size() + " of " + Ranks.Perm.values().length : r.id.equals("builder") ? "Builder's are always the same" : "Can do everything", ChatFormatting.GRAY),
+                line(fixed ? "Make your own rank to pick them" : "Click: pick what this rank can do", ChatFormatting.YELLOW)), false));
             this.box.setItem(BACK, named(Items.ARROW, line("Back to rank order", ChatFormatting.GRAY), List.of(), false));
             this.broadcastChanges();
         }
@@ -294,8 +300,152 @@ final class RankMenu {
                 r.color = c;
             } else if (slotId == BOLD) {
                 r.bold = !r.bold;
+            } else if (slotId == PERMS && !Ranks.builtin(r)) {
+                PermMenu.open(this.player, r.id);
+                return;
             } else {
                 return;
+            }
+            Ranks.changed();
+            this.draw();
+        }
+
+        @Override
+        public ItemStack quickMoveStack(Player p, int slot) {
+            return ItemStack.EMPTY;
+        }
+
+        @Override
+        public boolean stillValid(Player p) {
+            return true;
+        }
+    }
+
+    /** What a rank the Owner made can do: click to turn something on or off. Moderation on top, the rest under it. */
+    static final class PermMenu extends ChestMenu {
+        private static final int OTHERS = 9;
+        private static final int ALL = 18;
+        private static final int NAME = 22;
+        private static final int BACK = 26;
+        private final SimpleContainer box;
+        private final ServerPlayer player;
+        private final String rank;
+
+        private PermMenu(int id, Inventory inv, SimpleContainer box, ServerPlayer player, String rank) {
+            super(MenuType.GENERIC_9x3, id, inv, box, 3);
+            this.box = box;
+            this.player = player;
+            this.rank = rank;
+            this.draw();
+        }
+
+        static void open(ServerPlayer p, String rank) {
+            p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new PermMenu(id, inv, new SimpleContainer(27), p, rank), Component.literal("What " + rank + " can do")));
+        }
+
+        private Ranks.Custom find() {
+            for (Ranks.Custom r : Ranks.ordered()) {
+                if (r.id.equals(this.rank) && !Ranks.builtin(r)) {
+                    return r;
+                }
+            }
+            return null;
+        }
+
+        private static Item itemFor(Ranks.Perm perm) {
+            return switch (perm) {
+                case KICK -> Items.LEATHER_BOOTS;
+                case BAN -> Items.BARRIER;
+                case MUTE -> Items.PAPER;
+                case WARN -> Items.BELL;
+                case FREEZE -> Items.BLUE_ICE;
+                case INVSEE -> Items.CHEST;
+                case TELEPORT -> Items.ENDER_PEARL;
+                case LOBBY_BUILD -> Items.BRICKS;
+                case GAMEMODE -> Items.GRASS_BLOCK;
+                case SPAWN_BYPASS -> Items.BEACON;
+                case NO_RTP_COOLDOWN -> Items.CLOCK;
+                case DISGUISE -> Items.NAME_TAG;
+                case VANISH -> Items.GLASS;
+            };
+        }
+
+        /** Which permission a slot is, or null. */
+        private static Ranks.Perm at(int slot) {
+            int moderation = 0;
+            int others = OTHERS;
+            for (Ranks.Perm perm : Ranks.Perm.values()) {
+                if ((Ranks.MODERATION.contains(perm) ? moderation++ : others++) == slot) {
+                    return perm;
+                }
+            }
+            return null;
+        }
+
+        private void draw() {
+            Ranks.Custom r = this.find();
+            for (int i = 0; i < 27; i++) {
+                this.box.setItem(i, ItemStack.EMPTY);
+            }
+            if (r == null) {
+                return;
+            }
+            for (int i = 0; i < ALL; i++) {
+                Ranks.Perm perm = at(i);
+                if (perm != null) {
+                    boolean on = r.perms.contains(perm);
+                    List<Component> lore = new ArrayList<>();
+                    if (perm == Ranks.Perm.GAMEMODE) {
+                        lore.add(line("Game modes: " + Ranks.names(r.modes), ChatFormatting.GRAY));
+                        lore.add(line("Change them: /solsmod-rank edit " + r.id + " gamemodes", ChatFormatting.GRAY));
+                    }
+                    lore.add(line("Click: turn " + (on ? "off" : "on"), ChatFormatting.YELLOW));
+                    this.box.setItem(i, named(itemFor(perm), line(perm.what.substring(0, 1).toUpperCase(Locale.ROOT) + perm.what.substring(1) + ": " + (on ? "on" : "off"),
+                        on ? ChatFormatting.GREEN : ChatFormatting.RED), lore, on));
+                }
+            }
+            boolean all = r.perms.containsAll(Ranks.MODERATION);
+            this.box.setItem(ALL, named(Items.DIAMOND_SWORD, line("All moderation: " + (all ? "on" : "off"), all ? ChatFormatting.GREEN : ChatFormatting.RED), List.of(
+                line("The whole top row in one click", ChatFormatting.GRAY),
+                line("Click: turn it all " + (all ? "off" : "on"), ChatFormatting.YELLOW)), all));
+            this.box.setItem(NAME, named(Items.BOOK, rankName(r), List.of(
+                line("Staff also get /history and /staffchat, and", ChatFormatting.GRAY),
+                line("see what other staff do. They can't do", ChatFormatting.GRAY),
+                line("anything to ops, the Owner or higher staff.", ChatFormatting.GRAY)), false));
+            this.box.setItem(BACK, named(Items.ARROW, line("Back", ChatFormatting.GRAY), List.of(), false));
+            this.broadcastChanges();
+        }
+
+        @Override
+        public void clicked(int slotId, int button, ContainerInput input, Player p) {
+            if (slotId < 0 || slotId >= 27) {
+                return;
+            }
+            resync(this);
+            if (input != ContainerInput.PICKUP || lostAccess(this.player)) {
+                return;
+            }
+            if (slotId == BACK) {
+                StyleMenu.open(this.player, this.rank);
+                return;
+            }
+            Ranks.Custom r = this.find();
+            if (r == null) {
+                this.player.closeContainer();
+                this.player.sendSystemMessage(Component.literal("That rank was deleted").withStyle(ChatFormatting.RED));
+                return;
+            }
+            Ranks.Perm perm = at(slotId);
+            if (slotId == ALL) {
+                if (!r.perms.containsAll(Ranks.MODERATION)) {
+                    r.perms.addAll(Ranks.MODERATION);
+                } else {
+                    r.perms.removeAll(Ranks.MODERATION);
+                }
+            } else if (perm == null) {
+                return;
+            } else if (!r.perms.remove(perm)) {
+                r.perms.add(perm);
             }
             Ranks.changed();
             this.draw();

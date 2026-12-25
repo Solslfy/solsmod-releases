@@ -724,7 +724,7 @@ public final class PearlDrop {
 
     static void landPlayer(ServerLevel level, UUID id, Vec3 at) {
         ServerPlayer member = level.getServer().getPlayerList().getPlayer(id);
-        if (member != null && member.isAlive()) {
+        if (member != null && member.isAlive() && !dev.stone.solsmod.sub.Freeze.is(member)) {
             member.stopRiding();
             member.teleport(new TeleportTransition(level, at, Vec3.ZERO, member.getYRot(), member.getXRot(), Set.of(), TeleportTransition.DO_NOTHING));
             member.resetFallDistance();

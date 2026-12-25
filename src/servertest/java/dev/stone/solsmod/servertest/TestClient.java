@@ -32,6 +32,7 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
 import net.minecraft.network.protocol.common.ClientboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
@@ -98,6 +99,7 @@ import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.network.protocol.login.ClientLoginPacketListener;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
+import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
 import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
@@ -211,6 +213,7 @@ public final class TestClient {
         ClientLoginPacketListener login = listener(ClientLoginPacketListener.class, packet -> {
             switch (packet) {
                 case ClientboundLoginCompressionPacket c -> this.conn.setupCompression(c.getCompressionThreshold(), false);
+                case ClientboundLoginDisconnectPacket d -> this.conn.disconnect(d.reason());
                 case ClientboundCustomQueryPacket q -> this.conn.send(new ServerboundCustomQueryAnswerPacket(q.transactionId(), null));
                 case ClientboundLoginFinishedPacket f -> {
                     this.conn.setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, config);
@@ -504,6 +507,11 @@ public final class TestClient {
         this.conn.send(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, ++this.sequence, this.at.yRot(), this.at.xRot()));
     }
 
+    /** The same with a click number no game ever uses: the server can't answer it. */
+    public void useWrongly() {
+        this.conn.send(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, -1, 0.0F, 0.0F));
+    }
+
     /** Right-click on an entity. */
     public void useOn(int entity, boolean sneaking) {
         this.conn.send(new ServerboundInteractPacket(entity, InteractionHand.MAIN_HAND, Vec3.ZERO, sneaking));
@@ -598,6 +606,7 @@ public final class TestClient {
     private void onCommon(Packet<?> packet) {
         switch (packet) {
             case ClientboundKeepAlivePacket k -> this.conn.send(new ServerboundKeepAlivePacket(k.getId()));
+            case ClientboundDisconnectPacket d -> this.conn.disconnect(d.reason());
             case ClientboundShowDialogPacket d -> this.dialog = d.dialog().value();
             case ClientboundPingPacket p -> this.conn.send(new ServerboundPongPacket(p.getId()));
             case ClientboundResourcePackPushPacket r -> {
