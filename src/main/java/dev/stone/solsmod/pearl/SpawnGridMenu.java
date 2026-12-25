@@ -157,9 +157,9 @@ public class SpawnGridMenu extends ChestMenu {
         this.box.setItem(EAST, button(Items.ARROW, "Move east", step + " blocks"));
         this.box.setItem(ZOOM_IN, button(Items.SPYGLASS, "Zoom in", "Each slot is " + this.size() + "x" + this.size() + " blocks"));
         this.box.setItem(ZOOM_OUT, button(Items.MAP, "Zoom out", "Each slot is " + this.size() + "x" + this.size() + " blocks"));
-        this.box.setItem(CLEAR, button(Items.BARRIER, "Clear spots", "Pearls land where you aim again"));
+        this.box.setItem(CLEAR, button(Items.BARRIER, "Clear spots", "Pearls land where you aim again,", "or around this block with redstone"));
         this.box.setItem(INFO, button(Items.ENDER_PEARL, this.spots.size() + " spawn spot" + (this.spots.size() == 1 ? "" : "s"),
-            "Every pearl lands on a picked block,", "spread evenly over them.", "No spots = where you aim the rod."));
+            "Every pearl lands on a picked block,", "spread evenly over them.", "No spots = where you aim the rod,", "or around this block with redstone."));
         this.box.setItem(DONE, button(Items.EMERALD, "Done", "Back to NPC Gear"));
         this.broadcastChanges();
     }

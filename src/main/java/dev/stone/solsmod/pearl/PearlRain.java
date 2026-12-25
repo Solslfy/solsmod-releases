@@ -27,7 +27,7 @@ import net.minecraft.world.phys.Vec3;
 final class PearlRain {
     /** How long they fall. */
     static final int TICKS = 30;
-    /** They start this high above their spot, and this far to the thrower's side. */
+    /** They start this high above their spot, and up to this far to the drop's middle: like its own pearls they open up on the way. */
     private static final double RISE = 45.0;
     private static final double RUN = 20.0;
     /** Players this near to a chunk see its pearls (the game itself draws them up to 64 blocks away, Solsmod farther). */
@@ -53,21 +53,23 @@ final class PearlRain {
     }
 
     /** Shows these players pearls coming down on these places of one chunk (which is loaded), as {x, z}. */
-    static void show(ServerLevel level, Vec3 from, List<ServerGamePacketListenerImpl> seenBy, List<double[]> places) {
+    static void show(ServerLevel level, BigDrop.Middle middle, List<ServerGamePacketListenerImpl> seenBy, List<double[]> places) {
         IntArrayList pearls = new IntArrayList();
         List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
         int shown = Math.min(places.size(), A_CHUNK);
         for (int k = 0; k < shown; k++) {
             double[] place = places.get((int) ((long) k * places.size() / shown));
             // the game doesn't know these are a drop's pearls: on its screen leaves stop them, so they end on top
-            int ground = level.getHeight(Types.MOTION_BLOCKING, (int) Math.floor(place[0]), (int) Math.floor(place[1]));
-            if (ground <= level.getMinY()) {
-                continue; // the void: nobody lands there
+            Vec3 aim = PearlDrop.underRoof(level, middle.near()) ? PearlDrop.spot(level, place[0], place[1], middle)
+                : new Vec3(place[0], level.getHeight(Types.MOTION_BLOCKING, (int) Math.floor(place[0]), (int) Math.floor(place[1])), place[1]);
+            if (aim == null || aim.y <= level.getMinY()) {
+                continue; // the void, or lava: nobody lands there
             }
-            Vec3 aim = new Vec3(place[0], ground, place[1]);
-            Vec3 at = aim.add(from.x * RUN, RISE, from.z * RUN);
+            Vec3 in = new Vec3(middle.x() - aim.x, 0.0, middle.z() - aim.z);
+            double top = PearlDrop.freeAbove(level, aim, aim.y + RISE);
+            Vec3 at = aim.add(in.scale(Math.min(0.75, RUN / Math.max(1.0, in.length())))).with(net.minecraft.core.Direction.Axis.Y, top);
             if (!loaded(level, at, aim) || !PearlDrop.reaches(level, at, aim, TICKS, false)) {
-                at = aim.add(0.0, RISE, 0.0); // straight down: nothing is above its spot
+                at = new Vec3(aim.x, top, aim.z); // straight down: nothing is above its spot
             }
             ThrownEnderpearl pearl = new ThrownEnderpearl(EntityTypes.ENDER_PEARL, level); // (for its number, it's never in the world)
             packets.add(new ClientboundAddEntityPacket(

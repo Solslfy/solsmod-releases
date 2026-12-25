@@ -182,7 +182,7 @@ public final class SpawnMap {
             }
             be.setSpots(ok);
             ctx.player().sendSystemMessage(Component.literal(ok.isEmpty()
-                    ? "Spawn map cleared: pearls land where you aim again"
+                    ? "Spawn map cleared: pearls land where you aim again (with redstone: around the block)"
                     : "Saved " + ok.size() + " spawn spot" + (ok.size() == 1 ? "" : "s") + ": pearls land there")
                 .withStyle(ChatFormatting.LIGHT_PURPLE));
         });

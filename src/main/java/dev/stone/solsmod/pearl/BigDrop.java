@@ -99,13 +99,18 @@ final class BigDrop {
      */
     private record Plan(
         ResourceKey<net.minecraft.world.level.Level> world, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players,
-        double[] xs, double[] zs, int[] who
+        Middle middle, double[] xs, double[] zs, int[] who
     ) {
         Plan(
-            ResourceKey<net.minecraft.world.level.Level> world, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players, Places at
+            ResourceKey<net.minecraft.world.level.Level> world, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players, Middle middle,
+            Places at
         ) {
-            this(world, blockTag, owner, fresh, drop, slots, players, at.xs, at.zs, at.who);
+            this(world, blockTag, owner, fresh, drop, slots, players, middle, at.xs, at.zs, at.who);
         }
+    }
+
+    /** The middle of a drop, and the height it was aimed at (see PearlDrop.ground). */
+    record Middle(double x, double z, int near) {
     }
 
     /**
@@ -145,8 +150,6 @@ final class BigDrop {
     /** The chunks being loaded, in the order they're needed: where each one's NPCs end, and when it was asked for. */
     private final ArrayDeque<Part> loading = new ArrayDeque<>();
     private int asked;
-    /** Where its pearls come from: the thrower's side. */
-    private Vec3 from;
     /** How many NPCs a tick get pearls now, and how many may get them right away. */
     private double pace = 50.0;
     private double mayThrow;
@@ -191,6 +194,11 @@ final class BigDrop {
         return !LANDING.isEmpty();
     }
 
+    /** Whether a drop of this block is still landing. */
+    static boolean landing(String blockTag) {
+        return LANDING.stream().anyMatch(d -> !d.cancelled && d.plan.blockTag.equals(blockTag));
+    }
+
     /** Places on the ground, and who lands on each (see Plan). */
     record Places(double[] xs, double[] zs, int[] who) {
         Places and(Places more) {
@@ -211,15 +219,15 @@ final class BigDrop {
      * NPCs that just landed) are lost in a crash, a drop that carries on after one lands everybody who isn't there.
      */
     static void start(
-        ServerLevel level, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players, Places rest, Places pearls,
+        ServerLevel level, String blockTag, String owner, boolean fresh, long drop, Slots slots, List<UUID> players, int near, Places rest, Places pearls,
         double cx, double cz, int total
     ) {
+        Middle middle = new Middle(cx, cz, near);
         BigDrop big = new BigDrop(
-            new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, inOrder(rest, cx, cz)), level.getServer().getTickCount() + WAIT, false, total
+            new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, middle, inOrder(rest, cx, cz)), level.getServer().getTickCount() + WAIT, false, total
         );
-        big.from = PearlDrop.towardsThrower(level, owner, cx, cz);
         LANDING.add(big);
-        big.save(level.getServer(), new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, inOrder(rest.and(pearls), cx, cz)), 0, true);
+        big.save(level.getServer(), new Plan(level.dimension(), blockTag, owner, fresh, drop, slots, players, middle, inOrder(rest.and(pearls), cx, cz)), 0, true);
     }
 
     private static Places inOrder(Places places, double cx, double cz) {
@@ -320,7 +328,7 @@ final class BigDrop {
     /** This world's entities are being written down from now on. */
     static void saving(ServerLevel level) {
         // (pearls that still have to be thrown aren't in the world yet, so the save misses them)
-        if (THROWING.isEmpty() && !PearlDrop.throwing()) {
+        if (THROWING.isEmpty()) {
             DONE.forEach(d -> d.beingSaved |= d.level == level);
         }
     }
@@ -442,16 +450,13 @@ final class BigDrop {
                 part.landsAt = tick;
                 continue;
             }
-            if (this.from == null) { // (it carries on after a restart)
-                this.from = PearlDrop.towardsThrower(level, this.plan.owner, this.plan.xs[part.start], this.plan.zs[part.start]);
-            }
             List<double[]> places = new ArrayList<>();
             for (int i = part.start; i < part.end; i++) {
                 if (!this.isDown(i)) {
                     places.add(new double[]{this.plan.xs[i], this.plan.zs[i]});
                 }
             }
-            PearlRain.show(level, this.from, seenBy, places);
+            PearlRain.show(level, this.plan.middle, seenBy, places);
             part.landsAt = tick + PearlRain.TICKS;
             part.pearls = true;
             this.mayThrow -= part.end - part.start;
@@ -511,7 +516,7 @@ final class BigDrop {
         if (id != null && this.seen.containsKey(id)) {
             return;
         }
-        Vec3 at = PearlDrop.landingFrom(level, this.plan.xs[i], this.plan.zs[i]);
+        Vec3 at = PearlDrop.landingFrom(level, this.plan.xs[i], this.plan.zs[i], this.plan.middle);
         if (at == null) {
             this.missed++; // nothing to land on (the void)
             return;
@@ -628,6 +633,9 @@ final class BigDrop {
         tag.putString("owner", p.owner);
         tag.putBoolean("fresh", p.fresh);
         tag.putLong("drop", p.drop);
+        tag.putDouble("middle_x", p.middle.x);
+        tag.putDouble("middle_z", p.middle.z);
+        tag.putInt("near", p.middle.near);
         tag.putInt("total", total);
         tag.putInt("missed", missed);
         int n = p.xs.length - from;
@@ -673,9 +681,14 @@ final class BigDrop {
         for (int i = 0; i < ps.length; i += 2) {
             players.add(new UUID(ps[i], ps[i + 1]));
         }
+        // (one from before 1.98.0 doesn't say where its middle is: its next places are the nearest to that)
+        Middle middle = new Middle(
+            tag.getDoubleOr("middle_x", xs.length == 0 ? 0.0 : xs[0] / 100.0), tag.getDoubleOr("middle_z", zs.length == 0 ? 0.0 : zs[0] / 100.0),
+            tag.getIntOr("near", Integer.MAX_VALUE)
+        );
         Plan plan = new Plan(
             ResourceKey.create(Registries.DIMENSION, Identifier.parse(tag.getStringOr("world", ""))), tag.getStringOr("block", ""), tag.getStringOr("owner", ""),
-            tag.getBooleanOr("fresh", false), tag.getLongOr("drop", 0L), slots, players, Arrays.stream(xs).mapToDouble(v -> v / 100.0 + 0.005).toArray(),
+            tag.getBooleanOr("fresh", false), tag.getLongOr("drop", 0L), slots, players, middle, Arrays.stream(xs).mapToDouble(v -> v / 100.0 + 0.005).toArray(),
             Arrays.stream(zs).mapToDouble(v -> v / 100.0 + 0.005).toArray(), tag.getIntArray("who").orElseThrow()
         );
         BigDrop big = new BigDrop(plan, 0, true, tag.getIntOr("total", xs.length));

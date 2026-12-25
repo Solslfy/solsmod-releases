@@ -263,7 +263,8 @@ public class NpcGearMenu extends ChestMenu {
             spots > 0 ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
             line("Pick blocks on a map of the world:"),
             line("every pearl (players and NPCs) lands"),
-            line("on them instead of where you aim."),
+            line("on them instead of where you aim (or"),
+            line("around this block, with redstone)."),
             line(""),
             line("Click to open the map")
         );
@@ -296,10 +297,10 @@ public class NpcGearMenu extends ChestMenu {
             "Portal drop: " + (on ? "ON" : "OFF"),
             on ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
             line("ON: NPCs and players fly out of nether"),
-            line("portals where you aim (like the Portal"),
-            line("Cannon's TNT carts) instead of falling"),
-            line("as pearls. No fall damage. The portals"),
-            line("vanish afterwards."),
+            line("portals (like the Portal Cannon's TNT"),
+            line("carts) instead of falling as pearls."),
+            line("No fall damage. The portals vanish"),
+            line("afterwards."),
             line(""),
             line("Click to turn " + (on ? "off" : "on"))
         );

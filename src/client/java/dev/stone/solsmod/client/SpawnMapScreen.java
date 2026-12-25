@@ -75,6 +75,9 @@ public class SpawnMapScreen extends Screen {
     /** Brush size: paints a square this many blocks wide (1-9). */
     private int brush = 1;
     private Button brushLabel;
+    /** The lines above the map, and the ones on it while no spots are picked (set for the window's width). */
+    private List<Component> help = List.of();
+    private List<Component> noSpots = List.of();
 
     public SpawnMapScreen(SpawnMap.Open open) {
         super(Component.literal("Spawn map"));
@@ -115,7 +118,7 @@ public class SpawnMapScreen extends Screen {
     }
 
     private int mapTop() {
-        return 24;
+        return 14 + 10 * this.help.size();
     }
 
     private int mapRight() {
@@ -123,7 +126,7 @@ public class SpawnMapScreen extends Screen {
     }
 
     private int mapBottom() {
-        return this.height - 34;
+        return this.height - 40; // the status line is between the map and the buttons
     }
 
     private int px() {
@@ -142,9 +145,20 @@ public class SpawnMapScreen extends Screen {
         return x >= this.mapLeft() && x < this.mapRight() && y >= this.mapTop() && y < this.mapBottom();
     }
 
+    /** These two on one line, or on a line each when the window is too narrow for that. */
+    private List<Component> fit(String first, String between, String second) {
+        String both = first + between + second;
+        return this.font.width(both) <= this.width - 24 ? List.of(Component.literal(both)) : List.of(Component.literal(first), Component.literal(second));
+    }
+
     @Override
     protected void init() {
+        this.help = this.fit("Left: pick   Right: erase   Scroll: zoom", "   ", "Middle drag / WASD: move   [ ]: brush");
+        this.noSpots = this.fit("No spots picked: pearls land where you aim,", " ", "or around the block with redstone");
         int y = this.height - 26;
+        // (narrower on a small window, or Save would be off the screen)
+        int x = Math.max(112, this.width / 2 - 150);
+        int w = Math.min(98, (this.width - 8 - x - 8) / 3);
         this.addRenderableWidget(Button.builder(Component.literal("-"), b -> this.setBrush(this.brush - 1)).bounds(8, y, 20, 20).build());
         this.brushLabel = this.addRenderableWidget(Button.builder(Component.literal("Brush " + this.brush), b -> this.setBrush(this.brush % 9 + 1))
             .bounds(30, y, 56, 20).build());
@@ -152,12 +166,12 @@ public class SpawnMapScreen extends Screen {
         this.addRenderableWidget(Button.builder(Component.literal("Clear Spots"), b -> {
             this.spots.clear();
             this.dirty.set(0, GRID * GRID);
-        }).bounds(Math.max(112, this.width / 2 - 150), y, 98, 20).build());
-        this.addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> this.onClose()).bounds(Math.max(112, this.width / 2 - 150) + 102, y, 98, 20).build());
+        }).bounds(x, y, w, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> this.onClose()).bounds(x + w + 4, y, w, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Save Spots"), b -> {
             ClientPlayNetworking.send(new SpawnMap.Save(this.block, new ArrayList<>(this.spots)));
             this.onClose();
-        }).bounds(Math.max(112, this.width / 2 - 150) + 204, y, 98, 20).build());
+        }).bounds(x + 2 * (w + 4), y, w, 20).build());
     }
 
     // ------------------------------------------------------------------ map data
@@ -470,8 +484,15 @@ public class SpawnMapScreen extends Screen {
                 g.outline(x0b, z0b, x1b - x0b, z1b - z0b, 0xC0FFFFFF);
             }
         }
-        g.centeredText(this.font, Component.literal("Left: pick   Right: erase   Scroll: zoom   Middle drag / WASD: move   [ ]: brush"),
-            this.width / 2, 8, 0xFFFFFFFF);
+        for (int i = 0; i < this.help.size(); i++) {
+            g.centeredText(this.font, this.help.get(i), this.width / 2, 8 + 10 * i, 0xFFFFFFFF);
+        }
+        if (this.spots.isEmpty()) {
+            g.fill(l, t, r, t + 5 + 10 * this.noSpots.size(), 0xC0000000);
+            for (int i = 0; i < this.noSpots.size(); i++) {
+                g.centeredText(this.font, this.noSpots.get(i), this.width / 2, t + 3 + 10 * i, 0xFFFFFFFF);
+            }
+        }
         String status = this.spots.size() + " spot" + (this.spots.size() == 1 ? "" : "s") + " picked";
         if (this.inMap(mouseX, mouseY)) {
             int bx = (int) Math.floor(this.blockXAt(mouseX));
@@ -481,10 +502,7 @@ public class SpawnMapScreen extends Screen {
         if (this.loading) {
             status += "   loading map...";
         }
-        if (this.spots.isEmpty()) {
-            status += "   (no spots: pearls land where you aim)";
-        }
-        g.text(this.font, Component.literal(status), 112, b + 3, 0xFFC0C0C0);
+        g.text(this.font, Component.literal(status), l, b + 4, 0xFFC0C0C0);
     }
 
     private int shade(int x, int z, int terrain) {

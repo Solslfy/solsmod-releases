@@ -518,7 +518,6 @@ final class PearlDropBigTest {
             ((List<?>)field(PearlDropBigTest::big, "DONE", null)).clear();
             ((List<?>)field(PearlDropBigTest::big, "THROWING", null)).clear();
             ((Map<?, ?>)field(PearlDropBigTest::big, "HELD", null)).clear();
-            ((List<?>)field(() -> PearlDrop.class, "LATER", null)).clear();
             for (Entity e : com.google.common.collect.Lists.newArrayList(this.level.getAllEntities())) {
                 if (e instanceof ThrownEnderpearl || e instanceof Mannequin m && !saved.test(m)) {
                     e.discard();
