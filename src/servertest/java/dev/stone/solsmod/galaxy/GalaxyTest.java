@@ -60,6 +60,7 @@ public final class GalaxyTest {
         tests.put("galaxy: the last three ages", t -> new GalaxyTest(t).lastAges());
         tests.put("galaxy: ages, workshop and machines", t -> new GalaxyTest(t).workshop());
         tests.put("galaxy: guns", t -> new GalaxyTest(t).guns());
+        tests.put("galaxy: models", t -> new GalaxyTest(t).models());
         tests.put("galaxy: ships", t -> new GalaxyTest(t).ships());
         tests.put("galaxy: shield and friends", t -> new GalaxyTest(t).shield());
         tests.put("galaxy: a shield can be seen", t -> new GalaxyTest(t).seen());
@@ -1504,6 +1505,52 @@ public final class GalaxyTest {
             check(displays == r.type.model.size() + 1, displays + " displays after loading instead of " + (r.type.model.size() + 1));
         });
         this.clearRigs();
+    }
+
+    /** Every look can be made and isn't too much to send, its lights shine at night, and the item in your hand is the same thing. */
+    private void models() {
+        this.t.onServer(() -> {
+            java.util.Map<String, List<Models.Part>> all = new java.util.HashMap<>();
+            for (RigType r : RigType.values()) {
+                all.put(r.id(), r.model);
+            }
+            for (Arms.Kind k : Arms.Kind.values()) {
+                all.put(k.name(), k.model);
+            }
+            all.put("cruiser", Models.cruiser());
+            all.put("pod", Models.pod());
+            all.forEach((name, model) -> {
+                check(model.size() <= 55, name + " is " + model.size() + " entities");
+                for (Models.Part part : model) {
+                    net.minecraft.world.entity.Display.BlockDisplay d = Models.display(this.g.level(), part, 0, 1);
+                    boolean bright = net.minecraft.util.Brightness.FULL_BRIGHT.equals(d.getBrightnessOverride());
+                    check(bright == Models.GLOWS.contains(part.block()), name + ": " + part.block() + (bright ? " shines" : " doesn't shine"));
+                }
+            });
+            for (Gear gear : Gear.values()) {
+                String path = "/assets/solsmod/models/item/galaxy/" + gear.id() + ".json";
+                try (java.io.InputStream in = Models.class.getResourceAsStream(path)) {
+                    if (in == null) {
+                        check(RigType.of(gear) == null, "no item model for " + gear.id());
+                        continue;
+                    }
+                    com.google.gson.JsonArray elements = com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(in)).getAsJsonObject().getAsJsonArray("elements");
+                    for (com.google.gson.JsonElement e : elements) {
+                        for (String corner : List.of("from", "to")) {
+                            for (com.google.gson.JsonElement at : e.getAsJsonObject().getAsJsonArray(corner)) {
+                                // the game refuses a model that's bigger than this, and shows a purple block
+                                check(at.getAsFloat() >= -16 && at.getAsFloat() <= 32, gear.id() + " has a corner at " + at);
+                            }
+                        }
+                    }
+                    if (RigType.of(gear) != null) {
+                        check(elements.size() == RigType.of(gear).model.size(), "the item of " + gear.id() + " doesn't look like the one you place");
+                    }
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+        });
     }
 
     private void shield() {
