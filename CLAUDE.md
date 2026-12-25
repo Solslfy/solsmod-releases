@@ -58,6 +58,9 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `SubSettings.enter(level)` / `restore(before)`. The lobby is protected (no break/place/damage/hunger
   for non-builders). A `PlayerBlockBreakEvents.BEFORE` listener that changes blocks itself (copycat panels lose one side)
   must be registered after `SubServers.register()` and `GalaxyEvents.registerClicks()`, or it skips every protection.
+- **Pearl Drop** (`pearl/PearlDrop`): the pearls come down like the wither cannon's shot, all in one tick from straight above, and open up
+  from the middle. `pull` (the rod) and `redstone` (a new signal, remembered in the block entity: a block state would change the
+  fingerprint) both end in `drop`. In a world with a roof the ground is `PearlDrop.spot` (the floor nearest to where it's aimed), never the heightmap.
 - **Big crowds** (`pearl/NpcCrowd`, `pearl/BigDrop`): a drop of over 1,000 throws 600 pearls and lands everyone else a
   few at a time (saved in `world/solsmod/pearl_drops/` until it's done). Players near those see pearls too (`PearlRain`), which are
   only on their screens, never in the world. With over 500 NPCs loaded, the ones that only

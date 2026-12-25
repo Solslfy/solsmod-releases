@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimerTask;
 import java.util.UUID;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -82,26 +83,41 @@ public final class PearlDrop {
     public static final String FRESH_TAG = "solsmod_pd_fresh";
     public static final String BLOCK_PREFIX = "solsmod_pd_block:";
     public static final String NPC_OWNER_PREFIX = "solsmod_pd_owner:";
-    /** The pearls are shot from one place this high above the drop (higher for wide drops) and this far to the thrower's side. */
-    private static final double RISE = 80.0;
-    private static final double RUN = 45.0;
-    /** With more than this part of the pearls blocked, they come from straight above (one tower keeps up to a fifth from their spots). */
+    /**
+     * The pearls come down like the wither cannon's shot: all at once, as the lower half of a small ball straight above
+     * the drop, which opens up to this many times its size on the way down. Its lowest pearl starts this high up.
+     */
+    private static final double RISE = 55.0;
+    private static final double GROW = 4.0;
+    /** With more than this part of the pearls blocked (a cave, a cliff), they all fall straight down onto their spots. */
     private static final double MAX_BLOCKED = 0.25;
     /** A pearl that stops this near its spot (a step, a slope) counts as there: this far across and this far up or down. */
     private static final double CLOSE_ENOUGH = 4.0;
     private static final double CLOSE_ENOUGH_DOWN = 1.5;
-    /** They all leave within this long, */
-    private static final int BURST_TICKS = 10;
-    /** the ones to the thrower's side fly this long, and the farthest ones this much longer: the drop lands as a wave. */
-    private static final int FLIGHT_TICKS = 44;
-    private static final int WAVE_TICKS = 30;
+    /** The one in the middle flies this long, and the ones at the edge this much longer: it lands from the middle out. */
+    private static final int FLIGHT_TICKS = 40;
+    private static final int WAVE_TICKS = 18;
     /** A drop that reaches less far than this from its middle has a shorter wave. */
     private static final double WAVE_RADIUS = 16.0;
+    /** A signal starts a drop at most this often (ticks): once the pearls of the one before are down. */
+    private static final int REDSTONE_EVERY = 60;
+    /** Under a roof: how far up and down from where it's aimed somebody can land (first as near as this, else as far as that). */
+    private static final int[] FLOOR_REACH = {6, 24};
+    static final int NO_FLOOR = Integer.MIN_VALUE;
     private static final double GRAVITY = 0.03;
     private static final double DRAG = 0.99F;
     private static final Map<String, Integer> COUNTS = new HashMap<>();
     public static final String ROD_NAME = "Pearl Drop Rod";
     private static final Map<UUID, Component> DEATH_MESSAGES = new HashMap<>();
+
+    /** Pearl Drops that don't know yet whether they have a signal: just made, or from before redstone could drop them. */
+    private static final List<PearlDropBlockEntity> NEW_BLOCKS = new ArrayList<>();
+
+    static void added(PearlDropBlockEntity be) {
+        if (be.getLevel() instanceof ServerLevel) {
+            NEW_BLOCKS.add(be);
+        }
+    }
 
     public static void rememberCount(PearlDropBlockEntity be) {
         if (be.getLevel() != null && !be.getLevel().isClientSide()) {
@@ -226,25 +242,20 @@ public final class PearlDrop {
             if (server.getTickCount() % 20 == 0) {
                 updateRodNames(server);
             }
-            if (!LATER.isEmpty()) {
-                LATER.removeIf(l -> {
-                    if (l.level().getGameTime() < l.at()) {
-                        return false;
-                    }
-                    l.level().addFreshEntity(l.pearl());
-                    return true;
-                });
+            if (!NEW_BLOCKS.isEmpty()) {
+                List<PearlDropBlockEntity> blocks = List.copyOf(NEW_BLOCKS); // (a chunk that loads meanwhile adds its own)
+                NEW_BLOCKS.clear();
+                blocks.stream().filter(be -> !be.isRemoved() && !be.readSignal()).forEach(NEW_BLOCKS::add);
             }
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             // nothing gets lost on a restart: waiting pearls are let go now (they're saved and land after it)
             BigDrop.throwWaiting();
-            for (Later l : LATER) {
-                l.level().addFreshEntity(l.pearl());
-            }
-            LATER.clear();
         });
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> COUNTS.clear());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            COUNTS.clear();
+            NEW_BLOCKS.clear();
+        });
         ServerLivingEntityEvents.ALLOW_DAMAGE
             .register(
                 (entity, source, amount) -> !(
@@ -297,103 +308,23 @@ public final class PearlDrop {
             if (!(blockLevel.getBlockEntity(blockPos) instanceof PearlDropBlockEntity be)) {
                 puller.sendOverlayMessage(Component.literal("This rod's Pearl Drop block is gone").withStyle(ChatFormatting.RED));
             } else {
-                List<PearlDrop.Target> targets = new ArrayList<>();
-                int offline = 0;
-
-                for (UUID id : be.getMembers()) {
-                    ServerPlayer p = server.getPlayerList().getPlayer(id);
-                    if (p != null && p.isAlive()) {
-                        targets.add(new PearlDrop.Target(p, null));
-                    } else {
-                        offline++;
-                    }
-                }
-
-                NpcBanData bans = NpcBanData.get(server);
-                boolean fresh = OrbitalStrikeWemmbuMod.getConfig().isPearlDropFreshNpcs() && be.getMembers().isEmpty();
-                boolean kickOnly = OrbitalStrikeWemmbuMod.getConfig().isDeathBanKickOnly();
-                int banned = 0;
-
-                for (PearlDropBlockEntity.NpcSlot slot : be.getNpcs()) {
-                    if (kickOnly && bans.isBanned(slot.id())) {
-                        bans.resetDeaths(slot.id()); // banned before the setting became kick only
-                    }
-                    if (!fresh && bans.isBanned(slot.id())) {
-                        banned++;
-                    } else {
-                        targets.add(new PearlDrop.Target(null, slot));
-                    }
-                }
-
-                List<PearlDropBlockEntity.NpcSlot> own = new ArrayList<>();
-                for (PearlDrop.Target t : targets) {
-                    if (t.npc() != null) {
-                        own.add(t.npc());
-                    }
-                }
-                int players = targets.size() - own.size();
-                int npcs = own.size();
-                // fill every picked spot: extra NPCs (copies of the Pearl Drop's NPCs) for the spots left over
-                if (be.isFillSpots() && be.getSpots().size() > targets.size()) {
-                    if (own.isEmpty()) {
-                        own.add(new PearlDropBlockEntity.NpcSlot(UUID.nameUUIDFromBytes((blockPos.toShortString() + "#extra").getBytes()), ""));
-                    }
-                    npcs = Math.max(be.getSpots().size() - players, own.size());
-                }
-                Map<UUID, Integer> numbers = new HashMap<>();
-                for (PearlDropBlockEntity.NpcSlot slot : be.getNpcs()) {
-                    numbers.putIfAbsent(slot.id(), numbers.size() + 1);
-                }
-                int[] ownNumbers = own.stream().mapToInt(slot -> numbers.getOrDefault(slot.id(), 1)).toArray();
-                BigDrop.Slots slots = new BigDrop.Slots(own, ownNumbers, npcs, Math.max(numbers.size(), own.size()));
-                int total = players + npcs;
-
-                if (total == 0) {
+                be.setOwner(puller.getUUID());
+                boolean aimed = be.getSpots().isEmpty();
+                Dropped d = drop(
+                    be, blockLevel, blockPos, aimed ? puller.level() : blockLevel, aimed ? OrbitalStrikeLogic.aimOrSelf(puller, 1000.0) : blockPos,
+                    puller.getUUID(), p -> true
+                );
+                if (d.total() == 0) {
                     puller.sendOverlayMessage(
                         Component.literal("Nobody to drop: linked players are offline and NPCs are death-banned (or none are linked)")
                             .withStyle(ChatFormatting.RED)
                     );
                 } else {
-                    String blockTag = "solsmod_pd_block:"
-                        + blockLevel.dimension().identifier()
-                        + "|"
-                        + blockPos.getX()
-                        + "|"
-                        + blockPos.getY()
-                        + "|"
-                        + blockPos.getZ();
-                    if (OrbitalStrikeWemmbuMod.getConfig().isPearlDropReplaceNpcs()) {
-                        List<Entity> old = new ArrayList<>();
-                        BigDrop.cancel(server, blockTag);
-                        PortalDrop.cancel(blockTag);
-                        NpcDrops.allGone(server, blockTag);
-                        for (ServerLevel level : server.getAllLevels()) {
-
-                            for (Entity e : level.getAllEntities()) {
-                                if (e instanceof Mannequin && e.entityTags().contains(blockTag)) {
-                                    old.add(e);
-                                }
-                            }
-                        }
-                        NpcCrowd.remove(old);
-                    }
-
-                    List<Long> spots = be.getSpots();
-                    ServerLevel dropLevel = spots.isEmpty() ? puller.level() : blockLevel;
-                    BlockPos aim = spots.isEmpty() ? OrbitalStrikeLogic.aimOrSelf(puller, 1000.0) : centre(blockLevel, spots);
-                    boolean portals = be.isPortalDrop() && total <= BigDrop.FROM
-                        && spots.stream().allMatch(s -> Math.hypot(SpawnMap.x(s) - aim.getX(), SpawnMap.z(s) - aim.getZ()) <= BigDrop.PEARL_RADIUS);
-                    if (portals) {
-                        PortalDrop.start(dropLevel, aim, targets.subList(0, players), slots, blockTag, puller.getUUID().toString(), fresh,
-                            NpcDrops.next(server), spots);
-                    } else {
-                        drop(dropLevel, aim, targets.subList(0, players), slots, blockTag, puller.getUUID().toString(), fresh, spots);
-                    }
-                    String extra = (offline > 0 ? ", " + offline + " offline" : "")
-                        + (banned > 0 ? ", " + banned + " NPC" + (banned == 1 ? "" : "s") + " death-banned" : "");
+                    String extra = (d.offline() > 0 ? ", " + d.offline() + " offline" : "")
+                        + (d.banned() > 0 ? ", " + d.banned() + " NPC" + (d.banned() == 1 ? "" : "s") + " death-banned" : "");
                     puller.sendOverlayMessage(
-                        Component.literal((portals ? "Portal drop: " + String.format("%,d", total) + " coming"
-                            : "Dropped " + String.format("%,d", total) + (total == 1 ? " pearl" : " pearls")
+                        Component.literal((d.portals() ? "Portal drop: " + String.format("%,d", d.total()) + " coming"
+                            : "Dropped " + String.format("%,d", d.total()) + (d.total() == 1 ? " pearl" : " pearls")
                                 + (be.isPortalDrop() ? " (too big for portals)" : "")) + extra)
                             .withStyle(ChatFormatting.LIGHT_PURPLE)
                     );
@@ -402,8 +333,117 @@ public final class PearlDrop {
         }
     }
 
-    /** The middle of the picked spawn spots, on the ground. */
-    private static BlockPos centre(ServerLevel level, List<Long> spots) {
+    /**
+     * The block got a redstone signal: drops onto its spawn map, or around the block itself. Only linked players in its own
+     * sub server come: nobody is there to see who a clock would pull out of another one, over and over.
+     */
+    static void redstone(ServerLevel level, BlockPos pos, PearlDropBlockEntity be) {
+        String blockTag = blockTag(level, pos);
+        // (a big one that's still landing isn't started again: a clock would never let it finish)
+        if (!be.readyForRedstone(level.getGameTime(), REDSTONE_EVERY) || BigDrop.landing(blockTag) || PortalDrop.running(blockTag)) {
+            return;
+        }
+        String group = dev.stone.solsmod.sub.SubServers.groupOf(level);
+        Dropped d = drop(be, level, pos, level, pos.below(), be.getOwner(), p -> dev.stone.solsmod.sub.SubServers.groupOf(p.level()).equals(group));
+        if (d.total() == 0) {
+            level.playSound(null, pos, SoundEvents.DISPENSER_FAIL, SoundSource.BLOCKS, 1.0F, 1.2F);
+        }
+    }
+
+    /** What a drop did: how many are coming (0 = nobody could), and who couldn't. */
+    private record Dropped(int total, int offline, int banned, boolean portals) {
+    }
+
+    /** Drops everyone linked to this block onto its spawn map, or around this place when it has none. */
+    private static Dropped drop(
+        PearlDropBlockEntity be, ServerLevel blockLevel, BlockPos blockPos, ServerLevel aimLevel, BlockPos aimAt, UUID owner, Predicate<ServerPlayer> comes
+    ) {
+        MinecraftServer server = blockLevel.getServer();
+        List<PearlDrop.Target> targets = new ArrayList<>();
+        int offline = 0;
+
+        for (UUID id : be.getMembers()) {
+            ServerPlayer p = server.getPlayerList().getPlayer(id);
+            if (p != null && p.isAlive() && comes.test(p)) {
+                targets.add(new PearlDrop.Target(p, null));
+            } else {
+                offline++;
+            }
+        }
+
+        NpcBanData bans = NpcBanData.get(server);
+        boolean fresh = OrbitalStrikeWemmbuMod.getConfig().isPearlDropFreshNpcs() && be.getMembers().isEmpty();
+        boolean kickOnly = OrbitalStrikeWemmbuMod.getConfig().isDeathBanKickOnly();
+        int banned = 0;
+
+        for (PearlDropBlockEntity.NpcSlot slot : be.getNpcs()) {
+            if (kickOnly && bans.isBanned(slot.id())) {
+                bans.resetDeaths(slot.id()); // banned before the setting became kick only
+            }
+            if (!fresh && bans.isBanned(slot.id())) {
+                banned++;
+            } else {
+                targets.add(new PearlDrop.Target(null, slot));
+            }
+        }
+
+        List<PearlDropBlockEntity.NpcSlot> own = new ArrayList<>();
+        for (PearlDrop.Target t : targets) {
+            if (t.npc() != null) {
+                own.add(t.npc());
+            }
+        }
+        int players = targets.size() - own.size();
+        int npcs = own.size();
+        // fill every picked spot: extra NPCs (copies of the Pearl Drop's NPCs) for the spots left over
+        if (be.isFillSpots() && be.getSpots().size() > targets.size()) {
+            if (own.isEmpty()) {
+                own.add(new PearlDropBlockEntity.NpcSlot(UUID.nameUUIDFromBytes((blockPos.toShortString() + "#extra").getBytes()), ""));
+            }
+            npcs = Math.max(be.getSpots().size() - players, own.size());
+        }
+        Map<UUID, Integer> numbers = new HashMap<>();
+        for (PearlDropBlockEntity.NpcSlot slot : be.getNpcs()) {
+            numbers.putIfAbsent(slot.id(), numbers.size() + 1);
+        }
+        int[] ownNumbers = own.stream().mapToInt(slot -> numbers.getOrDefault(slot.id(), 1)).toArray();
+        BigDrop.Slots slots = new BigDrop.Slots(own, ownNumbers, npcs, Math.max(numbers.size(), own.size()));
+        int total = players + npcs;
+
+        if (total == 0) {
+            return new Dropped(0, offline, banned, false);
+        }
+        String blockTag = blockTag(blockLevel, blockPos);
+        if (OrbitalStrikeWemmbuMod.getConfig().isPearlDropReplaceNpcs()) {
+            List<Entity> old = new ArrayList<>();
+            BigDrop.cancel(server, blockTag);
+            PortalDrop.cancel(blockTag);
+            NpcDrops.allGone(server, blockTag);
+            for (ServerLevel level : server.getAllLevels()) {
+                for (Entity e : level.getAllEntities()) {
+                    if (e instanceof Mannequin && e.entityTags().contains(blockTag)) {
+                        old.add(e);
+                    }
+                }
+            }
+            NpcCrowd.remove(old);
+        }
+
+        List<Long> spots = be.getSpots();
+        ServerLevel dropLevel = spots.isEmpty() ? aimLevel : blockLevel;
+        BlockPos aim = spots.isEmpty() ? aimAt : centre(blockLevel, spots, blockPos);
+        boolean portals = be.isPortalDrop() && total <= BigDrop.FROM
+            && spots.stream().allMatch(s -> Math.hypot(SpawnMap.x(s) - aim.getX(), SpawnMap.z(s) - aim.getZ()) <= BigDrop.PEARL_RADIUS);
+        if (portals) {
+            PortalDrop.start(dropLevel, aim, targets.subList(0, players), slots, blockTag, owner.toString(), fresh, NpcDrops.next(server), spots);
+        } else {
+            drop(dropLevel, aim, targets.subList(0, players), slots, blockTag, owner.toString(), fresh, spots);
+        }
+        return new Dropped(total, offline, banned, portals);
+    }
+
+    /** The middle of the picked spawn spots, on the ground. Under a roof: the picked spot nearest to it that has a floor. */
+    private static BlockPos centre(ServerLevel level, List<Long> spots, BlockPos block) {
         long sx = 0;
         long sz = 0;
         for (long s : spots) {
@@ -412,7 +452,28 @@ public final class PearlDrop {
         }
         int x = (int) Math.floorDiv(sx, spots.size());
         int z = (int) Math.floorDiv(sz, spots.size());
-        return new BlockPos(x, SpawnMap.height(level, x, z) - 1, z);
+        if (underRoof(level, block.getY())) {
+            // (the middle itself can be lava or another cave, and those whose own spot is like that go towards here)
+            List<Long> near = spots.stream()
+                .sorted(java.util.Comparator.comparingDouble(s -> Math.hypot(SpawnMap.x(s) - x, SpawnMap.z(s) - z))).limit(200)
+                .filter(s -> level.getChunkSource().getChunkNow(SpawnMap.x(s) >> 4, SpawnMap.z(s) >> 4) != null).toList();
+            List<BlockPos> floors = near.stream()
+                .map(s -> new BlockPos(SpawnMap.x(s), openFloor(level, SpawnMap.x(s), SpawnMap.z(s), block.getY(), level.getHeight()), SpawnMap.z(s)))
+                .filter(at -> at.getY() != NO_FLOOR).toList();
+            if (floors.isEmpty()) { // none in the block's own cave
+                floors = near.stream()
+                    .map(s -> new BlockPos(SpawnMap.x(s), floorNear(level, SpawnMap.x(s), SpawnMap.z(s), block.getY(), level.getHeight()), SpawnMap.z(s)))
+                    .filter(at -> at.getY() != NO_FLOOR).toList();
+            }
+            if (floors.isEmpty()) {
+                return new BlockPos(x, block.getY() - 1, z);
+            }
+            // at the height most of them are at
+            int usual = floors.stream().mapToInt(BlockPos::getY).sorted().skip(floors.size() / 2).findFirst().getAsInt();
+            return floors.stream().filter(at -> Math.abs(at.getY() - usual) <= FLOOR_REACH[0]).findFirst().orElseThrow().below();
+        }
+        level.getChunk(x >> 4, z >> 4);
+        return new BlockPos(x, level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1, z);
     }
 
     /**
@@ -428,6 +489,11 @@ public final class PearlDrop {
         int n = all;
         double cx = target.getX() + 0.5;
         double cz = target.getZ() + 0.5;
+        if (!spots.isEmpty() && !underRoof(level, target.getY() + 1)) {
+            // exactly the middle, not of its block: the pearls open up evenly to every side
+            cx = spots.stream().mapToInt(SpawnMap::x).average().orElseThrow() + 0.5;
+            cz = spots.stream().mapToInt(SpawnMap::z).average().orElseThrow() + 0.5;
+        }
         List<Long> order = new ArrayList<>(spots);
         java.util.Collections.shuffle(order, new java.util.Random(n * 31L + spots.size()));
         double[] txs = new double[n];
@@ -499,7 +565,7 @@ public final class PearlDrop {
             }
             int[] flying = java.util.stream.IntStream.range(0, pearls - withPearl).toArray(); // the first NPCs, after the players
             BigDrop.start(
-                level, blockTag, ownerId, fresh, drop, slots, without, new BigDrop.Places(rx, rz, who),
+                level, blockTag, ownerId, fresh, drop, slots, without, target.getY() + 1, new BigDrop.Places(rx, rz, who),
                 new BigDrop.Places(Arrays.copyOfRange(px, withPearl, pearls), Arrays.copyOfRange(pz, withPearl, pearls), flying), cx, cz, all
             );
             // the terrain they come down on loads first, without the server waiting for it
@@ -520,46 +586,49 @@ public final class PearlDrop {
     ) {
         int n = txs.length;
         WitherCannon.keepLoaded(level, (int) Math.floor(cx), (int) Math.floor(cz), radius + 8.0, 200);
-        // all shot from one place on the thrower's side, each in one arc to its own spot: they spread out on the way
         Vec3[] aims = new Vec3[n];
-        int highest = floor + 1;
+        // (what's in the middle counts too: the Pearl Drop block itself, when redstone drops around it)
+        BigDrop.Middle middle = new BigDrop.Middle(cx, cz, floor + 1);
+        Vec3 anywhere = spot(level, cx, cz, middle);
+        int highest = Math.max(floor + 1, anywhere == null ? 0 : (int) anywhere.y);
         for (int i = 0; i < n; i++) {
-            int ground = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(txs[i]), (int)Math.floor(tzs[i]));
-            aims[i] = new Vec3(txs[i], ground, tzs[i]);
-            highest = Math.max(highest, ground);
+            aims[i] = spot(level, txs[i], tzs[i], middle);
+            if (aims[i] != null) {
+                highest = Math.max(highest, (int) aims[i].y);
+                anywhere = anywhere == null ? aims[i] : anywhere;
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            if (aims[i] == null) { // nothing but lava or rock around there: with somebody who has a floor
+                aims[i] = anywhere == null ? new Vec3(txs[i], floor + 1, tzs[i]) : anywhere;
+            }
         }
 
-        Vec3 from = towardsThrower(level, ownerId, cx, cz);
-        double startY = Math.min(highest + Math.max(RISE, radius), level.getMaxY() - 1.0);
-        Vec3 start = new Vec3(cx + from.x * RUN, startY, cz + from.z * RUN);
-        // the pearls have nobody's own chunk loading, so the whole way in stays loaded while they fly
-        for (double f = 0.0; f <= 1.0; f += 0.25) {
-            Vec3 along = start.lerp(new Vec3(cx, startY, cz), f);
-            WitherCannon.keepLoaded(level, (int) Math.floor(along.x), (int) Math.floor(along.z), 16.0, 300);
-        }
-        java.util.Random random = new java.util.Random();
-        Vec3[] jitter = new Vec3[n];
+        double ball = radius / GROW;
+        double lowest = Math.max(highest + 1.0, Math.min(highest + RISE, level.getMaxY() - 1.0 - ball));
+        lowest = freeAbove(level, new Vec3(cx, highest, cz), lowest);
+        Vec3[] starts = new Vec3[n];
         int[] ticks = new int[n];
         double wave = WAVE_TICKS * Math.min(1.0, radius / WAVE_RADIUS);
+        int blocked = 0;
+        boolean[] reaches = new boolean[n];
         for (int i = 0; i < n; i++) {
-            jitter[i] = new Vec3(random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5, random.nextDouble() * 3.0 - 1.5);
-            // 0 for the spot nearest to the thrower, 1 for the farthest
-            double far = radius <= 0.0 ? 0.0 : 0.5 - ((txs[i] - cx) * from.x + (tzs[i] - cz) * from.z) / (2.0 * radius);
-            ticks[i] = FLIGHT_TICKS + (int) Math.round(wave * Math.clamp(far, 0.0, 1.0));
-        }
-        boolean[] reaches = reaches(level, start, jitter, aims, ticks);
-        if (blocked(reaches) > n * MAX_BLOCKED) {
-            // a cliff or tower is in the way: they come from straight above instead
-            start = new Vec3(cx, startY, cz);
-            reaches = reaches(level, start, jitter, aims, ticks);
+            double dx = aims[i].x - cx;
+            double dz = aims[i].z - cz;
+            double out = radius <= 0.0 ? 0.0 : Math.min(1.0, Math.hypot(dx, dz) / radius); // 0 in the middle, 1 at the edge
+            starts[i] = new Vec3(cx + dx / GROW, lowest + ball * (1.0 - Math.sqrt(1.0 - out * out)), cz + dz / GROW);
+            ticks[i] = FLIGHT_TICKS + (int) Math.round(wave * out * out);
+            reaches[i] = reaches(level, starts[i], aims[i], fall(starts[i].y - aims[i].y, ticks[i]), true);
+            blocked += reaches[i] ? 0 : 1;
         }
         List<ThrownEnderpearl> pearls = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            // one that would still hit something on its way falls straight down onto its own spot: nothing is above that
-            Vec3 at = reaches[i] ? start.add(jitter[i]) : new Vec3(txs[i], startY, tzs[i]);
+            // one that would hit something on its way falls straight down onto its own spot: nothing is between those
+            Vec3 at = reaches[i] && blocked <= n * MAX_BLOCKED ? starts[i]
+                : new Vec3(aims[i].x, freeAbove(level, aims[i], starts[i].y), aims[i].z);
             ThrownEnderpearl pearl = new ThrownEnderpearl(EntityTypes.ENDER_PEARL, level);
             pearl.setPos(at.x, at.y, at.z);
-            pearl.setDeltaMovement(velocity(at, aims[i], ticks[i]));
+            pearl.setDeltaMovement(velocity(at, aims[i], fall(at.y - aims[i].y, ticks[i])));
             pearl.addTag(PEARL_TAG);
             // the players first, then the NPCs
             if (i < players.size()) {
@@ -579,55 +648,124 @@ public final class PearlDrop {
             pearls.add(pearl);
         }
 
-        List<Integer> turns = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            turns.add(i);
-        }
-        java.util.Collections.shuffle(turns, random);
-        for (int i = 0; i < n; i++) {
-            int wait = turns.get(i) * BURST_TICKS / n;
-            if (wait == 0) {
-                level.addFreshEntity(pearls.get(i));
-            } else {
-                LATER.add(new Later(level, level.getGameTime() + wait, pearls.get(i)));
-            }
-        }
-
-        level.playSound(null, start.x, start.y, start.z, SoundEvents.ENDER_PEARL_THROW, SoundSource.PLAYERS, 1.5F, 0.6F);
+        pearls.forEach(level::addFreshEntity);
+        level.playSound(null, cx, lowest, cz, SoundEvents.ENDER_PEARL_THROW, SoundSource.PLAYERS, 1.5F, 0.6F);
     }
 
-    /** Flat direction from the drop towards whoever threw it (north if they're right on it or elsewhere). */
-    static Vec3 towardsThrower(ServerLevel level, String ownerId, double cx, double cz) {
-        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(UUID.fromString(ownerId));
-        if (owner != null && owner.level() == level) {
-            Vec3 flat = new Vec3(owner.getX() - cx, 0.0, owner.getZ() - cz);
-            if (flat.lengthSqr() < 4.0) {
-                flat = new Vec3(-owner.getLookAngle().x, 0.0, -owner.getLookAngle().z);
-            }
-            if (flat.lengthSqr() > 1.0E-4) {
-                return flat.normalize();
+    /** How long a pearl takes for this fall: this many ticks, or less when it would have to be thrown up first to take that long. */
+    private static int fall(double height, int most) {
+        double fallen = 0.0;
+        double speed = 0.0;
+        for (int t = 1; t < most; t++) {
+            speed = (speed + GRAVITY) * DRAG;
+            fallen += speed;
+            if (fallen >= height) {
+                return t;
             }
         }
-        return new Vec3(0.0, 0.0, -1.0);
+        return most;
     }
 
-    /** For each pearl shot from here, whether it gets to its own spot. */
-    private static boolean[] reaches(ServerLevel level, Vec3 start, Vec3[] jitter, Vec3[] aims, int[] ticks) {
-        boolean[] reaches = new boolean[aims.length];
-        for (int i = 0; i < aims.length; i++) {
-            reaches[i] = reaches(level, start.add(jitter[i]), aims[i], ticks[i], true);
+    /**
+     * Where somebody who comes down here stands. In a world with a roof (the nether) that's the floor nearest to this height
+     * that isn't in lava, not the top of the roof (unless this height is up there, or there's no floor at all).
+     */
+    static int ground(ServerLevel level, int x, int z, int near) {
+        int top = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        if (!underRoof(level, near)) {
+            return top;
         }
-        return reaches;
+        int floor = openFloor(level, x, z, near, FLOOR_REACH[0]);
+        if (floor == NO_FLOOR) {
+            floor = floorNear(level, x, z, near, level.getHeight());
+        }
+        return floor == NO_FLOOR ? top : floor;
     }
 
-    private static int blocked(boolean[] reaches) {
-        int blocked = 0;
-        for (boolean r : reaches) {
-            if (!r) {
-                blocked++;
+    /**
+     * The floor in this same cave: straight down from this height with nothing in between, or on top of the rock when this height is
+     * inside it. NO_FLOOR when that's further than this, or over lava: a floor right below the lava is another cave.
+     */
+    static int openFloor(ServerLevel level, int x, int z, int near, int reach) {
+        int top = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        boolean up = isSolid(level, x, near, z);
+        for (int d = 0; d <= reach; d++) {
+            int y = up ? near + d : near - d;
+            if (y >= top || y <= level.getMinY()) {
+                return NO_FLOOR;
+            }
+            if (isFloor(level, x, y, z)) {
+                return y;
+            }
+            if (isSolid(level, x, y, z) != up || !level.getFluidState(new BlockPos(x, y, z)).isEmpty()) {
+                return NO_FLOOR;
             }
         }
-        return blocked;
+        return NO_FLOOR;
+    }
+
+    private static boolean isSolid(ServerLevel level, int x, int y, int z) {
+        BlockPos at = new BlockPos(x, y, z);
+        return !level.getBlockState(at).getCollisionShape(level, at).isEmpty();
+    }
+
+    /** The floor under the roof that's nearest to this height, at most this far up or down, or NO_FLOOR. */
+    static int floorNear(ServerLevel level, int x, int z, int near, int reach) {
+        int top = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        for (int d = 0; d <= reach; d++) {
+            if (near - d < top && isFloor(level, x, near - d, z)) {
+                return near - d;
+            }
+            if (near + d < top && isFloor(level, x, near + d, z)) {
+                return near + d;
+            }
+        }
+        return NO_FLOOR;
+    }
+
+    /** Whether a drop that's aimed at this height is under a roof (the nether's), not on top of it. */
+    static boolean underRoof(ServerLevel level, int near) {
+        return level.dimensionType().hasCeiling() && near < level.getMinY() + level.dimensionType().logicalHeight();
+    }
+
+    /**
+     * The place on the ground for somebody who should land here. Under a roof, one over lava or in solid rock moves towards the
+     * middle of the drop, to where there is a floor: they'd end up in another cave, or on the roof. Null when there's none.
+     */
+    static Vec3 spot(ServerLevel level, double x, double z, BigDrop.Middle middle) {
+        if (!underRoof(level, middle.near())) {
+            return new Vec3(x, level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int) Math.floor(x), (int) Math.floor(z)), z);
+        }
+        double far = Math.hypot(middle.x() - x, middle.z() - z);
+        for (int reach : FLOOR_REACH) { // a floor beside it rather than one far above or below
+            for (int k = 0; k <= Math.min(BigDrop.PEARL_RADIUS, Math.ceil(far)); k++) {
+                double part = far == 0.0 ? 0.0 : Math.min(1.0, k / far);
+                double px = x + (middle.x() - x) * part;
+                double pz = z + (middle.z() - z) * part;
+                if (level.getChunkSource().getChunkNow((int) Math.floor(px) >> 4, (int) Math.floor(pz) >> 4) == null) {
+                    break;
+                }
+                int floor = reach == FLOOR_REACH[0] ? openFloor(level, (int) Math.floor(px), (int) Math.floor(pz), middle.near(), reach)
+                    : floorNear(level, (int) Math.floor(px), (int) Math.floor(pz), middle.near(), reach);
+                if (floor != NO_FLOOR) {
+                    return new Vec3(px, floor, pz);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Whether there's something to stand on under this block, and room to stand in it. */
+    private static boolean isFloor(ServerLevel level, int x, int y, int z) {
+        BlockPos at = new BlockPos(x, y, z);
+        return y > level.getMinY() && !level.getBlockState(at.below()).getCollisionShape(level, at.below()).isEmpty() && level.getFluidState(at).isEmpty()
+            && level.getBlockState(at).getCollisionShape(level, at).isEmpty() && level.getBlockState(at.above()).getCollisionShape(level, at.above()).isEmpty();
+    }
+
+    /** How far up it's free above this place, at most to this height. */
+    static double freeAbove(ServerLevel level, Vec3 from, double most) {
+        HitResult hit = clip(level, from.add(0.0, 0.1, 0.0), new Vec3(from.x, most, from.z));
+        return hit.getType() == Type.MISS ? most : Math.max(from.y + 0.5, hit.getLocation().y - 0.5);
     }
 
     /** Flies a pearl's whole way tick by tick, as it will really move, to see if it stops short of its spot. A drop's own pearls get past leaves. */
@@ -732,10 +870,13 @@ public final class PearlDrop {
         }
     }
 
-    /** Where a pearl falling straight down here lands (its chunk is loaded), or null in the void. */
-    static Vec3 landingFrom(ServerLevel level, double x, double z) {
-        int top = level.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int) Math.floor(x), (int) Math.floor(z));
-        HitResult hit = clip(level, new Vec3(x, top + 1.0, z), new Vec3(x, level.getMinY() - 1.0, z));
+    /** Where a pearl falling straight down here lands (its chunk is loaded), or null in the void and over lava. */
+    static Vec3 landingFrom(ServerLevel level, double x, double z, BigDrop.Middle middle) {
+        Vec3 spot = spot(level, x, z, middle);
+        if (spot == null) {
+            return null;
+        }
+        HitResult hit = clip(level, spot.add(0.0, 1.0, 0.0), new Vec3(spot.x, level.getMinY() - 1.0, spot.z));
         return hit.getType() == Type.MISS ? null : landingSpot(level, hit.getLocation(), hit);
     }
 
@@ -784,7 +925,8 @@ public final class PearlDrop {
      * already fit (air, a ladder, an open door) are left alone.
      */
     public static Vec3 onSurface(ServerLevel level, Vec3 feet) {
-        if (fits(level, feet)) {
+        // (exactly: a pearl can end a thousandth of a block inside the ground, and whoever stands there sinks all the way in)
+        if (fits(level, feet.subtract(0.0, 0.009999, 0.0))) {
             return feet;
         }
         BlockPos pos = BlockPos.containing(feet.x, feet.y, feet.z);
@@ -1001,16 +1143,6 @@ public final class PearlDrop {
     }
 
     private PearlDrop() {
-    }
-
-    /** Pearls still to leave: they go out a few at a time. */
-    private static final List<Later> LATER = new ArrayList<>();
-
-    static boolean throwing() {
-        return !LATER.isEmpty();
-    }
-
-    private record Later(ServerLevel level, long at, ThrownEnderpearl pearl) {
     }
 
     record Target(Entity player, PearlDropBlockEntity.NpcSlot npc) {

@@ -39,7 +39,68 @@ public class PearlDropBlockEntity extends BlockEntity {
     private String skinName;
     /** NPCs get random player-like usernames and no "NPC" line under the name. */
     private boolean randomNames;
-    /** Spawn map: blocks (packed x/z) every pearl lands on. Empty = where the rod is aimed. */
+    /** Whoever placed it or pulled its rod last: the NPCs that redstone drops are theirs. */
+    private UUID owner = net.minecraft.util.Util.NIL_UUID;
+    /** It has a redstone signal: only a new one drops. */
+    private boolean powered;
+    /** False until it has looked whether it has one: a signal that was there before the block isn't new. */
+    private boolean knowsSignal;
+    /** When redstone last dropped (game time). */
+    private long lastRedstone = Long.MIN_VALUE;
+
+    public UUID getOwner() {
+        return this.owner;
+    }
+
+    public void setOwner(UUID owner) {
+        if (!owner.equals(this.owner)) {
+            this.owner = owner;
+            this.setChanged();
+        }
+    }
+
+    /** Remembers whether it has a signal now. True when that's a new one (the first time it looks, it can't tell). */
+    boolean signal(boolean on) {
+        boolean knew = this.knowsSignal;
+        this.knowsSignal = true;
+        if (on != this.powered || !knew) {
+            boolean isNew = on && !this.powered && knew;
+            this.powered = on;
+            this.setChanged();
+            return isNew;
+        }
+        return false;
+    }
+
+    /** Looks for the first time whether it has a signal, once its chunk ticks and those beside it are loaded. False when they aren't yet. */
+    boolean readSignal() {
+        if (!this.knowsSignal) {
+            if (!(this.getLevel() instanceof net.minecraft.server.level.ServerLevel level) || !level.shouldTickBlocksAt(this.getBlockPos())) {
+                return false;
+            }
+            BlockPos at = this.getBlockPos();
+            for (int x = at.getX() - 2 >> 4; x <= at.getX() + 2 >> 4; x++) { // a signal comes from up to 2 blocks away
+                for (int z = at.getZ() - 2 >> 4; z <= at.getZ() + 2 >> 4; z++) {
+                    if (level.getChunkSource().getChunkNow(x, z) == null) {
+                        return false;
+                    }
+                }
+            }
+            this.signal(level.hasNeighborSignal(this.getBlockPos()));
+        }
+        return true;
+    }
+
+    /** Whether it's this long ago that redstone last dropped (then it does now). */
+    boolean readyForRedstone(long now, int every) {
+        if (this.lastRedstone <= now && now < this.lastRedstone + every) {
+            return false;
+        }
+        this.lastRedstone = now;
+        return true;
+    }
+
+    /** Spawn map: blocks (packed x/z) every pearl lands on. Empty = where the rod is aimed, or around this block with redstone. */
     private final java.util.List<Long> spots = new java.util.ArrayList<>();
 
     /** More picked spots than NPCs: make extra NPCs so every spot gets one. */
@@ -225,6 +286,11 @@ public class PearlDropBlockEntity extends BlockEntity {
         }
 
         this.portalDrop = input.getBooleanOr("portal_drop", false);
+        input.read("powered", Codec.BOOL).ifPresent(on -> {
+            this.powered = on;
+            this.knowsSignal = true;
+        });
+        this.owner = input.read("owner", UUIDUtil.CODEC).orElse(net.minecraft.util.Util.NIL_UUID);
         this.randomNames = input.getBooleanOr("random_names", false);
         this.npcName = input.getStringOr("npc_name", "");
         if (this.npcName.isEmpty()) {
@@ -263,6 +329,9 @@ public class PearlDropBlockEntity extends BlockEntity {
     @Override
     public void setLevel(Level level) {
         super.setLevel(level);
+        if (!this.knowsSignal) {
+            PearlDrop.added(this);
+        }
         PearlDrop.rememberCount(this);
     }
 
@@ -274,6 +343,10 @@ public class PearlDropBlockEntity extends BlockEntity {
         output.store("gear", ItemStack.OPTIONAL_CODEC.listOf(), new ArrayList<>(this.gear));
         output.store("inventory", ItemStack.OPTIONAL_CODEC.listOf(), new ArrayList<>(this.inventory));
         output.putBoolean("portal_drop", this.portalDrop);
+        if (this.knowsSignal) {
+            output.putBoolean("powered", this.powered);
+        }
+        output.store("owner", UUIDUtil.CODEC, this.owner);
         output.putBoolean("random_names", this.randomNames);
         output.putBoolean("lock_skin", this.lockSkin);
         output.putBoolean("fill_spots", this.fillSpots);

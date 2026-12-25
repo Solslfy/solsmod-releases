@@ -457,7 +457,7 @@ public class SolsMod implements ModInitializer {
         ),
         new SolsMod.HelpEntry(
             "Pearl Drop block",
-            "Click it to link/unlink yourself. Ops: click with a fishing rod to link the rod, with a totem to add NPCs (rename the totem to set their name and skin), with red concrete to remove NPCs (rename it to only remove the ones with that name), or with a goat horn to set the gear NPCs spawn with. Pull the linked rod in to drop everyone's pearls where you aim; NPCs spawn where their pearls land. Portal drop (in the gear menu) shoots everyone out of nether portals instead",
+            "Click it to link/unlink yourself. Ops: click with a fishing rod to link the rod, with a totem to add NPCs (rename the totem to set their name and skin), with red concrete to remove NPCs (rename it to only remove the ones with that name), or with a goat horn to set the gear NPCs spawn with. Pull the linked rod in to drop everyone's pearls where you aim; NPCs spawn where their pearls land. A redstone signal drops them too: on the spawn map's spots, or around the block when none are picked (every 3 seconds at most). Portal drop (in the gear menu) shoots everyone out of nether portals instead",
             s -> true
         ),
         new SolsMod.HelpEntry(

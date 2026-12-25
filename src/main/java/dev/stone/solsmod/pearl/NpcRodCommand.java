@@ -98,6 +98,7 @@ public final class NpcRodCommand {
                 return 0;
             } else {
                 be.setNpcCount(n, name.strip());
+                be.setOwner(p.getUUID());
                 ItemStack[] var19 = gearFor(level, gear);
 
                 for (int count = 0; count < 6; count++) {
