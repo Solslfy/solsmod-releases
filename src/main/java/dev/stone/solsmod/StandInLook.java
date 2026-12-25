@@ -144,7 +144,7 @@ final class StandInLook implements BlockWithElementHolder {
         /** It's in the space in front of that side: inside the block it would be as dark as in there. */
         private void onSide(DisplayElement e, Direction side, int layer) {
             e.setOffset(new Vec3(side.getUnitVec3f()).scale(0.5 + IN_FRONT * layer));
-            this.addElement(e);
+            this.show(e);
         }
 
         private void sorter(Direction facing) {
@@ -155,7 +155,7 @@ final class StandInLook implements BlockWithElementHolder {
             // the model points north, and an item display shows it turned around
             real.setLeftRotation(facing(facing == Direction.DOWN ? Direction.SOUTH : facing.getOpposite()));
             real.setScale(new Vector3f(1.015F));
-            this.addElement(real);
+            this.show(real);
             // without it: a green spout where the items on the list go, and a red one down for the others
             if (facing == Direction.DOWN) {
                 this.spout(Blocks.CONCRETE.pick(DyeColor.GREEN), 0, 2, 0, 4);
@@ -172,6 +172,11 @@ final class StandInLook implements BlockWithElementHolder {
             float tall = (float) high / 16F + 0.02F;
             e.setScale(new Vector3f(wide, tall, wide));
             e.setTranslation(new Vector3f((float) x / 16F - wide / 2, (float) y / 16F - 0.5F - tall / 2, (float) z / 16F - wide / 2));
+            this.show(e);
+        }
+
+        private void show(DisplayElement e) {
+            e.setViewRange(3); // 192 blocks, like copycats: at the normal 64 only the plain stand-in was left
             this.addElement(e);
         }
 

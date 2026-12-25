@@ -30,7 +30,7 @@ final class TexturesHint {
     static void register() {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             // Polymer's own question says the server "might be unplayable" without it; one the owner wrote stays
-            if (AutoHost.message.getString().startsWith("This server uses resource pack to enhance gameplay")) {
+            if (AutoHost.message != null && AutoHost.message.getString().startsWith("This server uses resource pack to enhance gameplay")) {
                 AutoHost.message = QUESTION;
             }
         });
@@ -71,7 +71,7 @@ final class TexturesHint {
     private static int ask(CommandSourceStack source) {
         ServerPlayer p = source.getPlayer();
         if (!needs(p)) {
-            source.sendSuccess(() -> Component.literal("You already see Solsmod's real textures").withStyle(ChatFormatting.GREEN), false);
+            source.sendSuccess(() -> Component.literal("Your game has Solsmod's real textures, or is loading them right now").withStyle(ChatFormatting.GREEN), false);
             return 1;
         }
         ServerResourcePackInfo pack = pack(p);

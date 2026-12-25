@@ -75,7 +75,7 @@ final class StandInLookTest {
                 packed(t, c, at, "after turning the textures on");
                 c.chat().clear();
                 c.command("solsmod-textures");
-                eventually(t, "being told it's on already", () -> c.wasTold("already see") ? null : c.chat().toString());
+                eventually(t, "being told it's on already", () -> c.wasTold("Your game has") ? null : c.chat().toString());
                 check(c.packQuestions.size() == 2, "they're asked again with the textures on");
             } finally {
                 clear(t, c, at);
@@ -162,7 +162,7 @@ final class StandInLookTest {
             Vec3 from = d.pos().subtract(Vec3.atCenterOf(pos));
             Direction side = Direction.getApproximateNearest(from);
             Vector3f front = d.turn().transform(new Vector3f(0, 0, -1)); // an item display's front is north
-            if (!d.item().is(item) || Math.abs(from.length() - 0.504) > 0.002 || front.distance(side.getUnitVec3f()) > 0.01F) {
+            if (!d.item().is(item) || Math.abs(from.length() - 0.504) > 0.002 || front.distance(side.getUnitVec3f()) > 0.01F || d.viewRange() < 2.5F) {
                 return d.toString();
             }
             sides.add(side);
@@ -176,7 +176,7 @@ final class StandInLookTest {
         for (var d : c.displaysAround(pos)) {
             Vec3 from = d.pos().subtract(Vec3.atCenterOf(pos));
             String block = BuiltInRegistries.BLOCK.getKey(d.block().getBlock()).getPath();
-            if (!wide.containsKey(block) || Math.abs(d.scale().x() - wide.get(block)) > 0.001 || from.length() < 0.503 || from.length() > 0.51 || d.scale().z() > 0.01F) {
+            if (!wide.containsKey(block) || Math.abs(d.scale().x() - wide.get(block)) > 0.001 || from.length() < 0.503 || from.length() > 0.51 || d.scale().z() > 0.01F || d.viewRange() < 2.5F) {
                 return d.toString();
             }
             Direction side = Direction.getApproximateNearest(from);
@@ -205,7 +205,7 @@ final class StandInLookTest {
             boolean green = BuiltInRegistries.BLOCK.getKey(d.block().getBlock()).getPath().equals("green_concrete");
             Vector3f middle = new Vector3f(d.scale()).mul(0.5F).add(d.move());
             Vector3f want = !green ? new Vector3f(0, -5.5F, 0) : facing == Direction.DOWN ? new Vector3f(0, -6, 0) : new Vector3f(facing.getStepX() * 6, -2, facing.getStepZ() * 6);
-            if (middle.mul(16).distance(want) > 0.01F) {
+            if (middle.mul(16).distance(want) > 0.01F || d.viewRange() < 2.5F) {
                 return d + " is at " + middle + " instead of " + want;
             }
         }
@@ -236,7 +236,7 @@ final class StandInLookTest {
                 Vector3f spout = d.turn().transform(new Vector3f(0, 0, 1));
                 boolean right = facing == Direction.DOWN ? model.equals("solsmod:sorter_hopper_block")
                     : model.equals("solsmod:sorter_hopper_block_side") && spout.distance(facing.getUnitVec3f()) < 0.01F;
-                return right ? null : d.toString();
+                return right && d.viewRange() > 2.5F ? null : d.toString();
             });
         }
     }

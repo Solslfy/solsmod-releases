@@ -305,14 +305,16 @@ public final class TestClient {
     }
 
     /** An item display in view: where it is, the item it shows and how that is stretched and turned. */
-    public record ItemDisplay(Vec3 pos, ItemStack item, Vector3fc scale, Quaternionfc turn) {
+    public record ItemDisplay(Vec3 pos, ItemStack item, Vector3fc scale, float viewRange, Quaternionfc turn) {
         private ItemDisplay with(SynchedEntityData.DataValue<?> v) {
             if (v.value() instanceof ItemStack s) {
-                return new ItemDisplay(this.pos, s.copy(), this.scale, this.turn);
+                return new ItemDisplay(this.pos, s.copy(), this.scale, this.viewRange, this.turn);
             } else if (v.id() == DISPLAY_SCALE) {
-                return new ItemDisplay(this.pos, this.item, (Vector3fc)v.value(), this.turn);
+                return new ItemDisplay(this.pos, this.item, (Vector3fc)v.value(), this.viewRange, this.turn);
+            } else if (v.value() instanceof Float f && v.id() == DISPLAY_VIEW_RANGE) {
+                return new ItemDisplay(this.pos, this.item, this.scale, f, this.turn);
             }
-            return v.id() == DISPLAY_TURN ? new ItemDisplay(this.pos, this.item, this.scale, (Quaternionfc)v.value()) : this;
+            return v.id() == DISPLAY_TURN ? new ItemDisplay(this.pos, this.item, this.scale, this.viewRange, (Quaternionfc)v.value()) : this;
         }
     }
 
@@ -713,7 +715,7 @@ public final class TestClient {
                     this.blockDisplays.put(a.getId(), new BlockDisplay(new Vec3(a.getX(), a.getY(), a.getZ()),
                         Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F), 1.0F, new Quaternionf()));
                 } else if (type.equals("item_display")) {
-                    this.itemDisplays.put(a.getId(), new ItemDisplay(new Vec3(a.getX(), a.getY(), a.getZ()), ItemStack.EMPTY, new Vector3f(1.0F), new Quaternionf()));
+                    this.itemDisplays.put(a.getId(), new ItemDisplay(new Vec3(a.getX(), a.getY(), a.getZ()), ItemStack.EMPTY, new Vector3f(1.0F), 1.0F, new Quaternionf()));
                 }
             }
             case ClientboundSetEntityDataPacket d when this.itemEntities.contains(d.id()) -> d.packedItems().forEach(v -> {
