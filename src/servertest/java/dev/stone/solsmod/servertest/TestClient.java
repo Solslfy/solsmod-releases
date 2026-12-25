@@ -180,6 +180,8 @@ public final class TestClient {
     /** Every time the server asked them to use its resource pack. */
     public final List<ClientboundResourcePackPushPacket> packQuestions = new CopyOnWriteArrayList<>();
     private volatile String disconnected;
+    /** What the server said when it ended the connection. */
+    private volatile Component kicked;
     private volatile int menu;
     private volatile int menuState;
     private final List<Component> chat = new CopyOnWriteArrayList<>();
@@ -203,6 +205,7 @@ public final class TestClient {
         int port = server.getPort();
         var buffers = RegistryFriendlyByteBuf.decorator(server.registryAccess());
         this.conn = Connection.connectToServer(new InetSocketAddress("127.0.0.1", port), EventLoopGroupHolder.remote(false), null);
+        readToTheEnd(this.conn);
 
         ClientGamePacketListener game = listener(ClientGamePacketListener.class, this::onGame);
         ClientConfigurationPacketListener config = listener(ClientConfigurationPacketListener.class, packet -> {
@@ -219,7 +222,7 @@ public final class TestClient {
         ClientLoginPacketListener login = listener(ClientLoginPacketListener.class, packet -> {
             switch (packet) {
                 case ClientboundLoginCompressionPacket c -> this.conn.setupCompression(c.getCompressionThreshold(), false);
-                case ClientboundLoginDisconnectPacket d -> this.conn.disconnect(d.reason());
+                case ClientboundLoginDisconnectPacket d -> kicked(d.reason());
                 case ClientboundCustomQueryPacket q -> this.conn.send(new ServerboundCustomQueryAnswerPacket(q.transactionId(), null));
                 case ClientboundLoginFinishedPacket f -> {
                     this.conn.setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, config);
@@ -632,10 +635,41 @@ public final class TestClient {
         return names;
     }
 
+    /**
+     * The server closes right after it said why. Something this client sends just then fails, and the game would close the connection
+     * for that with the reason still unread: here a failed send does nothing, and what the server sent is read until the end.
+     */
+    private static void readToTheEnd(Connection conn) {
+        try {
+            java.lang.reflect.Field field = Connection.class.getDeclaredField("channel");
+            field.setAccessible(true);
+            io.netty.channel.Channel channel = null;
+            for (int i = 0; i < 1000 && channel == null; i++) { // it's connected, but its own thread still has to say so
+                ServerTests.sleep(10);
+                channel = (io.netty.channel.Channel) field.get(conn);
+            }
+            channel.config().setAutoClose(false);
+            channel.pipeline().addFirst("quiet_sends", new io.netty.channel.ChannelOutboundHandlerAdapter() {
+                @Override
+                public void write(io.netty.channel.ChannelHandlerContext ctx, Object msg, io.netty.channel.ChannelPromise promise) {
+                    ctx.write(msg).addListener(sent -> promise.trySuccess());
+                }
+            });
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The game's connection also closes before it keeps the reason, so a tick in between would only see "Disconnected". */
+    private void kicked(Component reason) {
+        this.kicked = reason;
+        this.conn.disconnect(reason);
+    }
+
     private void onCommon(Packet<?> packet) {
         switch (packet) {
             case ClientboundKeepAlivePacket k -> this.conn.send(new ServerboundKeepAlivePacket(k.getId()));
-            case ClientboundDisconnectPacket d -> this.conn.disconnect(d.reason());
+            case ClientboundDisconnectPacket d -> kicked(d.reason());
             case ClientboundShowDialogPacket d -> this.dialog = d.dialog().value();
             case ClientboundPingPacket p -> this.conn.send(new ServerboundPongPacket(p.getId()));
             case ClientboundResourcePackPushPacket r -> {
@@ -823,7 +857,7 @@ public final class TestClient {
         InvocationHandler handler = (proxy, m, args) -> {
             switch (m.getName()) {
                 case "onDisconnect" -> {
-                    this.disconnected = ((DisconnectionDetails)args[0]).reason().getString();
+                    this.disconnected = (this.kicked != null ? this.kicked : ((DisconnectionDetails)args[0]).reason()).getString();
                     return null;
                 }
                 case "isAcceptingMessages", "shouldHandleMessage" -> {
