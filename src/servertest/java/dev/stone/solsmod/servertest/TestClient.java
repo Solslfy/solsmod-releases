@@ -135,6 +135,8 @@ public final class TestClient {
     private static final int DISPLAY_SCALE = 12;
     private static final int DISPLAY_TURN = 13;
     private static final int DISPLAY_VIEW_RANGE = 17;
+    private static final int DISPLAY_GLOW_COLOR = 22;
+    private static final int DISPLAY_TEXT = 23;
     /** Where the hotbar starts in the player's own inventory screen. */
     private static final int HOTBAR = 36;
 
@@ -149,6 +151,10 @@ public final class TestClient {
     private final Map<BlockPos, BlockState> changedBlocks = new HashMap<>();
     private final Map<Integer, BlockDisplay> blockDisplays = new HashMap<>();
     private final Map<Integer, ItemDisplay> itemDisplays = new HashMap<>();
+    /** Where each display is, the ones that glow with their colour, and what the text ones say. */
+    private final Map<Integer, BlockPos> displayAt = new HashMap<>();
+    private final Map<Integer, Integer> glowColors = new HashMap<>();
+    private final Map<Integer, String> displayTexts = new HashMap<>();
     /** How fast each pearl in view flew when the server last said so: the client flies it on from there by itself. */
     private final Map<Integer, Vec3> pearls = new HashMap<>();
     private int pearlsSeen;
@@ -334,6 +340,29 @@ public final class TestClient {
     /** The block displays in this block. */
     public synchronized List<BlockDisplay> displays(BlockPos pos) {
         return this.blockDisplays.values().stream().filter(d -> BlockPos.containing(d.pos()).equals(pos)).toList();
+    }
+
+    /** The blocks a glowing block display is around, and its colour. */
+    public synchronized Map<BlockPos, Integer> glows() {
+        Map<BlockPos, Integer> out = new HashMap<>();
+        this.glowColors.forEach((id, color) -> {
+            if (this.blockDisplays.containsKey(id) && (this.flags.getOrDefault(id, (byte)0) & 64) != 0) {
+                out.put(this.displayAt.get(id), color);
+            }
+        });
+        return out;
+    }
+
+    /** The entity that glows around this block, or -1. */
+    public synchronized int glow(BlockPos pos) {
+        return this.glowColors.keySet().stream().filter(id -> pos.equals(this.displayAt.get(id))).findFirst().orElse(-1);
+    }
+
+    /** What the text displays above blocks say. */
+    public synchronized Map<BlockPos, String> texts() {
+        Map<BlockPos, String> out = new HashMap<>();
+        this.displayTexts.forEach((id, text) -> out.put(this.displayAt.get(id).below(), text));
+        return out;
     }
 
     /** The messages the server put in the chat, oldest first. */
@@ -631,6 +660,17 @@ public final class TestClient {
         if (packet instanceof ClientboundLevelParticlesPacket l) {
             this.particles.add(new Vec3(l.getX(), l.getY(), l.getZ()));
         }
+        if (packet instanceof ClientboundSetEntityDataPacket d && this.displayAt.containsKey(d.id())) {
+            for (var v : d.packedItems()) {
+                if (v.id() == 0 && v.value() instanceof Byte b) {
+                    this.flags.put(d.id(), b);
+                } else if (v.id() == DISPLAY_GLOW_COLOR && v.value() instanceof Integer color) {
+                    this.glowColors.put(d.id(), color);
+                } else if (v.id() == DISPLAY_TEXT && v.value() instanceof Component text) {
+                    this.displayTexts.put(d.id(), text.getString());
+                }
+            }
+        }
         switch (packet) {
             case ClientboundBundlePacket b -> b.subPackets().forEach(this::onGame);
             // the server sends no more chunks (or anything in them) until the last ones are confirmed
@@ -660,6 +700,9 @@ public final class TestClient {
                 this.entities.clear();
                 this.changedBlocks.clear();
                 this.blockDisplays.clear();
+                this.displayAt.clear();
+                this.glowColors.clear();
+                this.displayTexts.clear();
                 this.pearls.clear();
                 this.conn.send(new ServerboundPlayerLoadedPacket());
             }
@@ -715,6 +758,9 @@ public final class TestClient {
             case ClientboundAddEntityPacket a -> {
                 String type = BuiltInRegistries.ENTITY_TYPE.getKey(a.getType()).getPath();
                 this.entities.put(a.getId(), type);
+                if (type.endsWith("_display")) {
+                    this.displayAt.put(a.getId(), BlockPos.containing(a.getX(), a.getY(), a.getZ()));
+                }
                 if (type.equals("item")) {
                     this.itemEntities.add(a.getId());
                 } else if (type.equals("ender_pearl")) {
@@ -759,6 +805,9 @@ public final class TestClient {
                 this.flags.remove(id);
                 this.blockDisplays.remove(id);
                 this.itemDisplays.remove(id);
+                this.displayAt.remove(id);
+                this.glowColors.remove(id);
+                this.displayTexts.remove(id);
                 this.pearls.remove(id);
             });
             default -> onCommon(packet);

@@ -24,7 +24,8 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions),
   `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players),
   `agent/` (`/agent`: the owner talks to their code agent from the game, only the account Solslfy).
-- `dev/stone/eventdetector/`: Event Detector. `com/stone/wirelessredstone/`: Wireless Redstone.
+- `dev/stone/eventdetector/`: Event Detector. `com/stone/wirelessredstone/`: Wireless Redstone (`FrequencyData` knows every
+  block in every world, also in chunks that aren't loaded; `WirelessView` is `/wireless`).
 - `com/zack858/orbitalstrikewemmbu/`: Orbital Strike, and **`OrbitalStrikeConfig`**, which holds
   every server setting (`config/carpetfix.json`; field, `ConfigData` key, `load`, `save`,
   `loadDefaults`, getter/setter). `OrbitalStrikeCommands.applyOsSetting` changes them.

@@ -44,6 +44,7 @@ public final class ServerTests implements ModInitializer {
         RestartDetectorTest.register(TESTS);
         CopycatLookTest.register(TESTS);
         StandInLookTest.register(TESTS);
+        WirelessViewTest.register(TESTS);
         CopycatPanelTest.register(TESTS);
         CopycatStairsWalkTest.register(TESTS);
         CopycatProtectTest.register(TESTS);

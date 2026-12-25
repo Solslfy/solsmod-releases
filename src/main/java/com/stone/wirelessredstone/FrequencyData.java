@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import org.jspecify.annotations.Nullable;
 
 public class FrequencyData extends SavedData {
     public static final int MIN_FREQ = 1;
@@ -29,7 +30,9 @@ public class FrequencyData extends SavedData {
                     Map<String, Integer> out = new HashMap<>();
                     d.lastFreq.forEach((k, v) -> out.put(k.toString(), v));
                     return out;
-                })
+                }),
+                GlobalPos.CODEC.listOf().optionalFieldOf("receivers", List.of()).forGetter(d -> d.withMode(true)),
+                GlobalPos.CODEC.listOf().optionalFieldOf("transmitters", List.of()).forGetter(d -> d.withMode(false))
             )
             .apply(i, FrequencyData::new)
     );
@@ -39,12 +42,15 @@ public class FrequencyData extends SavedData {
     private final Map<Integer, Set<GlobalPos>> blocks = new HashMap<>();
     private final Map<Integer, Set<GlobalPos>> active = new HashMap<>();
     private final Map<UUID, Integer> lastFreq = new HashMap<>();
+    /** Whether a block is a receiver, for the ones in chunks that aren't loaded (their own state is what counts). */
+    private final Map<GlobalPos, Boolean> receivers = new HashMap<>();
     private final Random random = new Random();
 
     public FrequencyData() {
     }
 
-    private FrequencyData(Map<String, List<GlobalPos>> blocks, Map<String, List<GlobalPos>> active, Map<String, Integer> last) {
+    private FrequencyData(Map<String, List<GlobalPos>> blocks, Map<String, List<GlobalPos>> active, Map<String, Integer> last,
+        List<GlobalPos> receivers, List<GlobalPos> transmitters) {
         fromStringMap(blocks, this.blocks);
         fromStringMap(active, this.active);
         last.forEach((k, v) -> {
@@ -53,6 +59,8 @@ public class FrequencyData extends SavedData {
             } catch (IllegalArgumentException var4) {
             }
         });
+        transmitters.forEach(pos -> this.receivers.put(pos, false));
+        receivers.forEach(pos -> this.receivers.put(pos, true));
     }
 
     /** Every wireless block's frequency, and which ones are sending (for world exports). */
@@ -62,6 +70,22 @@ public class FrequencyData extends SavedData {
 
     public Map<Integer, Set<GlobalPos>> activeView() {
         return this.active;
+    }
+
+    private List<GlobalPos> withMode(boolean receiver) {
+        return this.receivers.entrySet().stream().filter(e -> e.getValue() == receiver).map(Map.Entry::getKey).toList();
+    }
+
+    /** Is the block there a receiver? Null when that was never seen (it's from before this was kept, or an imported world). */
+    @Nullable
+    public Boolean isReceiver(GlobalPos pos) {
+        return this.receivers.get(pos);
+    }
+
+    public void setReceiver(GlobalPos pos, boolean receiver) {
+        if (!Boolean.valueOf(receiver).equals(this.receivers.put(pos, receiver))) {
+            this.setDirty();
+        }
     }
 
     public static FrequencyData get(MinecraftServer server) {
@@ -92,8 +116,12 @@ public class FrequencyData extends SavedData {
     }
 
     public void track(GlobalPos pos, int freq) {
+        Boolean receiver = this.receivers.get(pos);
         this.untrack(pos);
         if (isValid(freq)) {
+            if (receiver != null) {
+                this.receivers.put(pos, receiver);
+            }
             this.blocks.computeIfAbsent(freq, x -> new HashSet<>()).add(pos);
         }
 
@@ -103,6 +131,7 @@ public class FrequencyData extends SavedData {
     public void untrack(GlobalPos pos) {
         removeFrom(this.blocks, pos);
         removeFrom(this.active, pos);
+        this.receivers.remove(pos);
         this.setDirty();
     }
 
@@ -140,7 +169,12 @@ public class FrequencyData extends SavedData {
                         this.track(gp, f);
                     }
 
-                    if (level.getBlockState(gp.pos()).getValue(WirelessRedstoneBlock.RECEIVER)) {
+                    boolean receiver = level.getBlockState(gp.pos()).getValue(WirelessRedstoneBlock.RECEIVER);
+                    if (isValid(f)) {
+                        this.setReceiver(gp, receiver);
+                    }
+
+                    if (receiver) {
                         this.stopTransmitting(gp);
                     }
                 } else {

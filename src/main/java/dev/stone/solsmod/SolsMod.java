@@ -465,6 +465,11 @@ public class SolsMod implements ModInitializer {
             "Looks like a target block. 1 minute before the server restarts it turns into a redstone block and powers what's next to it (right away if the restart is sooner). It turns back when the restart is cancelled or done. /solsmod-give restart-detector",
             s -> true
         ),
+        new SolsMod.HelpEntry(
+            "/wireless [frequency|all|off]",
+            "Show every wireless redstone block on a frequency through walls, with its frequency above it: green is a transmitter, red is a receiver. Only you see it. Just /wireless while you look at one shows that one's frequency",
+            SolsMod::isOp
+        ),
         new SolsMod.HelpEntry("/recommended-settings", "Freeze time and weather, clear weather, set day, Peaceful difficulty, keep inventory", SolsMod::isOp),
         new SolsMod.HelpEntry(
             "/npc-rod <npcs> [none|leather|iron|diamond|netherite|max] [name]",
