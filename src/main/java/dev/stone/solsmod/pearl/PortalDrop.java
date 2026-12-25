@@ -292,7 +292,9 @@ public final class PortalDrop {
 
     private static void tick(MinecraftServer server) {
         if (!AIRBORNE.isEmpty()) {
-            AIRBORNE.removeIf(npc -> npc.isRemoved() || !stillFlying(npc));
+            List<LivingEntity> flying = List.copyOf(AIRBORNE); // (landing can load a chunk, with others in it that are still flying)
+            AIRBORNE.clear();
+            flying.stream().filter(npc -> !npc.isRemoved() && stillFlying(npc)).forEach(AIRBORNE::add);
         }
         // landed: nothing left to put down
         FLYERS.entrySet().removeIf(e -> {

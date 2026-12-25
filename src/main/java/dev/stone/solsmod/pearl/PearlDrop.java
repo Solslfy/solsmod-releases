@@ -242,7 +242,11 @@ public final class PearlDrop {
             if (server.getTickCount() % 20 == 0) {
                 updateRodNames(server);
             }
-            NEW_BLOCKS.removeIf(be -> be.isRemoved() || be.readSignal());
+            if (!NEW_BLOCKS.isEmpty()) {
+                List<PearlDropBlockEntity> blocks = List.copyOf(NEW_BLOCKS); // (a chunk that loads meanwhile adds its own)
+                NEW_BLOCKS.clear();
+                blocks.stream().filter(be -> !be.isRemoved() && !be.readSignal()).forEach(NEW_BLOCKS::add);
+            }
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             // nothing gets lost on a restart: waiting pearls are let go now (they're saved and land after it)

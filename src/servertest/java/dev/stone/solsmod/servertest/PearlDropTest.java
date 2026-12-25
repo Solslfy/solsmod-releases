@@ -126,6 +126,35 @@ final class PearlDropTest {
             Drop d = new Drop(t, MAIN);
             d.redstoneInNether();
         });
+        tests.put("pearl drop with redstone: old blocks on both sides of a chunk's edge look for a signal without the chunk beside it", t -> {
+            ServerLevel level = t.server.overworld();
+            List<BlockPos> blocks = new ArrayList<>();
+            for (int i = 0; i < 12; i++) {
+                blocks.add(new BlockPos(4000 + 15, 0, 4000 + 8 + i * 160)); // the next one east is in the next chunk
+            }
+            java.util.function.Predicate<BlockPos> loaded = at -> level.getChunkSource().getChunkNow(at.getX() >> 4, at.getZ() >> 4) != null;
+            // in chunks that don't tick, without telling the blocks beside them: they're saved without having looked, like before redstone
+            t.onServer(() -> blocks.forEach(at -> {
+                level.getChunk(at);
+                level.getChunk(at.east());
+                level.setBlock(at, SolsMod.PEARL_DROP.defaultBlockState(), 18);
+                level.setBlock(at.east(), SolsMod.PEARL_DROP.defaultBlockState(), 18);
+                level.setBlock(at.east().above(), Blocks.REDSTONE_BLOCK.defaultBlockState(), 18);
+            }));
+            t.waitFor("their chunks to unload", () -> blocks.stream().noneMatch(at -> loaded.test(at) || loaded.test(at.east())));
+            try {
+                t.onServer(() -> {
+                    blocks.forEach(level::getChunk);
+                    check(blocks.stream().noneMatch(at -> loaded.test(at.east())), "the chunks beside them shouldn't be loaded yet");
+                    check(blocks.stream().noneMatch(at -> powered(level, at).isPresent()), "they shouldn't know yet whether they have a signal");
+                    blocks.forEach(at -> level.setChunkForced(at.getX() >> 4, at.getZ() >> 4, true));
+                });
+                t.waitFor("all of them to look for a signal", () -> blocks.stream().allMatch(at -> loaded.test(at) && loaded.test(at.east())
+                    && powered(level, at).equals(java.util.Optional.of(false)) && powered(level, at.east()).equals(java.util.Optional.of(true))));
+            } finally {
+                t.onServer(() -> blocks.forEach(at -> level.setChunkForced(at.getX() >> 4, at.getZ() >> 4, false)));
+            }
+        });
         tests.put("pearl drop with a tower between the spots", t -> {
             Drop d = new Drop(t, MAIN);
             d.build(11, 13, 0, 60, 17, 19, Blocks.STONE);
@@ -168,6 +197,11 @@ final class PearlDropTest {
             d.radius = 15;
             d.pull();
         });
+    }
+
+    /** The signal this Pearl Drop would save, or nothing when it hasn't looked for one yet. */
+    private static java.util.Optional<Boolean> powered(ServerLevel level, BlockPos at) {
+        return level.getBlockEntity(at).saveWithoutMetadata(level.registryAccess()).getBoolean("powered");
     }
 
     private static final class Drop {

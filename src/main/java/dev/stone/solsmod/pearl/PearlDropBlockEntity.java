@@ -72,11 +72,19 @@ public class PearlDropBlockEntity extends BlockEntity {
         return false;
     }
 
-    /** Looks for the first time whether it has a signal, once its chunk ticks. False when it doesn't yet. */
+    /** Looks for the first time whether it has a signal, once its chunk ticks and those beside it are loaded. False when they aren't yet. */
     boolean readSignal() {
         if (!this.knowsSignal) {
             if (!(this.getLevel() instanceof net.minecraft.server.level.ServerLevel level) || !level.shouldTickBlocksAt(this.getBlockPos())) {
                 return false;
+            }
+            BlockPos at = this.getBlockPos();
+            for (int x = at.getX() - 2 >> 4; x <= at.getX() + 2 >> 4; x++) { // a signal comes from up to 2 blocks away
+                for (int z = at.getZ() - 2 >> 4; z <= at.getZ() + 2 >> 4; z++) {
+                    if (level.getChunkSource().getChunkNow(x, z) == null) {
+                        return false;
+                    }
+                }
             }
             this.signal(level.hasNeighborSignal(this.getBlockPos()));
         }
