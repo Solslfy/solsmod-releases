@@ -35,6 +35,7 @@
     "CrowdSaveMixin",
     "CrowdSpawnMixin",
     "CrowdViewMixin",
+    "ExpiredBanMixin",
     "FreezePacketMixin",
     "FreezePearlMixin",
     "FreezeTextMixin",
