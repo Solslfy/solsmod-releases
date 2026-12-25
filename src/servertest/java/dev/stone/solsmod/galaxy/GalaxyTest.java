@@ -47,6 +47,7 @@ public final class GalaxyTest {
         tests.put("galaxy: everyone gets their own planet", t -> new GalaxyTest(t).ownPlanet());
         tests.put("galaxy: enough of every ore, close to the top", t -> new GalaxyTest(t).enoughOre());
         tests.put("galaxy: starter house", t -> new GalaxyTest(t).house());
+        tests.put("galaxy: a house from before stays as it was", t -> new GalaxyTest(t).oldHouse());
         tests.put("galaxy: a planet can't be made bigger", t -> new GalaxyTest(t).staysTheSize());
         tests.put("galaxy: a planet that was growing is finished", t -> new GalaxyTest(t).grows());
         tests.put("galaxy: a small planet from before that was growing is finished", t -> new GalaxyTest(t).oldGrows());
@@ -351,6 +352,16 @@ public final class GalaxyTest {
             }
             check(found.size() == 7 && found.get("red_bed") == 2 && found.get(home.type.wood + "_door") == 2, "the house has only " + found);
             check(level.getBlockEntity(at) instanceof net.minecraft.world.Container c && c.countItem(Items.BREAD) == 16 && c.countItem(Items.BUCKET) == 1, "the chest isn't filled");
+            BlockPos door = at.offset(-5, 0, -2);
+            check(level.getBlockState(door.offset(7, 9, 0)).is(Blocks.CAMPFIRE), "no smoking chimney");
+            check(BlockPos.betweenClosedStream(door.offset(-7, -6, 0), door.offset(-7, 4, 0)).anyMatch(q -> level.getBlockState(q).is(Blocks.DIRT_PATH)) || home.type == PlanetType.DESERT, "no path to the door");
+            // nothing is in the way from the path, over the porch and through the door
+            for (int x = -4; x < 0; x++) {
+                for (int y = 0; y < 2; y++) {
+                    var there = level.getBlockState(door.offset(x, y, 0));
+                    check(there.getCollisionShape(level, door.offset(x, y, 0)).isEmpty(), there + " is in the way to the door");
+                }
+            }
             // the bed and the door still stand after something next to them changed
             level.setBlockAndUpdate(at.above(), Blocks.STONE.defaultBlockState());
             level.removeBlock(at.above(), false);
@@ -639,6 +650,26 @@ public final class GalaxyTest {
         this.t.onServer(() -> {
             p.owner = null;
             this.g.toHome(this.p(this.a), this.civ(this.a));
+        });
+    }
+
+    /** Planets saved by an older Solsmod have the plain house built already: their shape must stay what it was. */
+    private void oldHouse() {
+        this.t.onServer(() -> {
+            Planet fresh = Planet.make(1, 1, 1, 99L);
+            var saved = fresh.save();
+            check(Planet.load(saved).house == 1, "a new planet forgot it has a cottage");
+            saved.remove("house");
+            Planet old = Planet.load(saved);
+            check(old.house == 0 && Planet.load(old.save()).house == 0, "an old planet got a new house");
+            check(fresh.again().house == 1 && old.again().house == 1, "a planet that's reset should get the cottage");
+            int f = old.shape().top(13, 0);
+            BlockPos chimney = new BlockPos(17, f + 10 - Planet.CENTER_Y, 0);
+            check(fresh.shape().at(chimney.getX(), f + 10, 0).is(Blocks.CAMPFIRE), "no cottage on a new planet");
+            var there = old.shape().at(chimney.getX(), f + 10, 0);
+            check(there == null || there.isAir(), "an old planet's house changed: " + there);
+            check(old.shape().at(10, f + 1, 0).getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                && old.shape().at(8, f + 1, 0) == null, "the plain house isn't there any more");
         });
     }
 
