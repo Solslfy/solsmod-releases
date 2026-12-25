@@ -29,7 +29,11 @@ public class WirelessRedstoneBlockEntity extends BlockEntity {
         this.frequency = freq;
         this.setChanged();
         if (this.level instanceof ServerLevel serverLevel) {
-            FrequencyData.get(serverLevel.getServer()).track(this.globalPos(), freq);
+            FrequencyData data = FrequencyData.get(serverLevel.getServer());
+            data.track(this.globalPos(), freq);
+            if (FrequencyData.isValid(freq)) {
+                data.setReceiver(this.globalPos(), this.getBlockState().getValue(WirelessRedstoneBlock.RECEIVER));
+            }
             this.tracked = true;
         }
     }
@@ -70,6 +74,10 @@ public class WirelessRedstoneBlockEntity extends BlockEntity {
             if (!be.tracked) {
                 if (FrequencyData.isValid(be.frequency) && !data.isTracked(gp, be.frequency)) {
                     data.track(gp, be.frequency);
+                }
+
+                if (FrequencyData.isValid(be.frequency)) {
+                    data.setReceiver(gp, state.getValue(WirelessRedstoneBlock.RECEIVER));
                 }
 
                 be.tracked = true;

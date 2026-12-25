@@ -75,6 +75,7 @@ public class WirelessRedstone implements ModInitializer {
                 FrequencyData.get(server).validate(server);
             }
         });
+        WirelessView.register();
         LOGGER.info("Wireless Redstone loaded");
     }
 
@@ -118,6 +119,9 @@ public class WirelessRedstone implements ModInitializer {
                         var8.stopTransmitting(GlobalPos.of(level.dimension(), pos));
                         state = state.setValue(WirelessRedstoneBlock.RECEIVER, receiver).setValue(WirelessRedstoneBlock.POWERED, false);
                         level.setBlock(pos, state, 3);
+                        if (FrequencyData.isValid(be.getFrequency())) {
+                            var8.setReceiver(GlobalPos.of(level.dimension(), pos), receiver);
+                        }
                         WirelessRedstoneBlock.updateAround(level, pos, state.getBlock());
                     }
                     break;
