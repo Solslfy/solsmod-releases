@@ -68,6 +68,9 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   new that changes an NPC without `hurtServer`, a push, a move, new gear, an effect or synced data must call
   `NpcCrowd.Member.solsmod$happened()`, or it only shows about a minute later. Players are sent the nearest
   `npc-view-limit` NPCs. Test pearl drops with a big one too.
+- **Chungie mode** (`NpcBrain.surround`, `hunt`): every NPC hunting a player has its own place in a ring around them, the front one
+  in reach. Steering sets an NPC's speed anew each tick, so anything that nudges NPCs apart must come after it (`crowd(level, true)`).
+  Its hits aren't scaled on Peaceful (`NpcPeacefulDamageMixin`): there the game turns every mob's hit on a player into nothing.
 - **Names in commands** (`mixin/CommandNamesMixin`, `pearl/NpcCommands`): a name typed for a player or entity finds the real
   player first, then who's disguised as it (`Disguise.find`, where RCON and command blocks only get real names), then the Pearl Drop NPCs called that in the same sub server.
   `/give` and `/clear` have their own NPC version; other player-only commands say it's an NPC. In a new command, look

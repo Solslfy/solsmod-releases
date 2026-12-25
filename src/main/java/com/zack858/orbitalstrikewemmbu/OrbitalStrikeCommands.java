@@ -1248,7 +1248,7 @@ public class OrbitalStrikeCommands {
         } else if (setting.equalsIgnoreCase("npc-behavior")) {
             String v = value.trim().toLowerCase();
             if (!v.equals("idle") && !v.equals("walk") && !v.equals("fight") && !v.equals("chungie") && !v.equals("wedge") && !v.equals("life")) {
-                source.sendFailure(Component.literal("Use idle, walk, fight, chungie or wedge"));
+                source.sendFailure(Component.literal("Use idle, walk, fight, chungie, wedge or life"));
                 return 0;
             } else {
                 config.setNpcBehavior(v);
@@ -1261,7 +1261,7 @@ public class OrbitalStrikeCommands {
                     case "wedge" -> "Wedge mode: NPCs follow whoever pulled the rod in a V formation and attack monsters and other players within "
                         + (int)config.getNpcGuardRadius()
                         + " blocks of them";
-                    case "chungie" -> "Chungie mode: NPCs now chase and attack any player nearby (creative/spectator players are left alone)";
+                    case "chungie" -> "Chungie mode: NPCs now surround and attack any player nearby, on Peaceful too (creative, spectator and vanished players are left alone, and nobody gets hurt in the lobby)";
                     default -> "NPCs now stand still";
                 };
                 source.sendSuccess(() -> Component.literal(msg).withStyle(ChatFormatting.GREEN), true);
