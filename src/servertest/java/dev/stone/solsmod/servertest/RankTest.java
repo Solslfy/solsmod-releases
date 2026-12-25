@@ -42,6 +42,65 @@ final class RankTest {
             t.command("solsmod-rank delete vip");
             t.command("deop RankOp");
         });
+        registerOffline(tests);
+    }
+
+    private static void registerOffline(Map<String, ServerTests.Test> tests) {
+        tests.put("ranks: of players who are offline", t -> {
+            TestClient away = t.join("RankAway");
+            t.leave(away);
+            TestClient op = t.join("RankOp2");
+            t.command("op RankOp2");
+            t.command("solsmod-rank create vip2 gold");
+
+            check(suggests(t, op, "solsmod-rank Ranka").contains("RankAway"), "an offline player isn't suggested: " + suggests(t, op, "solsmod-rank "));
+            check(suggests(t, op, "solsmod-rank rankop").contains("RankOp2"), "an online player isn't suggested");
+            says(t, op, "solsmod-rank rankaway", "RankAway has no rank");
+            says(t, op, "solsmod-rank rankaway vip2", "RankAway is now [VIP2]. They're offline");
+            says(t, op, "solsmod-rank RankAway", "RankAway has the rank vip2");
+            away = t.join("RankAway");
+            shows(t, away, "[VIP2] RankAway", 10, "ranked while offline");
+            t.leave(away);
+            says(t, op, "solsmod-rank RankAway builder", "RankAway is now builder. They're offline");
+            says(t, op, "solsmod-rank RankAway none", "RankAway is now unranked. They're offline");
+            TestClient back = t.join("RankAway");
+            ServerTests.sleep(1500);
+            check(t.fromServer(() -> t.player(back).getTabListDisplayName() == null), "still has a rank that was taken away while they were offline");
+            t.leave(back);
+
+            // someone who never joined can have one ready
+            says(t, op, "solsmod-rank RankNew vip2", "Nobody called that has joined yet");
+            shows(t, t.join("RankNew"), "[VIP2] RankNew", 10, "ranked before they ever joined");
+
+            // an op can't take the Owner's rank away, online or offline; the console (or the Owner) can
+            t.command("solsmod-rank RankAway owner");
+            says(t, op, "solsmod-rank RankAway none", "Only the Owner can change the Owner's rank");
+            says(t, op, "solsmod-rank RankAway vip2", "Only the Owner can change the Owner's rank");
+            says(t, op, "solsmod-rank RankAway", "RankAway has the rank owner");
+            says(t, op, "solsmod-rank RankAway nothing", "Rank must be");
+            t.command("solsmod-rank RankAway none");
+            says(t, op, "solsmod-rank RankAway", "RankAway has no rank");
+            t.command("solsmod-rank RankNew none");
+            t.command("solsmod-rank delete vip2");
+            t.command("deop RankOp2");
+        });
+    }
+
+    private static void says(ServerTests t, TestClient c, String command, String answer) {
+        c.chat().clear();
+        c.command(command);
+        for (int i = 0; i < 100 && !c.wasTold(answer); i++) {
+            ServerTests.sleep(50);
+        }
+        check(c.wasTold(answer), "/" + command + " says " + c.chat().stream().map(Component::getString).toList() + " instead of " + answer);
+    }
+
+    private static java.util.List<String> suggests(ServerTests t, TestClient c, String typed) {
+        return t.fromServer(() -> {
+            var commands = t.server.getCommands().getDispatcher();
+            return commands.getCompletionSuggestions(commands.parse(typed, t.player(c).createCommandSourceStack())).join()
+                .getList().stream().map(com.mojang.brigadier.suggestion.Suggestion::getText).toList();
+        });
     }
 
     /** Waits until the player's tab name, tab order and the tag above their head all say this. */
