@@ -104,7 +104,7 @@ final class Models {
         m.add(hood);
         m.add(on(hood, "white_concrete", 0, 0.02, 0, 0.24, 0.16, 1.16));
         m.add(box("black_concrete", 0, 0.5, 1.75, 1.3, 0.14, 0.12));
-        pair(m, box("sea_lantern", 0.33, 0.66, 1.6, 0.2, 0.15, 0.1));
+        pair(m, box("sea_lantern", 0.31, 0.66, 1.6, 0.2, 0.15, 0.1));
         // two seats
         m.add(box("black_concrete", 0, 0.66, -0.12, 0.64, 0.18, 0.6));
         m.add(turned("black_concrete", 0, 1.0, -0.48, 0.6, 0.72, 0.12, 0, -10, 0));
@@ -328,7 +328,7 @@ final class Models {
         m.add(box("sea_lantern", 0, 2.7, 0, 0.3, 0.16, 0.3));
         // a beam of light in rings instead of a shaft
         m.add(box("sea_lantern", 0, 1.05, 0, 0.16, 2.1, 0.16));
-        m.add(box("light_blue_stained_glass", 0, 1.25, 0, 0.36, 1.7, 0.36));
+        m.add(box("light_blue_stained_glass", 0, 1.27, 0, 0.36, 1.7, 0.36));
         m.add(turned("cyan_concrete", 0, 1.55, 0, 0.5, 0.1, 0.5, 45, 0, 0));
         m.add(box("black_concrete", 0, 0.8, 0, 0.56, 0.12, 0.56));
         m.add(turned("cyan_concrete", 0, 0.45, 0, 0.44, 0.1, 0.44, 45, 0, 0));
