@@ -10,10 +10,11 @@ import dev.stone.solsmod.SolsLog;
 import dev.stone.solsmod.pearl.Blueprint;
 import dev.stone.solsmod.pearl.NpcBrain;
 import dev.stone.solsmod.sub.Disguise;
+import dev.stone.solsmod.sub.Vanish;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -39,8 +40,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Entity.RemovalReason;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -121,6 +122,8 @@ public final class Assistant {
                     } else {
                         comeTo(owner);
                     }
+                } else if (player != null && server.getPlayerList().getPlayers().stream().anyMatch(Vanish::is)) {
+                    leave(server); // only vanished players are on
                 }
             }
         }
@@ -128,7 +131,7 @@ public final class Assistant {
 
     public static ServerPlayer owner(MinecraftServer server) {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            if (!(p instanceof AssistantPlayer)) {
+            if (!(p instanceof AssistantPlayer) && !Vanish.is(p)) { // it would show others where a vanished player is
                 return p;
             }
         }

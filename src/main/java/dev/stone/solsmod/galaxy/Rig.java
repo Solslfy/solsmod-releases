@@ -927,7 +927,7 @@ final class Rig {
             return i != null;
         }
         if (e instanceof ServerPlayer p) {
-            return planet != null && g.turretsShoot(planet, p);
+            return planet != null && !dev.stone.solsmod.sub.Vanish.is(p) && g.turretsShoot(planet, p);
         }
         return e instanceof Enemy;
     }

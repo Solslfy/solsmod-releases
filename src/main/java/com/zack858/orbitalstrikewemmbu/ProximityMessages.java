@@ -1,5 +1,6 @@
 package com.zack858.orbitalstrikewemmbu;
 
+import dev.stone.solsmod.sub.Vanish;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -20,55 +21,34 @@ public class ProximityMessages {
         }
     }
 
+    /** With proximity messages on, tells the players near this one that they joined or left. */
+    public static void tellNearby(ServerPlayer player, String message) {
+        OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
+        if (config.isProximityMessagesEnabled()) {
+            for (ServerPlayer other : player.level().getServer().getPlayerList().getPlayers()) {
+                if (other != player && other.level() == player.level() && other.position().distanceTo(player.position()) <= config.getProximityRange()) {
+                    other.sendSystemMessage(Component.translatable(message, player.getDisplayName()).withStyle(ChatFormatting.YELLOW));
+                }
+            }
+        }
+    }
+
     public static void registerEventHandlers() {
         ServerMessageEvents.ALLOW_GAME_MESSAGE
             .register((server, message, overlay) -> !OrbitalStrikeWemmbuMod.getConfig().isProximityMessagesEnabled() || !isProximityMessage(message));
-        ServerPlayConnectionEvents.JOIN
-            .register(
-                (handler, sender, server) -> {
-                    OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
-                    if (config.isProximityMessagesEnabled()) {
-                        ServerPlayer player = handler.getPlayer();
-                        Vec3 joinPos = new Vec3(player.getX(), player.getY(), player.getZ());
-                        ServerLevel playerWorld = player.level();
-
-                        for (ServerPlayer other : server.getPlayerList().getPlayers()) {
-                            if (!other.equals(player) && other.level().equals(playerWorld)) {
-                                Vec3 otherPos = new Vec3(other.getX(), other.getY(), other.getZ());
-                                if (otherPos.distanceTo(joinPos) <= config.getProximityRange()) {
-                                    other.sendSystemMessage(
-                                        Component.translatable("multiplayer.player.joined", player.getDisplayName()).withStyle(ChatFormatting.YELLOW)
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            );
-        ServerPlayConnectionEvents.DISCONNECT
-            .register(
-                (handler, server) -> {
-                    OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
-                    if (config.isProximityMessagesEnabled()) {
-                        ServerPlayer player = handler.getPlayer();
-                        Vec3 quitPos = new Vec3(player.getX(), player.getY(), player.getZ());
-                        ServerLevel playerWorld = player.level();
-
-                        for (ServerPlayer other : server.getPlayerList().getPlayers()) {
-                            if (!other.equals(player) && other.level().equals(playerWorld)) {
-                                Vec3 otherPos = new Vec3(other.getX(), other.getY(), other.getZ());
-                                if (otherPos.distanceTo(quitPos) <= config.getProximityRange()) {
-                                    other.sendSystemMessage(
-                                        Component.translatable("multiplayer.player.left", player.getDisplayName()).withStyle(ChatFormatting.YELLOW)
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            );
+        // a vanished player already "left" when they vanished
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            if (!Vanish.is(handler.getPlayer())) {
+                tellNearby(handler.getPlayer(), "multiplayer.player.joined");
+            }
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            if (!Vanish.is(handler.getPlayer())) {
+                tellNearby(handler.getPlayer(), "multiplayer.player.left");
+            }
+        });
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
-            if (entity instanceof ServerPlayer deadPlayer) {
+            if (entity instanceof ServerPlayer deadPlayer && !Vanish.is(deadPlayer)) {
                 OrbitalStrikeConfig config = OrbitalStrikeWemmbuMod.getConfig();
                 if (config.isProximityMessagesEnabled()) {
                     Vec3 deathPos = new Vec3(deadPlayer.getX(), deadPlayer.getY(), deadPlayer.getZ());

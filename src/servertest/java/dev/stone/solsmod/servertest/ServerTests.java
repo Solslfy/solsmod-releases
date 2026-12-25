@@ -51,6 +51,7 @@ public final class ServerTests implements ModInitializer {
         RankTest.register(TESTS);
         CommandNamesTest.register(TESTS);
         DisguiseTest.register(TESTS);
+        VanishTest.register(TESTS);
     }
 
     public final MinecraftServer server;
@@ -120,6 +121,8 @@ public final class ServerTests implements ModInitializer {
                 this.clients.forEach(TestClient::leave);
                 sleep(500);
                 this.clients.clear();
+                // the death ban tests turn the server's on, and then whoever a later test kills is banned
+                onServer(() -> com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod.mainConfig().setDeathBanEnabled(false));
                 this.lastDone = System.nanoTime();
             }
         }

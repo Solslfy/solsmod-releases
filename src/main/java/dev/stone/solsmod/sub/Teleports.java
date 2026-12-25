@@ -54,7 +54,7 @@ public final class Teleports {
     public static void register() {
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> {
             var players = (com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack>) (c, b) ->
-                SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource().getServer()), b);
+                SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b);
             d.register(Commands.literal("tpa").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
                 .executes(c -> request(c, false))));
             d.register(Commands.literal("tpahere").then(Commands.argument("player", StringArgumentType.word()).suggests(players)

@@ -60,7 +60,8 @@ public final class Ranks {
         GAMEMODE("gamemode", "use /gamemode on themselves"),
         SPAWN_BYPASS("spawn_bypass", "build in spawn protection and use /spawnzone"),
         NO_RTP_COOLDOWN("no_rtp_cooldown", "use /rtp with no cooldown"),
-        DISGUISE("disguise", "use /disguise on themselves");
+        DISGUISE("disguise", "use /disguise on themselves"),
+        VANISH("vanish", "use /vanish");
 
         final String id;
         final String what;

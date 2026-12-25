@@ -5,6 +5,7 @@ import com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod;
 import dev.stone.solsmod.assistant.Assistant;
 import dev.stone.solsmod.assistant.AssistantPlayer;
 import dev.stone.solsmod.mixin.EntityFlagInvoker;
+import dev.stone.solsmod.sub.Vanish;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -538,7 +539,7 @@ public final class NpcBrain {
                         if (s.build == null || !buildTick(level, npc, s)) {
                             if (npc instanceof AssistantPlayer) {
                                 ServerPlayer owner = s.owner == null ? null : level.getServer().getPlayerList().getPlayer(s.owner);
-                                if (owner == null || owner.level() != level) {
+                                if (owner == null || owner.level() != level || Vanish.is(owner)) {
                                     owner = Assistant.owner(level.getServer());
                                     if (owner != null && owner.level() != level) {
                                         owner = null;
@@ -589,7 +590,7 @@ public final class NpcBrain {
                                     }
                                 } else if (mode.equals("wedge")) {
                                     ServerPlayer ownerx = s.owner == null ? null : level.getServer().getPlayerList().getPlayer(s.owner);
-                                    if (ownerx != null && ownerx.level() == level && !ownerx.isSpectator() && ownerx.isAlive()) {
+                                    if (ownerx != null && ownerx.level() == level && !ownerx.isSpectator() && !Vanish.is(ownerx) && ownerx.isAlive()) {
                                         double radius = OrbitalStrikeWemmbuMod.getConfig().getNpcGuardRadius();
                                         guardTarget(level, npc, s, ownerx, radius);
                                         if (s.target == null || !fight(level, npc, s)) {
@@ -601,7 +602,7 @@ public final class NpcBrain {
                                 } else {
                                     if (mode.equals("fight")) {
                                         ServerPlayer ownerx = s.owner == null ? null : level.getServer().getPlayerList().getPlayer(s.owner);
-                                        if (ownerx != null && (ownerx.level() != level || ownerx.isSpectator() || !ownerx.isAlive())) {
+                                        if (ownerx != null && (ownerx.level() != level || ownerx.isSpectator() || Vanish.is(ownerx) || !ownerx.isAlive())) {
                                             ownerx = null;
                                         }
 
@@ -821,7 +822,7 @@ public final class NpcBrain {
         } else if (!(x instanceof Player p)) {
             return x instanceof Mannequin m && m.entityTags().contains("solsmod_pd_owner:" + owner.getUUID()) ? false : x instanceof Enemy;
         } else {
-            return !p.isCreative() && !p.isSpectator();
+            return !p.isCreative() && !p.isSpectator() && !Vanish.is(p);
         }
     }
 
@@ -1071,7 +1072,7 @@ public final class NpcBrain {
     }
 
     private static boolean huntable(ServerPlayer p, LivingEntity npc) {
-        return p.isAlive() && !p.isRemoved() && p.level() == npc.level() && !p.isSpectator() && !p.isCreative() && npc.distanceTo(p) <= 32.0;
+        return p.isAlive() && !p.isRemoved() && p.level() == npc.level() && !p.isSpectator() && !p.isCreative() && !Vanish.is(p) && npc.distanceTo(p) <= 32.0;
     }
 
     private static boolean hasShield(LivingEntity npc) {
@@ -1148,7 +1149,7 @@ public final class NpcBrain {
                 boolean coming = false;
                 if (e instanceof Mob mob && mob.getTarget() == npc) {
                     coming = true;
-                } else if (e instanceof Player pl && !pl.isSpectator()) {
+                } else if (e instanceof Player pl && !pl.isSpectator() && !Vanish.is(pl)) {
                     Vec3 dir = me.subtract(pl.getEyePosition()).normalize();
                     coming = pl.getViewVector(1.0F).dot(dir) > 0.9 || npc.getLastHurtByMob() == pl && npc.tickCount - npc.getLastHurtByMobTimestamp() < 40;
                 } else if (e == s.target || npc.getLastHurtByMob() == e && npc.tickCount - npc.getLastHurtByMobTimestamp() < 40) {
@@ -1307,7 +1308,7 @@ public final class NpcBrain {
     }
 
     private static boolean untouchable(LivingEntity e) {
-        return e instanceof Player p && (p.isCreative() || p.isSpectator());
+        return e instanceof Player p && (p.isCreative() || p.isSpectator() || Vanish.is(p));
     }
 
     private static LivingEntity ownerTarget(ServerPlayer owner, LivingEntity npc) {
