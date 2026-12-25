@@ -416,7 +416,7 @@ final class IslandShape extends PlanetShape {
             }
             this.home(x, f + 8, 0, ridge);
         }
-        // windows: three wide and two high with shutters and a hedge on both sides, small ones front, back and up in the gables
+        // windows: three wide and two high with shutters and a hedge on both sides, small ones front and back and one up in the front gable
         for (int z : new int[] {-3, 3}) {
             Direction out = z < 0 ? Direction.NORTH : Direction.SOUTH;
             for (int x = -1; x <= 1; x++) {
@@ -433,8 +433,8 @@ final class IslandShape extends PlanetShape {
         for (int x : new int[] {-3, 3}) {
             this.home(x, f + 2, -2, front);
             this.home(x, f + 2, 2, front);
-            this.home(x, f + 6, 0, front);
         }
+        this.home(-3, f + 6, 0, front); // only in the front gable: the chimney is against the back one
         // the porch
         for (int z = -2; z <= 2; z++) {
             for (int x = -5; x <= -4; x++) {

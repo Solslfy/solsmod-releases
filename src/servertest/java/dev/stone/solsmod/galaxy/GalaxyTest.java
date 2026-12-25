@@ -355,6 +355,7 @@ public final class GalaxyTest {
             BlockPos door = at.offset(-5, 0, -2);
             check(level.getBlockState(door.offset(7, 9, 0)).is(Blocks.CAMPFIRE), "no smoking chimney");
             check(BlockPos.betweenClosedStream(door.offset(-7, -6, 0), door.offset(-7, 4, 0)).anyMatch(q -> level.getBlockState(q).is(Blocks.DIRT_PATH)) || home.type == PlanetType.DESERT, "no path to the door");
+            check(!level.getBlockState(door.offset(6, 5, 0)).is(Blocks.GLASS_PANE), "a window looks into the chimney");
             // nothing is in the way from the path, over the porch and through the door
             for (int x = -4; x < 0; x++) {
                 for (int y = 0; y < 2; y++) {
