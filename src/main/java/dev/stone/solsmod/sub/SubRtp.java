@@ -89,7 +89,7 @@ final class SubRtp {
         }
         ChunkPos cp = new ChunkPos(x >> 4, z >> 4);
         level.getChunkSource().addTicketAndLoadWithRadius(TicketType.PORTAL, cp, 1).thenRunAsync(() -> {
-            if (p.isRemoved() || !SubServers.groupOf(p.level()).equals(sub.name)) {
+            if (p.isRemoved() || Freeze.is(p) || !SubServers.groupOf(p.level()).equals(sub.name)) {
                 SEARCHING.remove(p.getUUID());
                 return;
             }

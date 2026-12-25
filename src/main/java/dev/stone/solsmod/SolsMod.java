@@ -378,13 +378,29 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("disguise", "Show as another name: /disguise <name> [showrank|hiderank]. Ops can disguise someone else: /disguise <player> <name>. /undisguise stops it, /realname shows who's who. Commands like /tp and /gamemode find you by both names"),
         java.util.Map.entry("undisguise", "Take off your disguise, also when an op gave it to you. Ops: /undisguise <player> takes off someone else's"),
         java.util.Map.entry("vanish", "Nobody sees or hears you, and it looks like you left: /vanish, and again to come back. It lasts through rejoining. /vanish list shows who's vanished"),
+        java.util.Map.entry("kick", "Kick a player: /kick <player> [reason]"),
+        java.util.Map.entry("ban", "Ban a player, also when they're offline: /ban <player> [time] [reason], like /ban Bob 7d griefing. Without a time it's for good"),
+        java.util.Map.entry("tempban", "Ban a player for a while: /tempban <player> <time> [reason]"),
+        java.util.Map.entry("unban", "Let a banned player back in: /unban <player>"),
+        java.util.Map.entry("pardon", "The same as /unban"),
+        java.util.Map.entry("mute", "Stop a player from chatting and messaging: /mute <player> [time] [reason]. Without a time it's until /unmute"),
+        java.util.Map.entry("unmute", "Let a muted player talk again: /unmute <player>"),
+        java.util.Map.entry("warn", "Warn a player: /warn <player> <reason>. They see it big on their screen, or when they join"),
+        java.util.Map.entry("unwarn", "Take back a player's last warning: /unwarn <player>"),
+        java.util.Map.entry("freeze", "Keep a player where they are: /freeze <player> [reason]. They can only look around and chat, and nothing hurts them"),
+        java.util.Map.entry("unfreeze", "Let a frozen player go: /unfreeze <player>"),
+        java.util.Map.entry("invsee", "Look at what a player carries: /invsee <player> [enderchest]. You can't take anything"),
+        java.util.Map.entry("history", "What staff did to a player before, and if they're banned, muted or frozen: /history <player> [page]"),
+        java.util.Map.entry("staffchat", "Talk to the other staff online: /staffchat <message> (or /sc)"),
+        java.util.Map.entry("sc", "Short for /staffchat"),
+        java.util.Map.entry("tp", "Teleport to a player: /tp <player>"),
         java.util.Map.entry("home", "Your homes in this sub server (if it has them on): set, rename, delete, and click one to go there"),
         java.util.Map.entry("spawnzone", "Ops and Builders: show or hide the spawn protection circle of the sub server you're in"),
         java.util.Map.entry("solsmod-backup", "Back up the lobby or a sub server: /solsmod-backup <all|lobby|name>, list, restore, auto <hours|off>, onrestart on|off"),
         java.util.Map.entry("strike", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create <name> <normal|flat|void|galaxy>, import, delete, npc, npcskin, setspawn, unban, lobby on|off, copy <from> <to|all>. rtp, gamemode, difficulty, home, returnspot, locatorbar, spawnprotect, lock and settings take a name or all. settings <name|all> deathban <on|off|kick|permanent|30m|1h|1d> sets the death ban. galaxy <name> protection <minutes> sets how long new players in a galaxy are shielded, shield <player> off|<minutes> changes one player's shield, offlineraids on|off"),
         java.util.Map.entry("galaxy", "In a galaxy sub server: your civilization, workshop and ships. visitors shows who can visit (friend <player>, helper <player> lets them invite others too, open on|off for everyone), map, rename <name>, shield off, giveup (start over: your planet is reset), stuck (get home when you're stranded). Ops: mod teleports to any planet"),
-        java.util.Map.entry("solsmod-rank", "Give a player a rank, also when they're offline: /solsmod-rank <player> <owner|builder|none|one you made> (ops show OP, unless their rank is above OP). Without a rank it says which one they have. /solsmod-rank order opens a menu to reorder ranks, change color and bold, and see who has each. /solsmod-rank edit <rank> gamemodes <all|none|survival creative ...> picks which game modes it can switch to"),
+        java.util.Map.entry("solsmod-rank", "Give a player a rank, also when they're offline: /solsmod-rank <player> <owner|builder|none|one you made> (ops show OP, unless their rank is above OP). Without a rank it says which one they have. /solsmod-rank order opens a menu to reorder ranks, change color and bold, and see who has each. Moderators: /solsmod-rank create mod red, then /solsmod-rank perms mod to pick what they can do (kick, ban, mute, warn, freeze, invsee, teleport and more), and /solsmod-rank edit <rank> gamemodes <all|none|survival creative ...> picks which game modes it can switch to"),
         java.util.Map.entry("solsmod-textures", "Playing without Solsmod and blocks look different? This asks your game again to use the server's textures"),
         java.util.Map.entry("solsmod-give", "Give yourself a Solsmod block or item"),
         java.util.Map.entry("solsmod-soundrange", "Show how far nearby sound blocks can be heard"),
@@ -593,6 +609,7 @@ public class SolsMod implements ModInitializer {
         ServerRestart.register();
         dev.stone.solsmod.sub.Disguise.register();
         dev.stone.solsmod.sub.Vanish.register();
+        dev.stone.solsmod.sub.Moderation.register();
         dev.stone.solsmod.pearl.NpcCommands.register();
         dev.stone.solsmod.sub.SubSettings.register();
         dev.stone.solsmod.sub.Teleports.register();
@@ -721,7 +738,7 @@ public class SolsMod implements ModInitializer {
                         List<String> extra = new java.util.ArrayList<>();
                         for (var node : root.getChildren()) {
                             String name = node.getName();
-                            if ((!VANILLA_COMMANDS.contains(name) || name.equals("gamemode") && !source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                            if ((!VANILLA_COMMANDS.contains(name) || (name.equals("gamemode") || name.equals("tp")) && !source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
                                 && !listed.contains(name) && !name.equals("polymer") && node.canUse(source)) {
                                 extra.add(name);
                             }

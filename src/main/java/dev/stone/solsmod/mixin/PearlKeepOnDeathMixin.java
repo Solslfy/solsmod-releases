@@ -66,6 +66,10 @@ public abstract class PearlKeepOnDeathMixin {
                     && owner.connection.player == owner
                     && owner.connection.isAcceptingMessages()) {
                     ci.cancel();
+                    if (dev.stone.solsmod.sub.Freeze.is(owner)) {
+                        self.discard();
+                        return;
+                    }
                     Vec3 at = self.position();
                     ServerPlayer moved = owner.teleport(
                         new TeleportTransition(

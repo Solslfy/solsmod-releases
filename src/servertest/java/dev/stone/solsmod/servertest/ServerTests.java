@@ -54,6 +54,7 @@ public final class ServerTests implements ModInitializer {
         CommandNamesTest.register(TESTS);
         DisguiseTest.register(TESTS);
         VanishTest.register(TESTS);
+        ModerationTest.register(TESTS);
     }
 
     public final MinecraftServer server;
@@ -101,6 +102,9 @@ public final class ServerTests implements ModInitializer {
         }, "Test client ticks");
         ticker.setDaemon(true);
         ticker.start();
+
+        // at night creepers blew up the ground the players stand on, and they were kicked for floating
+        command("gamerule spawn_monsters false");
 
         String only = System.getProperty("solstest.only", "");
         int ran = 0;

@@ -48,7 +48,11 @@ public final class Teleports {
 
     /** Remembers where a player is, for /back (call before teleporting them). */
     static void rememberBack(ServerPlayer p) {
-        BACK.put(p.getUUID(), SubServers.here(p));
+        rememberBack(p, SubServers.here(p));
+    }
+
+    static void rememberBack(ServerPlayer p, SubServers.Spot was) {
+        BACK.put(p.getUUID(), was);
     }
 
     public static void register() {
@@ -300,7 +304,7 @@ public final class Teleports {
             var e = it.next();
             ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
             Warmup w = e.getValue();
-            if (p == null || p.isDeadOrDying()) {
+            if (p == null || p.isDeadOrDying() || Freeze.is(p)) {
                 it.remove();
                 continue;
             }
