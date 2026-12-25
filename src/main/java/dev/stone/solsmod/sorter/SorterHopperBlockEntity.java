@@ -290,7 +290,7 @@ public class SorterHopperBlockEntity extends RandomizableContainerBlockEntity im
 
     @Override
     protected Component getDefaultName() {
-        return Component.translatable("block.solsmod.sorter_hopper");
+        return dev.stone.solsmod.SolsPolymer.named("block.solsmod.sorter_hopper");
     }
 
     @Override

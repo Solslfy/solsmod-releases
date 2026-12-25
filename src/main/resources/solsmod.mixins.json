@@ -87,6 +87,7 @@
     "VanishSleepMixin",
     "VanishSpawnerMixin",
     "VanishStatusMixin",
+    "StandInClickMixin",
     "VanishSuggestMixin",
     "VanishTabMixin",
     "VanishTeamChatMixin",

@@ -51,7 +51,8 @@ public class SorterHopperBlock extends HopperBlock {
                 } else {
                     SorterListMenu.open(sp, be);
                 }
-            } else if (hasEditButton(sp)) {
+            } else if (!dev.stone.solsmod.SolsPolymer.active() || hasEditButton(sp) && !be.hasCustomName()) {
+                // (on a server their game knows a sorter by its title, so a renamed one gets no Edit list button there)
                 player.openMenu(be); // the hopper screen, with an Edit list button
             } else {
                 SorterVanillaMenu.open(sp, be); // a chest row with a Sorting list button
@@ -107,6 +108,12 @@ public class SorterHopperBlock extends HopperBlock {
             player.closeContainer();
             ServerPlayNetworking.send(player, SorterPayloads.Open.of(be));
         }
+    }
+
+    /** Puts an item on the list, or takes it off when it's on there. By name: numbers differ between Solsmod versions. */
+    public static void pick(ServerPlayer player, BlockPos pos, net.minecraft.resources.Identifier item) {
+        BuiltInRegistries.ITEM.getOptional(item).ifPresentOrElse(i -> filter(player, pos, 0, BuiltInRegistries.ITEM.getId(i)),
+            () -> player.sendOverlayMessage(Component.literal("This server doesn't have that item").withStyle(ChatFormatting.RED)));
     }
 
     public static void filter(ServerPlayer player, BlockPos pos, int action, int value) {

@@ -20,13 +20,15 @@ import net.minecraft.world.item.Items;
 public class TextInputMenu extends AnvilMenu {
     private final Consumer<String> done;
     private final Runnable back;
+    private final String blank;
     private String text;
     private boolean finished;
 
-    public TextInputMenu(int id, Inventory inv, String initial, Consumer<String> done, Runnable back) {
+    public TextInputMenu(int id, Inventory inv, String initial, String blank, Consumer<String> done, Runnable back) {
         super(id, inv, ContainerLevelAccess.NULL);
         this.done = done;
         this.back = back;
+        this.blank = blank;
         this.text = initial == null ? "" : initial;
         // a name tag in and a name tag out, named what you type: your game predicts the anvil's result itself while you
         // type, and when it matches what the server sends, the slot doesn't flick back and forth
@@ -50,7 +52,7 @@ public class TextInputMenu extends AnvilMenu {
         }
         ItemStack confirm = new ItemStack(Items.NAME_TAG);
         if (this.text.isBlank()) {
-            confirm.set(DataComponents.CUSTOM_NAME, Component.literal("Turn it off"));
+            confirm.set(DataComponents.CUSTOM_NAME, Component.literal(this.blank));
         } else {
             confirm.set(DataComponents.CUSTOM_NAME, Component.literal(this.text));
         }
@@ -100,7 +102,12 @@ public class TextInputMenu extends AnvilMenu {
 
     /** Opens a text box titled `title`; `done` gets the typed text, `back` runs if it's closed without confirming. */
     public static void open(ServerPlayer player, String title, String initial, Consumer<String> done, Runnable back) {
+        open(player, title, initial, "Turn it off", done, back);
+    }
+
+    /** The same, with what the button says while nothing is typed. */
+    public static void open(ServerPlayer player, String title, String initial, String blank, Consumer<String> done, Runnable back) {
         player.openMenu(new net.minecraft.world.SimpleMenuProvider(
-            (id, inv, p) -> new TextInputMenu(id, inv, initial, done, back), Component.literal(title)));
+            (id, inv, p) -> new TextInputMenu(id, inv, initial, blank, done, back), Component.literal(title)));
     }
 }

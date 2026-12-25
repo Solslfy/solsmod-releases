@@ -106,6 +106,16 @@ public class EventDetectorBlock extends Block implements EntityBlock {
         }
     }
 
+    /** An op whose game shows a plain block here has no settings key for it: an empty hand opens them. */
+    @Override
+    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (!(player instanceof ServerPlayer sp) || !sp.getMainHandItem().isEmpty() || !dev.stone.solsmod.SolsPolymer.seesStandIns(sp) || !EventDetectorMod.isOp(sp)) {
+            return InteractionResult.PASS;
+        }
+        EventDetectorMod.openSettings(sp, pos);
+        return InteractionResult.SUCCESS_SERVER;
+    }
+
     public static void activate(ServerLevel level, BlockPos pos, BlockState state) {
         int ticks = DetectorSettings.get(level.getServer()).pulseTicks();
         if (level.getBlockEntity(pos) instanceof EventDetectorBlockEntity be) {

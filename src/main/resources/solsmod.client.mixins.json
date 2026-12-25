@@ -6,7 +6,7 @@
     "PlayerInfoCacheMixin", "OwnNameTagMixin", "OwnShownNameMixin",
     "ClearLavaFogMixin", "ClearLavaScreenMixin",
     "ClientPlayerInfoAccessor",
-    "CreativeStandInFilterMixin", "PearlSeenFarMixin"
+    "CreativeOwnItemMixin", "CreativeStandInFilterMixin", "PearlSeenFarMixin"
   ],
   "injectors": {
     "defaultRequire": 1

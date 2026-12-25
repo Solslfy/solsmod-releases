@@ -98,6 +98,12 @@ final class StandInLookTest {
         for (Direction d : HopperBlock.FACING.getPossibleValues()) {
             blocks.put("sorter " + d.getName(), SolsMod.SORTER_HOPPER.defaultBlockState().setValue(HopperBlock.FACING, d));
         }
+        blocks.put("sensor", SolsMod.BLOCK_SENSOR.defaultBlockState());
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            blocks.put("converter " + d.getName(), SolsMod.PULSE_CONVERTER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, d));
+            blocks.put("shortener " + d.getName(), SolsMod.PULSE_SHORTENER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, d)
+                .setValue(dev.stone.solsmod.pulse.PulseShortenerBlock.LENGTH, 4));
+        }
         blocks.put("panel", SolsMod.COPYCAT_PANEL.defaultBlockState().setValue(CopycatPanelBlock.SIDE.get(Direction.DOWN), false).setValue(CopycatPanelBlock.SIDE.get(Direction.NORTH), true));
         Map<String, BlockPos> at = new LinkedHashMap<>();
         blocks.forEach((name, state) -> {
@@ -145,6 +151,9 @@ final class StandInLookTest {
                     case "guardian" -> !is(is, "dark_prismarine") ? is : squares(c, pos, Map.of("clay", 6 / 16.0, "brown_terracotta", 2 / 16.0));
                     case "guardian on" -> !is(is, "dark_prismarine") ? is : squares(c, pos, Map.of("snow_block", 6 / 16.0, "orange_concrete", 2 / 16.0));
                     case "panel" -> panel(c, pos, 3);
+                    case "sensor" -> !is(is, "observer") ? is : squares(c, pos, Map.of("red_stained_glass", 1.0));
+                    case String s when s.startsWith("converter ") -> !is(is, "repeater") ? is : bar(c, pos, "stone", Direction.byName(s.substring(10)), 3);
+                    case String s when s.startsWith("shortener ") -> !is(is, "repeater") ? is : bar(c, pos, "polished_blackstone", Direction.byName(s.substring(10)), 1);
                     default -> !is(is, "hopper") ? is : spouts(c, pos, Direction.byName(e.getKey().substring(7)));
                 };
             });
@@ -193,6 +202,19 @@ final class StandInLookTest {
     private static String panel(TestClient c, BlockPos pos, double pixels) {
         var all = c.displays(pos);
         return all.size() == 1 && Math.abs(all.getFirst().scale().z() - pixels / 16 - 0.02) < 0.001 ? null : all.toString();
+    }
+
+    /** One block on top of a repeater, so many pixels from its middle to the side where the repeater's other torch is. */
+    private static String bar(TestClient c, BlockPos pos, String block, Direction facing, double pixels) {
+        var all = c.displays(pos);
+        if (all.size() != 1) {
+            return "it has " + all;
+        }
+        var d = all.getFirst();
+        Vector3f middle = d.turn().transform(new Vector3f(d.scale()).mul(0.5F)).add(d.move()).mul(16);
+        // the torch that doesn't move is on the side the signal comes out, which is where it faces away from
+        boolean right = Math.abs(middle.x() - facing.getStepX() * pixels) < 0.01 && Math.abs(middle.z() - facing.getStepZ() * pixels) < 0.01 && middle.y() < 0;
+        return right && BuiltInRegistries.BLOCK.getKey(d.block().getBlock()).getPath().equals(block) ? null : d + " is at " + middle;
     }
 
     /** A green spout to where it faces, and a red one down unless that's where it faces. */

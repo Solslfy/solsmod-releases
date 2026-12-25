@@ -15,6 +15,22 @@ import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 
 public class SolsModClient implements ClientModInitializer {
+    /**
+     * Does the world we're in have the same Solsmod blocks and items as this game? Not on a server without Solsmod or with another
+     * version of it: sending it one of our items there disconnects us, or gives a different item.
+     */
+    public static boolean serverSharesOurs() {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.hasSingleplayerServer() || mc.getConnection() == null) {
+            return true;
+        }
+        if (eu.pb4.polymer.networking.api.client.PolymerClientNetworking.getMetadata(dev.stone.solsmod.SolsPolymer.CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE) == null) {
+            // Solsmod from before 1.99.2 doesn't say, and doesn't offer its own look-alikes to us: ours are all there is until it updates
+            return ClientPlayNetworking.canSend(SorterPayloads.Filter.TYPE);
+        }
+        return dev.stone.solsmod.SolsPolymer.sharesOurs(id -> eu.pb4.polymer.networking.api.client.PolymerClientNetworking.getMetadata(id, net.minecraft.nbt.StringTag.TYPE));
+    }
+
     @Override
     public void onInitializeClient() {
         OwnNameTag.register();
@@ -22,6 +38,7 @@ public class SolsModClient implements ClientModInitializer {
         // tells a Solsmod server (Polymer) that this player has Solsmod: real blocks and items, no stand-ins
         eu.pb4.polymer.networking.api.client.PolymerClientNetworking.setClientMetadata(dev.stone.solsmod.SolsPolymer.CLIENT_MARK, net.minecraft.nbt.StringTag.valueOf(dev.stone.solsmod.SolsPolymer.version()));
         eu.pb4.polymer.networking.api.client.PolymerClientNetworking.setClientMetadata(dev.stone.solsmod.SolsPolymer.CLIENT_FINGERPRINT, net.minecraft.nbt.StringTag.valueOf(dev.stone.solsmod.SolsPolymer.fingerprint()));
+        eu.pb4.polymer.networking.api.client.PolymerClientNetworking.setClientMetadata(dev.stone.solsmod.SolsPolymer.CLIENT_NUMBERS, net.minecraft.nbt.StringTag.valueOf(dev.stone.solsmod.SolsPolymer.numbers()));
         HotkeyProfiles.register();
         UpdateNotice.register();
         ClientPlayNetworking.registerGlobalReceiver(SensorPayloads.Open.TYPE, (payload, ctx) -> {

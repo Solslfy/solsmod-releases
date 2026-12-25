@@ -43,7 +43,7 @@ public class AutoDropperBlockEntity extends DispenserBlockEntity implements Item
 
     @Override
     protected Component getDefaultName() {
-        return Component.translatable("block.solsmod.auto_dropper");
+        return dev.stone.solsmod.SolsPolymer.named("block.solsmod.auto_dropper");
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, AutoDropperBlockEntity be) {

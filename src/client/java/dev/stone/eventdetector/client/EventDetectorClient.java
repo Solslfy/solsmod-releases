@@ -5,6 +5,7 @@ import dev.stone.eventdetector.EventDetectorBlock;
 import dev.stone.eventdetector.EventDetectorMod;
 import dev.stone.eventdetector.ReplaceMode;
 import dev.stone.eventdetector.net.Payloads;
+import dev.stone.solsmod.client.SolsModClient;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -41,7 +42,9 @@ public class EventDetectorClient implements ClientModInitializer {
             HitResult hit = client.hitResult;
             if (hit instanceof BlockHitResult blockHit
                 && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK
-                && client.level.getBlockState(blockHit.getBlockPos()).getBlock() instanceof EventDetectorBlock) {
+                && ClientPlayNetworking.canSend(Payloads.OpenSettingsRequest.TYPE)
+                // on a server with another version it's a plain block here: the server knows if it's a detector
+                && (!SolsModClient.serverSharesOurs() || client.level.getBlockState(blockHit.getBlockPos()).getBlock() instanceof EventDetectorBlock)) {
                 ClientPlayNetworking.send(new Payloads.OpenSettingsRequest(blockHit.getBlockPos()));
             }
         }

@@ -32,11 +32,39 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
 - Mixins: `src/main/resources/solsmod.mixins.json`, `solsmod.client.mixins.json`.
 - `src/servertest/`: the server tests (see Testing).
 
+## Everything works for everyone (the owner's rule, for every change)
+
+Before you call anything done, go through who can meet it, and test the ones it touches:
+
+| Who | What they have | What has to work |
+|---|---|---|
+| No Solsmod, with the resource pack | vanilla blocks in our textures | it looks right, and everything can be used and set up |
+| No Solsmod, said no to the pack | plain vanilla blocks and displays | you can tell what each block is, it has a name, and everything can be used and set up |
+| Older Solsmod than the server | stand-ins like the two above, but its own screens and payloads | the same, nothing disconnects them, and they're told to update |
+| Newer Solsmod than the server | the same | the same, and they're told the server is behind |
+| Solsmod on a server without it | a vanilla server | nothing of ours is sent there or offered in creative |
+| Same Solsmod | the real blocks | it still works like before |
+
+- **Never only a screen of our own**: check `ServerPlayNetworking.canSend(player, X.TYPE)`, and give everyone else a chest menu
+  (`ClickMenu`, text with `TextInputMenu`), or at the very least a command. A screen that can't open and says nothing is a bug.
+  A key or client-only feature needs another way in too.
+- **Payloads go to every version**: never change the format of one that was released, give the new one a new id. Send blocks and items by
+  name (`Identifier`), never by number (`getId`): the numbers differ between versions. The same for enums that can grow.
+- **Before the client sends anything**: `ClientPlayNetworking.canSend`. Before it uses one of our items or blocks with the server:
+  `SolsModClient.serverSharesOurs()`. An item number the server doesn't know disconnects the player.
+- **Which check**: `SolsPolymer.hasSolsmod...` = sees the real blocks, `seesStandIns` = doesn't, `canSend` = has that screen (an
+  older Solsmod has it, and still sees stand-ins).
+- **Text**: names of our blocks and items go through `SolsPolymer.named` (or the item's own name), or players without our language file
+  read "block.solsmod.pearl_drop".
+- **Tests**: a test player without the mod with and without the pack (`t.join(name)`, `t.join(name, false)`), see `StandInLookTest` for
+  looks and `StandInUseTest` for using it. For another version, run the jar of an older release from `main` against your server, and your
+  client against an older server.
+
 ## How it works (things that bite)
 
 - **Polymer**: the server works for vanilla clients too. A client with Solsmod sends its version and a
   fingerprint (every Solsmod registry entry, block state and `SolsPolymer.PROTOCOL`). Same version or same
-  fingerprint = it gets the real blocks; otherwise vanilla stand-ins. Adding or changing a block, item or
+  fingerprint = it gets the real blocks, unless another mod moved their numbers on one side (`SolsPolymer.numbers`); otherwise vanilla stand-ins. Adding or changing a block, item or
   block state changes the fingerprint, so old clients see stand-ins until they update. Keep new client
   features working when the server doesn't have them (and the other way round): check
   `ServerPlayNetworking.canSend` before sending a payload.
@@ -47,6 +75,9 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   block right after it, in `Shown.onPolymerBlockSend`. A display over a stand-in flickers and is gone from far away: only
   do that when there's no block for it, over the vanilla block closest in colour (`SolsPolymer.closest`), not an invisible
   one (Polymer's still hide the sides of the blocks next to them).
+- **Creative**: the server tells its own version, fingerprint and numbers too, so a Solsmod game knows whether its own items mean the same there
+  (`SolsModClient.serverSharesOurs`). If not, it shows the server's stand-ins of them in creative instead (`CreativeStandInFilterMixin`).
+- **Clicking a stand-in** with a block in hand: the player's game thinks it was placed and shows one less. `StandInClickMixin` sends their items again.
 - **Without the resource pack** (`StandInLook`, `TexturesHint`): a player who once pressed No to the pack is never asked again
   by the game, it says no by itself. Only a pack that's `required` asks again, which `/solsmod-textures` does. They see a plain
   vanilla block with the picture drawn on its sides by displays, so a new block with its own texture gets a look in

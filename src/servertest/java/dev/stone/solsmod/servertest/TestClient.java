@@ -184,6 +184,7 @@ public final class TestClient {
     private volatile Component kicked;
     private volatile int menu;
     private volatile int menuState;
+    private volatile List<ItemStack> menuItems = List.of();
     private final List<Component> chat = new CopyOnWriteArrayList<>();
     private volatile Dialog dialog;
     /** The name each player is listed under (above their head too). */
@@ -559,6 +560,17 @@ public final class TestClient {
         return this.menu;
     }
 
+    /** What's in a slot of the open menu, by the name it shows ("" for an empty one). */
+    public String menuName(int slot) {
+        List<ItemStack> items = this.menuItems;
+        return slot >= items.size() || items.get(slot).isEmpty() ? "" : items.get(slot).getHoverName().getString();
+    }
+
+    /** Types in the open anvil screen's name field. */
+    public void type(String text) {
+        this.conn.send(new net.minecraft.network.protocol.game.ServerboundRenameItemPacket(text));
+    }
+
     /** Clicks a slot of the open menu. */
     public void clickMenu(int slot) {
         this.clickMenu(slot, 0);
@@ -773,7 +785,13 @@ public final class TestClient {
             case ClientboundBlockEventPacket b -> this.opened.add(b.getPos().immutable());
             case ClientboundOpenScreenPacket o -> this.menu = o.getContainerId();
             case ClientboundContainerClosePacket c -> this.menu = 0;
-            case ClientboundContainerSetContentPacket c when c.containerId() != 0 -> this.menuState = c.stateId();
+            case ClientboundContainerSetContentPacket c when c.containerId() != 0 -> {
+                this.menuState = c.stateId();
+                this.menuItems = c.items().stream().map(ItemStack::copy).toList();
+                for (int i = 0; i < 9; i++) { // every menu ends with their own inventory and hotbar
+                    this.hotbar[i] = this.menuItems.get(this.menuItems.size() - 9 + i).copy();
+                }
+            }
             case ClientboundContainerSetContentPacket c when c.containerId() == 0 -> {
                 this.stateId = c.stateId();
                 for (int i = 0; i < 9; i++) {

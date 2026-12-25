@@ -34,6 +34,19 @@ public final class SensorPayloads {
         }
     }
 
+    /** Puts a block on the list or takes it off, by name: unlike {@link Filter}'s number it means the same block in every version. */
+    public record Pick(BlockPos pos, Identifier block) implements CustomPacketPayload {
+        public static final Type<SensorPayloads.Pick> TYPE = new Type<>(Identifier.fromNamespaceAndPath("solsmod", "sensor_pick"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SensorPayloads.Pick> CODEC = StreamCodec.composite(
+            BlockPos.STREAM_CODEC, SensorPayloads.Pick::pos, Identifier.STREAM_CODEC, SensorPayloads.Pick::block, SensorPayloads.Pick::new
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     public record Open(BlockPos pos, int dir, int mode, List<Identifier> blocks, boolean locked) implements CustomPacketPayload {
         public static final Type<SensorPayloads.Open> TYPE = new Type<>(Identifier.fromNamespaceAndPath("solsmod", "sensor_open"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SensorPayloads.Open> CODEC = StreamCodec.composite(

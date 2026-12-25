@@ -18,6 +18,7 @@ import eu.pb4.polymer.core.api.block.PolymerBlockUtils;
 import eu.pb4.polymer.core.api.item.PolymerItem;
 import eu.pb4.polymer.core.api.other.PolymerComponent;
 import eu.pb4.polymer.core.api.other.PolymerMenuUtils;
+import eu.pb4.polymer.networking.api.server.PolymerServerNetworking;
 import eu.pb4.polymer.resourcepack.api.PolymerResourcePackUtils;
 import eu.pb4.polymer.virtualentity.api.BlockWithElementHolder;
 import eu.pb4.polymer.virtualentity.api.ElementHolder;
@@ -41,6 +42,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
@@ -52,7 +54,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.MossyCarpetBlock;
 import net.minecraft.world.level.block.MultifaceBlock;
@@ -86,13 +87,21 @@ public final class SolsPolymer {
 
     /** Called last in Solsmod's init, after every Solsmod block, item and menu is registered. */
     public static void init() {
+        // a Solsmod game compares these with its own (sharesOurs), so it knows whose items it can show in creative
+        PolymerServerNetworking.setServerMetadata(CLIENT_MARK, StringTag.valueOf(version()));
+        PolymerServerNetworking.setServerMetadata(CLIENT_FINGERPRINT, StringTag.valueOf(fingerprint()));
         active = FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER;
         if (!active) {
             return;
         }
+        // not in a LAN world: Fabric makes a guest's numbers the same as the host's there
+        PolymerServerNetworking.setServerMetadata(CLIENT_NUMBERS, StringTag.valueOf(numbers()));
         enableAutoHost();
         showAgainWithPack();
         loadEnglish();
+        // a game without our language file shows the English name, not "block.solsmod.pearl_drop"
+        net.fabricmc.fabric.api.item.v1.DefaultItemComponentEvents.MODIFY.register(items -> items.modify(
+            item -> ours(BuiltInRegistries.ITEM.getKey(item)), (components, item) -> components.set(DataComponents.ITEM_NAME, named(item.getDescriptionId()))));
         PolymerResourcePackUtils.addModAssets("solsmod");
 
         for (BlockEntityType<?> type : BuiltInRegistries.BLOCK_ENTITY_TYPE) {
@@ -175,7 +184,7 @@ public final class SolsPolymer {
 
     /** Sent by Solsmod clients (1.83.0+): a fingerprint of every Solsmod registry entry, see {@link #fingerprint()}. */
     public static final Identifier CLIENT_FINGERPRINT = Identifier.fromNamespaceAndPath("solsmod", "client_fingerprint");
-    /** Bump when a network payload's format changes without any block, item or other registry entry changing. */
+    /** Part of the fingerprint. Doesn't protect payloads: those go to every version, so a new format needs a new payload id. */
     private static final int PROTOCOL = 1;
     private static String fingerprint;
 
@@ -226,9 +235,46 @@ public final class SolsPolymer {
         return fingerprint;
     }
 
-    /** Same version, or a different version with exactly the same blocks, items and the rest (fingerprint). */
-    private static boolean compatible(net.minecraft.nbt.StringTag version, net.minecraft.nbt.StringTag fp) {
-        return sameVersion(version) || fp != null && fp.value().equals(fingerprint());
+    /** Sent by both sides since 1.99.2: see {@link #numbers()}. */
+    public static final Identifier CLIENT_NUMBERS = Identifier.fromNamespaceAndPath("solsmod", "client_numbers");
+    private static String numbers;
+
+    /**
+     * A hash of the numbers that Solsmod's blocks, items and the like have in this game. That's all that goes over the network, and
+     * another mod with blocks of its own on only one side moves them: then the same Solsmod still means different blocks.
+     */
+    public static synchronized String numbers() {
+        if (numbers == null) {
+            List<String> lines = new ArrayList<>();
+            for (var reg : List.of(BuiltInRegistries.BLOCK, BuiltInRegistries.ITEM, BuiltInRegistries.BLOCK_ENTITY_TYPE, BuiltInRegistries.MENU, BuiltInRegistries.DATA_COMPONENT_TYPE)) {
+                numbers(reg, lines);
+            }
+            java.util.Collections.sort(lines);
+            numbers = Integer.toHexString(lines.hashCode());
+        }
+        return numbers;
+    }
+
+    private static <T> void numbers(net.minecraft.core.Registry<T> reg, List<String> lines) {
+        for (T entry : reg) {
+            Identifier id = reg.getKey(entry);
+            if (ours(id)) {
+                lines.add(id + " " + reg.getId(entry) + (entry instanceof Block b ? " " + Block.getId(b.defaultBlockState()) : ""));
+            }
+        }
+    }
+
+    /**
+     * Same version, or a different version with exactly the same blocks, items and the rest (fingerprint), and no other mod
+     * that moved them (numbers, which games before 1.99.2 don't tell).
+     */
+    private static boolean compatible(StringTag version, StringTag fp, StringTag numbers) {
+        return (sameVersion(version) || fp != null && fp.value().equals(fingerprint())) && (numbers == null || numbers.value().equals(numbers()));
+    }
+
+    /** For a Solsmod game, with what the server it's on said about itself: does it have the same Solsmod blocks and items? */
+    public static boolean sharesOurs(Function<Identifier, StringTag> server) {
+        return compatible(server.apply(CLIENT_MARK), server.apply(CLIENT_FINGERPRINT), server.apply(CLIENT_NUMBERS));
     }
 
     /** Does this player run Solsmod? Then they get the real blocks and items, not the vanilla stand-ins. */
@@ -238,13 +284,11 @@ public final class SolsPolymer {
         }
         net.minecraft.network.Connection c = context.get(PacketContext.CONNECTION);
         // a different Solsmod version has different blocks and items: treat it like a vanilla player (look-alikes) so it can still join
-        return c != null && compatible(eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE),
-            eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_FINGERPRINT, net.minecraft.nbt.StringTag.TYPE));
+        return c != null && sharesOurs(id -> PolymerServerNetworking.getMetadata(c, id, StringTag.TYPE));
     }
 
     static boolean hasSolsmod(net.minecraft.server.network.ServerCommonPacketListenerImpl handler) {
-        return compatible(eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE),
-            eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, CLIENT_FINGERPRINT, net.minecraft.nbt.StringTag.TYPE));
+        return sharesOurs(id -> PolymerServerNetworking.getMetadata(handler, id, StringTag.TYPE));
     }
 
     /** Synced as-is to Solsmod players, hidden (vanilla look-alike) for everyone else. */
@@ -271,21 +315,6 @@ public final class SolsPolymer {
 
     public static boolean hasSolsmodContext(PacketContext context) {
         return hasSolsmod(context);
-    }
-
-    private static final Identifier OLD_CLIENT_MARK = Identifier.fromNamespaceAndPath("solsmod", "client");
-
-    /** Any version of Solsmod at all (it has its own Solsmod items in its creative tabs, even if the version differs). */
-    public static boolean anySolsmod(net.minecraft.network.Connection c) {
-        if (c == null) {
-            return false;
-        }
-        return eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE) != null
-            || eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, OLD_CLIENT_MARK, net.minecraft.nbt.IntTag.TYPE) != null;
-    }
-
-    public static boolean anySolsmod(PacketContext context) {
-        return context != null && anySolsmod(context.get(PacketContext.CONNECTION));
     }
 
     public static boolean hasSolsmodClient(net.minecraft.server.network.ServerCommonPacketListenerImpl handler) {
@@ -340,9 +369,11 @@ public final class SolsPolymer {
                 return Blocks.HOPPER.defaultBlockState().setValue(HopperBlock.FACING, f == Direction.UP ? Direction.DOWN : f);
             };
             case "elder_guardian_block" -> st -> Blocks.DARK_PRISMARINE.defaultBlockState();
-            case "pulse_converter" -> st -> Blocks.COMPARATOR.defaultBlockState()
-                .setValue(ComparatorBlock.FACING, st.getValue(BlockStateProperties.HORIZONTAL_FACING))
-                .setValue(ComparatorBlock.POWERED, st.getValue(BlockStateProperties.POWERED));
+            // its second torch is where the button is
+            case "pulse_converter" -> st -> Blocks.REPEATER.defaultBlockState()
+                .setValue(RepeaterBlock.FACING, st.getValue(BlockStateProperties.HORIZONTAL_FACING))
+                .setValue(RepeaterBlock.DELAY, 3)
+                .setValue(RepeaterBlock.POWERED, st.getValue(BlockStateProperties.POWERED));
             case "pulse_shortener" -> st -> Blocks.REPEATER.defaultBlockState()
                 .setValue(RepeaterBlock.FACING, st.getValue(BlockStateProperties.HORIZONTAL_FACING))
                 .setValue(RepeaterBlock.DELAY, intProp(st, "length", 1))
@@ -821,16 +852,11 @@ public final class SolsPolymer {
             }
             return PolymerResourcePackUtils.hasMainPack(context) ? stack.get(DataComponents.ITEM_MODEL) : ICONS.get(this.id.getPath());
         }
+    }
 
-        @Override
-        public void modifyBasePolymerItemStack(ItemStack out, ItemStack stack, PacketContext context, HolderLookup.Provider lookup) {
-            if (stack.get(DataComponents.CUSTOM_NAME) != null) {
-                return;
-            }
-            String key = stack.getItem().getDescriptionId();
-            out.set(DataComponents.ITEM_NAME, PolymerResourcePackUtils.hasMainPack(context)
-                ? Component.translatable(key) : Component.literal(ENGLISH.getOrDefault(key, key)));
-        }
+    /** One of our names, in English for a game that doesn't know it (no Solsmod and no resource pack, or an older Solsmod). */
+    public static Component named(String key) {
+        return Component.translatableWithFallback(key, ENGLISH.get(key));
     }
 
     // ---------------------------------------------------------------- setup helpers

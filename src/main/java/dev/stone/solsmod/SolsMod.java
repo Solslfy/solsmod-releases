@@ -629,6 +629,10 @@ public class SolsMod implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(
             SensorPayloads.Filter.TYPE, (payload, ctx) -> BlockSensorBlock.filter(ctx.player(), payload.pos(), payload.action(), payload.value())
         );
+        PayloadTypeRegistry.serverboundPlay().register(SensorPayloads.Pick.TYPE, SensorPayloads.Pick.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(SensorPayloads.Pick.TYPE, (payload, ctx) -> BlockSensorBlock.pick(ctx.player(), payload.pos(), payload.block()));
+        PayloadTypeRegistry.serverboundPlay().register(SorterPayloads.Pick.TYPE, SorterPayloads.Pick.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(SorterPayloads.Pick.TYPE, (payload, ctx) -> SorterHopperBlock.pick(ctx.player(), payload.pos(), payload.item()));
         PayloadTypeRegistry.clientboundPlay().register(SorterPayloads.Open.TYPE, SorterPayloads.Open.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SorterPayloads.Filter.TYPE, SorterPayloads.Filter.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SorterPayloads.OpenList.TYPE, SorterPayloads.OpenList.CODEC);
