@@ -784,7 +784,8 @@ public final class PearlDrop {
      * already fit (air, a ladder, an open door) are left alone.
      */
     public static Vec3 onSurface(ServerLevel level, Vec3 feet) {
-        if (fits(level, feet)) {
+        // (exactly: a pearl can end a thousandth of a block inside the ground, and whoever stands there sinks all the way in)
+        if (fits(level, feet.subtract(0.0, 0.009999, 0.0))) {
             return feet;
         }
         BlockPos pos = BlockPos.containing(feet.x, feet.y, feet.z);
