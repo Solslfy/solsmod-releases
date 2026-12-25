@@ -108,7 +108,8 @@ tasks.named("runServerTest") {
 		new File(dir, "eula.txt").text = "eula=true\n"
 		def port = new ServerSocket(0).withCloseable { it.localPort } // a free one: the last run's can still be taken
 		new File(dir, "server.properties").text = "online-mode=false\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\n" +
-			"server-ip=127.0.0.1\nserver-port=${port}\nview-distance=3\nsimulation-distance=3\nmax-tick-time=-1\n"
+			"server-ip=127.0.0.1\nserver-port=${port}\nview-distance=3\nsimulation-distance=3\nmax-tick-time=-1\n" +
+			"command-spam-threshold-seconds=0\n" // off: a test types faster than a person, and would be kicked for it
 	}
 	doLast {
 		// a server that crashes while starting closes with exit code 0

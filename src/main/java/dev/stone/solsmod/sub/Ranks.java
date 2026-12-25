@@ -1,7 +1,10 @@
 package dev.stone.solsmod.sub;
 
+import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import dev.stone.solsmod.SolsMod;
 import java.io.IOException;
@@ -22,6 +25,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.GameModeArgument;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
@@ -33,11 +37,13 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permissions;
 import net.minecraft.server.players.NameAndId;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 
 /**
  * Ranks: Owner, OP (everyone opped, automatically) and Builder (can build in the lobby and use /gamemode on
- * themselves). The rank shows before the name in chat and the tab list, and the tab list is sorted by rank.
+ * themselves). The Owner picks which game modes a rank can switch to.
+ * The rank shows before the name in chat and the tab list, and the tab list is sorted by rank.
  * An op with a rank whose layer is above OP's shows that rank instead of OP.
  */
 public final class Ranks {
@@ -54,7 +60,7 @@ public final class Ranks {
     private static final Map<UUID, Rank> SET = new HashMap<>();
     private static final Map<UUID, String> SHOWN = new HashMap<>();
 
-    /** What a rank can let you do. Ops and the Owner can do all of it; Builders the first three. */
+    /** What a rank can let you do. Ops and the Owner can do all of it; Builders the first three (the Owner can limit their game modes). */
     public enum Perm {
         LOBBY_BUILD("lobby_build", "build in the lobby"),
         GAMEMODE("gamemode", "use /gamemode on themselves"),
@@ -89,6 +95,9 @@ public final class Ranks {
         boolean bold;
         final java.util.EnumSet<Perm> perms = java.util.EnumSet.noneOf(Perm.class);
 
+        /** The game modes /gamemode gives them, when they have GAMEMODE. */
+        final java.util.EnumSet<GameType> modes = java.util.EnumSet.allOf(GameType.class);
+
         /** Where the rank sits in the tab list: higher layers are listed first. */
         int layer = 10;
 
@@ -104,13 +113,14 @@ public final class Ranks {
         }
     }
 
-    /** How Owner, OP and Builder look (color, bold) and their layer. Their tags and permissions stay fixed. */
+    /** How Owner, OP and Builder look (color, bold) and their layer. Their tags and permissions stay fixed, except Builder's game modes. */
     private static final Map<Rank, Custom> BUILTIN = new java.util.EnumMap<>(Rank.class);
 
     private static void builtinDefaults() {
         BUILTIN.put(Rank.OWNER, new Custom("owner", ChatFormatting.GOLD, 40));
         BUILTIN.put(Rank.OP, new Custom("op", ChatFormatting.RED, 30));
         BUILTIN.put(Rank.BUILDER, new Custom("builder", ChatFormatting.DARK_GREEN, 20));
+        BUILTIN.get(Rank.BUILDER).perms.addAll(List.of(Perm.LOBBY_BUILD, Perm.GAMEMODE, Perm.SPAWN_BYPASS));
     }
 
     static {
@@ -132,11 +142,38 @@ public final class Ranks {
         if (r == Rank.OP || r == Rank.OWNER || p.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) {
             return true;
         }
-        if (r == Rank.BUILDER && (perm == Perm.LOBBY_BUILD || perm == Perm.GAMEMODE || perm == Perm.SPAWN_BYPASS)) {
-            return true;
-        }
-        Custom c = customOf(p);
+        Custom c = r == Rank.BUILDER ? BUILTIN.get(r) : customOf(p);
         return c != null && c.perms.contains(perm);
+    }
+
+    /** The game modes /gamemode gives whoever runs it: all of them for ops, the Owner and the console, else what their rank allows. */
+    private static EnumSet<GameType> modesOf(CommandSourceStack s) {
+        ServerPlayer p = s.getPlayer();
+        if (p == null || s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) || of(p) == Rank.OP || of(p) == Rank.OWNER) {
+            return EnumSet.allOf(GameType.class);
+        }
+        Custom c = of(p) == Rank.BUILDER ? BUILTIN.get(Rank.BUILDER) : customOf(p);
+        return c == null || !c.perms.contains(Perm.GAMEMODE) ? EnumSet.noneOf(GameType.class) : c.modes;
+    }
+
+    private static String names(java.util.Collection<GameType> modes) {
+        return String.join(", ", modes.stream().map(GameType::getName).toList());
+    }
+
+    /** Reads the saved game modes. Ranks from before 1.95.0 have none saved: they keep all of them. */
+    private static void loadModes(Custom c, CompoundTag d) {
+        d.getString("gamemodes").ifPresent(saved -> {
+            c.modes.clear();
+            for (GameType m : GameType.values()) {
+                if (List.of(saved.split(",")).contains(m.getName())) {
+                    c.modes.add(m);
+                }
+            }
+        });
+    }
+
+    private static void saveModes(Custom c, CompoundTag d) {
+        d.putString("gamemodes", String.join(",", c.modes.stream().map(GameType::getName).toList()));
     }
     private static MinecraftServer server;
 
@@ -288,6 +325,7 @@ public final class Ranks {
                         c.perms.add(pm);
                     }
                 }
+                loadModes(c, d);
                 CUSTOM.put(id, c);
             }
             CompoundTag built = t.getCompoundOrEmpty("custom_builtin");
@@ -300,6 +338,12 @@ public final class Ranks {
                 }
                 c.bold = d.getBooleanOr("bold", c.bold);
                 c.layer = d.getIntOr("layer", c.layer);
+                if (rk == Rank.BUILDER) {
+                    loadModes(c, d);
+                    if (!d.getBooleanOr("gamemode", true)) {
+                        c.perms.remove(Perm.GAMEMODE);
+                    }
+                }
             }
             CompoundTag who = t.getCompoundOrEmpty("custom_players");
             for (String k : who.keySet()) {
@@ -327,6 +371,7 @@ public final class Ranks {
             d.putBoolean("bold", c.bold);
             d.putString("perms", String.join(",", c.perms.stream().map(pm -> pm.id).toList()));
             d.putInt("layer", c.layer);
+            saveModes(c, d);
             defs.put(id, d);
         });
         CompoundTag built = new CompoundTag();
@@ -335,6 +380,10 @@ public final class Ranks {
             d.putString("color", c.color.name().toLowerCase(java.util.Locale.ROOT));
             d.putBoolean("bold", c.bold);
             d.putInt("layer", c.layer);
+            if (rk == Rank.BUILDER) {
+                saveModes(c, d);
+                d.putBoolean("gamemode", c.perms.contains(Perm.GAMEMODE));
+            }
             built.put(rk.name(), d);
         });
         t.put("custom_builtin", built);
@@ -562,7 +611,7 @@ public final class Ranks {
         r.color = col;
         r.bold = bold;
         CUSTOM.put(id, r);
-        return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id + ", add permissions with /solsmod-rank edit " + id + " perm");
+        return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id + ", add permissions with /solsmod-rank edit " + id + " perm, pick its game modes with /solsmod-rank edit " + id + " gamemodes");
     }
 
     private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> CUSTOM_IDS =
@@ -606,7 +655,13 @@ public final class Ranks {
 
     static String describe(Custom r) {
         return "[" + r.tag + "] " + r.id + ": " + r.color.name().toLowerCase(java.util.Locale.ROOT) + (r.bold ? ", bold" : "") + ", layer " + r.layer
-            + (builtin(r) ? "" : r.perms.isEmpty() ? ", no extra permissions" : ", can " + String.join(", ", r.perms.stream().map(pm -> pm.what).toList()));
+            + (builtin(r) ? "" : r.perms.isEmpty() ? ", no extra permissions" : ", can " + can(r));
+    }
+
+    /** What a rank lets you do, with the game modes when it isn't all of them. */
+    private static String can(Custom r) {
+        return String.join(", ", r.perms.stream()
+            .map(pm -> pm == Perm.GAMEMODE && r.modes.size() < GameType.values().length ? pm.what + " (only " + names(r.modes) + ")" : pm.what).toList());
     }
 
     private static void commands(CommandDispatcher<CommandSourceStack> d) {
@@ -653,7 +708,7 @@ public final class Ranks {
                 StringBuilder sb = new StringBuilder("Ranks (highest layer first in the tab list):");
                 sb.append("\n ").append(describe(BUILTIN.get(Rank.OWNER))).append(" (everything)");
                 sb.append("\n ").append(describe(BUILTIN.get(Rank.OP))).append(" (everyone opped, everything)");
-                sb.append("\n ").append(describe(BUILTIN.get(Rank.BUILDER))).append(" (lobby building, /gamemode, spawn protection)");
+                sb.append("\n ").append(describe(BUILTIN.get(Rank.BUILDER))).append(", can ").append(can(BUILTIN.get(Rank.BUILDER)));
                 for (Custom r : CUSTOM.values()) {
                     long n = CUSTOM_SET.values().stream().filter(r.id::equals).count();
                     sb.append("\n ").append(describe(r)).append(" (").append(n).append(n == 1 ? " player)" : " players)");
@@ -708,7 +763,17 @@ public final class Ranks {
                     .then(Commands.literal("perm").then(Commands.argument("perm", StringArgumentType.word())
                         .suggests((c, b) -> SharedSuggestionProvider.suggest(java.util.Arrays.stream(Perm.values()).map(pm -> pm.id), b))
                         .then(Commands.literal("on").executes(c -> perm(c, true)))
-                        .then(Commands.literal("off").executes(c -> perm(c, false)))))))
+                        .then(Commands.literal("off").executes(c -> perm(c, false)))))
+                    .then(Commands.literal("gamemodes")
+                        .executes(c -> {
+                            Custom r = customArg(c);
+                            if (r == null) {
+                                return 0;
+                            }
+                            c.getSource().sendSuccess(() -> Component.literal(modesText(r)).withStyle(ChatFormatting.GREEN), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("modes", StringArgumentType.greedyString()).suggests(MODES).executes(Ranks::gamemodes)))))
             // giving ranks
             .then(Commands.argument("player", StringArgumentType.word())
                 .suggests((c, b) -> SharedSuggestionProvider.suggest(knownNames(), b))
@@ -865,7 +930,7 @@ public final class Ranks {
             return 0;
         }
         if (builtin(r)) {
-            c.getSource().sendFailure(Component.literal("Owner and OP can do everything, and Builder's permissions are fixed. Make your own rank for other permission sets."));
+            c.getSource().sendFailure(Component.literal("Owner and OP can do everything, and Builder's permissions are fixed (only its game modes aren't: /solsmod-rank edit builder gamemodes). Make your own rank for other permission sets."));
             return 0;
         }
         if (on) {
@@ -876,7 +941,83 @@ public final class Ranks {
         return ok(c, describe(r));
     }
 
-    /** Builders can use /gamemode on themselves (not on others). */
+    /** Suggests the game modes that aren't typed yet, one after the other, and all or none as the first word. */
+    private static final SuggestionProvider<CommandSourceStack> MODES = (c, b) -> {
+        String typed = b.getRemaining();
+        int word = Math.max(typed.lastIndexOf(' '), typed.lastIndexOf(',')) + 1;
+        List<String> before = List.of(typed.substring(0, word).toLowerCase(java.util.Locale.ROOT).split("[ ,]+"));
+        List<String> left = new java.util.ArrayList<>();
+        for (GameType m : GameType.values()) {
+            if (!before.contains(m.getName())) {
+                left.add(m.getName());
+            }
+        }
+        if (word == 0) {
+            left.add("all");
+            left.add("none");
+        } else if (before.contains("all") || before.contains("none")) {
+            left.clear();
+        }
+        return SharedSuggestionProvider.suggest(left, b.createOffset(b.getStart() + word));
+    };
+
+    private static String modesText(Custom r) {
+        String who = "[" + r.tag + "] " + r.id;
+        if (r == BUILTIN.get(Rank.OWNER) || r == BUILTIN.get(Rank.OP)) {
+            return who + " can switch to every game mode";
+        }
+        if (!r.perms.contains(Perm.GAMEMODE)) {
+            return who + " can't use /gamemode";
+        }
+        if (r.modes.size() == GameType.values().length) {
+            return who + " can switch to every game mode";
+        }
+        return who + " can only switch to " + names(r.modes)
+            + (r.modes.contains(GameType.SURVIVAL) ? "" : " (not back to survival: add survival if they should)");
+    }
+
+    /** /solsmod-rank edit <rank> gamemodes all|none|<modes>: which game modes /gamemode gives the rank. */
+    private static int gamemodes(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c) {
+        Custom r = customArg(c);
+        if (r == null) {
+            return 0;
+        }
+        if (r == BUILTIN.get(Rank.OWNER) || r == BUILTIN.get(Rank.OP)) {
+            c.getSource().sendFailure(Component.literal("Owner and OP can always switch to every game mode"));
+            return 0;
+        }
+        String typed = StringArgumentType.getString(c, "modes").trim().toLowerCase(java.util.Locale.ROOT);
+        if (typed.equals("none")) {
+            r.perms.remove(Perm.GAMEMODE);
+            return ok(c, modesText(r));
+        }
+        EnumSet<GameType> modes = EnumSet.noneOf(GameType.class);
+        if (typed.equals("all")) {
+            modes = EnumSet.allOf(GameType.class);
+        } else {
+            for (String word : typed.split("[ ,]+")) {
+                GameType m = GameType.byName(word, null);
+                if (m == null && !word.isEmpty()) {
+                    c.getSource().sendFailure(Component.literal("No game mode called " + word + ". Use all, none or any of: "
+                        + names(EnumSet.allOf(GameType.class)) + ", e.g. /solsmod-rank edit " + r.id + " gamemodes survival creative"));
+                    return 0;
+                }
+                if (m != null) {
+                    modes.add(m);
+                }
+            }
+            if (modes.isEmpty()) {
+                c.getSource().sendFailure(Component.literal("Use all, none or any of: " + names(EnumSet.allOf(GameType.class))));
+                return 0;
+            }
+        }
+        r.modes.clear();
+        r.modes.addAll(modes);
+        r.perms.add(Perm.GAMEMODE);
+        return ok(c, modesText(r));
+    }
+
+    /** Builders and ranks that may can use /gamemode on themselves (not on others), for the game modes their rank has. */
     @SuppressWarnings("unchecked")
     private static void builderGamemode(CommandDispatcher<CommandSourceStack> d) {
         CommandNode<CommandSourceStack> gm = d.getRoot().getChild("gamemode");
@@ -888,15 +1029,37 @@ public final class Ranks {
         try {
             Field f = CommandNode.class.getDeclaredField("requirement");
             f.setAccessible(true);
-            f.set(gm, ((Predicate<CommandSourceStack>) f.get(gm)).or(builder));
             for (CommandNode<CommandSourceStack> mode : gm.getChildren()) {
                 for (CommandNode<CommandSourceStack> target : mode.getChildren()) {
                     f.set(target, ((Predicate<CommandSourceStack>) f.get(target)).and(op)); // others: ops only
                 }
+                onlyTheirModes(mode);
             }
+            f.set(gm, ((Predicate<CommandSourceStack>) f.get(gm)).or(builder)); // last: if a limit above couldn't be set, only ops have the command
         } catch (ReflectiveOperationException | RuntimeException e) {
             SolsMod.LOGGER.warn("Couldn't let builders use /gamemode: {}", e.toString());
         }
+    }
+
+    /** Makes /gamemode's <gamemode> suggest and take only the game modes modesOf says. */
+    private static void onlyTheirModes(CommandNode<CommandSourceStack> mode) throws ReflectiveOperationException {
+        Field suggestions = ArgumentCommandNode.class.getDeclaredField("customSuggestions");
+        suggestions.setAccessible(true);
+        suggestions.set(mode, (SuggestionProvider<CommandSourceStack>) (c, b) ->
+            SharedSuggestionProvider.suggest(modesOf(c.getSource()).stream().map(GameType::getName), b));
+        Command<CommandSourceStack> vanilla = mode.getCommand();
+        Field command = CommandNode.class.getDeclaredField("command");
+        command.setAccessible(true);
+        command.set(mode, (Command<CommandSourceStack>) c -> {
+            EnumSet<GameType> can = modesOf(c.getSource());
+            GameType wanted = GameModeArgument.getGameMode(c, mode.getName());
+            if (!can.contains(wanted)) {
+                c.getSource().sendFailure(Component.literal("Your rank can't switch to " + wanted.getName()
+                    + (can.isEmpty() ? "" : ", only to " + names(can))));
+                return 0;
+            }
+            return vanilla.run(c);
+        });
     }
 
     private Ranks() {
