@@ -83,7 +83,9 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   the middle of its own 400 block square. Everything about one is in `solsmod_galaxy.dat` in that world's folder, so
   backups, restores and deleting include it. It adds **no blocks, items or entities** (vanilla players use all of it):
   gear is vanilla items with a hidden tag (`Gear.of`), vehicles and machines (`Rig`) are one saved item display plus
-  looks, a hit box and seats that are made again whenever it loads. Never take entities out of the world inside
+  looks, a hit box and seats that are made again whenever it loads. What they look like is `Models` (at most 55
+  parts each, they're all entities; whoever sits inside looks out of a box, so keep heads inside one box and nothing in front of the pilot's eyes).
+  The item (`models/item/galaxy/<id>.json`) is the same parts, made smaller: change both. Never take entities out of the world inside
   `ENTITY_LOAD`/`ENTITY_UNLOAD` (it crashes the server while a chunk unloads): schedule it. Anything shot from a rig must
   pass that rig to `Arms.shoot`, or it hits its own box. A planet's shape comes only from its seed and size (`PlanetShape`):
   changing that code changes the planets of galaxies that already exist, in the chunks nobody has seen yet.
