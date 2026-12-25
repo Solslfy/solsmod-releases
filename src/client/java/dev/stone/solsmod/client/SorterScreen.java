@@ -175,7 +175,11 @@ public class SorterScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         Item it = this.at(event.x(), event.y());
         if (it != null) {
-            this.send(0, BuiltInRegistries.ITEM.getId(it));
+            if (ClientPlayNetworking.canSend(SorterPayloads.Pick.TYPE)) {
+                ClientPlayNetworking.send(new SorterPayloads.Pick(this.pos, BuiltInRegistries.ITEM.getKey(it)));
+            } else {
+                this.send(0, BuiltInRegistries.ITEM.getId(it)); // a server from before 1.99.2
+            }
             return true;
         } else {
             int li = this.listedAt(event.x(), event.y());

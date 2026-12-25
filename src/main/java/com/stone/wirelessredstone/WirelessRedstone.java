@@ -8,6 +8,9 @@ import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import dev.stone.solsmod.ClickMenu;
+import dev.stone.solsmod.pearl.TextInputMenu;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Registry;
@@ -129,7 +132,48 @@ public class WirelessRedstone implements ModInitializer {
                     return;
             }
 
-            ServerPlayNetworking.send(player, OpenScreenPayload.of(player, pos, be, level.getBlockState(pos)));
+            if (ServerPlayNetworking.canSend(player, OpenScreenPayload.TYPE)) {
+                ServerPlayNetworking.send(player, OpenScreenPayload.of(player, pos, be, level.getBlockState(pos)));
+            }
         }
+    }
+
+    /** Opens a wireless block's settings: Solsmod's own screen, or a chest menu for players without it. */
+    static void openSettings(ServerPlayer player, BlockPos pos, WirelessRedstoneBlockEntity be) {
+        if (ServerPlayNetworking.canSend(player, OpenScreenPayload.TYPE)) {
+            ServerPlayNetworking.send(player, OpenScreenPayload.of(player, pos, be, player.level().getBlockState(pos)));
+            return;
+        }
+        ServerLevel level = player.level();
+        ClickMenu.open(player, "Wireless Redstone Block", 3,
+            () -> !be.isRemoved() && player.level() == level && player.isWithinBlockInteractionRange(pos, 2.0), menu -> {
+                int now = be.getFrequency();
+                int last = FrequencyData.get(level.getServer()).getLastFrequency(player.getUUID());
+                boolean receiver = level.getBlockState(pos).getValue(WirelessRedstoneBlock.RECEIVER);
+                menu.button(4, WIRELESS_BLOCK, FrequencyData.isValid(now) ? "Frequency: " + now : "No frequency set",
+                    FrequencyData.isValid(now) ? ChatFormatting.AQUA : ChatFormatting.RED, () -> {}, "Blocks on the same frequency work together");
+                menu.button(10, Items.NAME_TAG, "Type a frequency", ChatFormatting.GREEN, () -> typeFrequency(player, pos, be), "1 to 9999");
+                menu.button(12, Items.NETHER_STAR, "Unique frequency", ChatFormatting.GREEN,
+                    () -> handleConfigure(new ConfigurePayload(pos, 1, 0), player), "One that no other block uses");
+                menu.button(14, Items.CLOCK, FrequencyData.isValid(last) ? "Last frequency (" + last + ")" : "Last frequency (none)", ChatFormatting.GREEN,
+                    () -> handleConfigure(new ConfigurePayload(pos, 2, 0), player), "The one you used last");
+                menu.button(16, receiver ? Items.REDSTONE_LAMP : Items.REDSTONE_TORCH, "Mode: " + (receiver ? "Receiver" : "Transmitter"), ChatFormatting.GOLD,
+                    () -> handleConfigure(new ConfigurePayload(pos, 3, receiver ? 0 : 1), player),
+                    receiver ? "Gives a signal when a transmitter gets one" : "Sends the signal it gets to the receivers", "Click to switch");
+                menu.closeButton(22);
+            });
+    }
+
+    private static void typeFrequency(ServerPlayer player, BlockPos pos, WirelessRedstoneBlockEntity be) {
+        Runnable back = () -> {
+            // the text box also closes when they go to another world
+            if (!be.isRemoved() && player.level() == be.getLevel() && player.isWithinBlockInteractionRange(pos, 2.0)) {
+                openSettings(player, pos, be);
+            }
+        };
+        TextInputMenu.open(player, "Frequency (1 to 9999)", FrequencyData.isValid(be.getFrequency()) ? "" + be.getFrequency() : "", "Type a number", typed -> {
+            handleConfigure(new ConfigurePayload(pos, 0, typed.matches("[0-9]{1,4}") ? Integer.parseInt(typed) : 0), player);
+            back.run();
+        }, back);
     }
 }

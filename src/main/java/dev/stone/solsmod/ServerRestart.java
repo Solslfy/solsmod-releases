@@ -118,10 +118,21 @@ public final class ServerRestart {
             if (theirs != null && mine != null && AutoUpdater.pendingVersion == null && AutoUpdater.compare(theirs, mine) > 0) {
                 SolsMod.LOGGER.info("[restart] {} has Solsmod {} (this server has {}), checking for the update", handler.getPlayer().getName().getString(), theirs, mine);
                 AutoUpdater.checkSoon();
+                if (!SolsPolymer.hasSolsmodClient(handler)) {
+                    server.execute(() -> handler.getPlayer().sendSystemMessage(Component.literal("This server still has Solsmod " + mine + " and your game has " + theirs
+                        + ", so Solsmod blocks show their plain look for now. The server looks for its update by itself.").withStyle(ChatFormatting.GOLD)));
+                }
             } else if (theirs != null && mine != null && AutoUpdater.compare(theirs, mine) < 0 && !SolsPolymer.hasSolsmodClient(handler)) {
                 // their game is behind: tell them why Solsmod blocks look plain
                 server.execute(() -> handler.getPlayer().sendSystemMessage(Component.literal("This server has Solsmod " + mine + " and your game has " + theirs
                     + ", so Solsmod blocks show their plain look until you update. Your game downloads the update by itself: restart the game once it says it's ready.")
+                    .withStyle(ChatFormatting.GOLD)));
+            }
+        });
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            var tag = eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(handler, SolsPolymer.CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE);
+            if (tag != null && tag.value().equals(SolsPolymer.version()) && SolsPolymer.seesStandIns(handler.getPlayer())) {
+                server.execute(() -> handler.getPlayer().sendSystemMessage(Component.literal("Solsmod blocks show their plain look because one of your other mods adds blocks or items that this server doesn't have.")
                     .withStyle(ChatFormatting.GOLD)));
             }
         });

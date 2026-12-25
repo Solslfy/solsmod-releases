@@ -6,6 +6,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import dev.stone.eventdetector.net.Payloads;
 import java.util.Locale;
 import java.util.Set;
+import dev.stone.solsmod.ClickMenu;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
@@ -30,6 +31,7 @@ import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -85,18 +87,40 @@ public class EventDetectorMod implements ModInitializer {
                 if (!isOp(player)) {
                     player.sendOverlayMessage(Component.literal("Only operators can open Event Detector settings.").withStyle(ChatFormatting.RED));
                 } else {
-                    ServerPlayNetworking.send(player, new Payloads.OpenSettings(payload.pos(), state.getValue(EventDetectorBlock.MODE).ordinal()));
+                    openSettings(player, payload.pos());
                 }
             }
         });
         ServerPlayNetworking.registerGlobalReceiver(Payloads.SetMode.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
-            BlockState state = detectorInReach(player, payload.pos());
-            if (state != null && isOp(player)) {
-                DetectorMode mode = DetectorMode.byId(payload.mode());
-                player.level().setBlock(payload.pos(), state.setValue(EventDetectorBlock.MODE, mode), 3);
-                player.sendOverlayMessage(Component.literal("Event Detector mode: " + mode.displayName()).withStyle(ChatFormatting.GREEN));
+            setMode(player, payload.pos(), DetectorMode.byId(payload.mode()));
+        });
+    }
+
+    private static void setMode(ServerPlayer player, BlockPos pos, DetectorMode mode) {
+        BlockState state = detectorInReach(player, pos);
+        if (state != null && isOp(player)) {
+            player.level().setBlock(pos, state.setValue(EventDetectorBlock.MODE, mode), 3);
+            player.sendOverlayMessage(Component.literal("Event Detector mode: " + mode.displayName()).withStyle(ChatFormatting.GREEN));
+        }
+    }
+
+    /** Solsmod's own screen, or a chest menu for players without it. */
+    static void openSettings(ServerPlayer player, BlockPos pos) {
+        if (ServerPlayNetworking.canSend(player, Payloads.OpenSettings.TYPE)) {
+            BlockState state = player.level().getBlockState(pos);
+            ServerPlayNetworking.send(player, new Payloads.OpenSettings(pos, state.getValue(EventDetectorBlock.MODE).ordinal()));
+            return;
+        }
+        ServerLevel level = player.level();
+        ClickMenu.open(player, "Event Detector", 3, () -> player.level() == level && detectorInReach(player, pos) != null, menu -> {
+            DetectorMode now = level.getBlockState(pos).getValue(EventDetectorBlock.MODE);
+            for (DetectorMode mode : DetectorMode.values()) {
+                boolean on = mode == now;
+                menu.button(10 + mode.ordinal() * 2, mode.icon() == null ? Items.BARRIER : mode.icon(), (on ? "Now: " : "") + mode.displayName(),
+                    on ? ChatFormatting.GREEN : ChatFormatting.WHITE, () -> setMode(player, pos, mode), on ? "It reacts to this" : "Click to make it react to this");
             }
+            menu.closeButton(22);
         });
     }
 

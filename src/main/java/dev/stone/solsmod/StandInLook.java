@@ -2,6 +2,8 @@ package dev.stone.solsmod;
 
 import dev.stone.eventdetector.DetectorMode;
 import dev.stone.eventdetector.EventDetectorBlock;
+import dev.stone.solsmod.pulse.PulseConverterBlock;
+import dev.stone.solsmod.pulse.PulseShortenerBlock;
 import eu.pb4.polymer.resourcepack.api.PolymerResourcePackUtils;
 import eu.pb4.polymer.virtualentity.api.BlockWithElementHolder;
 import eu.pb4.polymer.virtualentity.api.ElementHolder;
@@ -36,8 +38,9 @@ import org.joml.Vector3f;
 /**
  * What a vanilla stand-in can't show by itself, drawn over it for players without Solsmod, so a block looks like it
  * really does: the picture on an event detector, wireless redstone block, elder guardian block and pearl drop (only
- * without the resource pack, which has the real textures), and the sorter hopper's colours (no block is free for a
- * hopper's shape, so also with the pack).
+ * without the resource pack, which has the real textures), what tells a block sensor from an observer and the pulse
+ * blocks from a repeater (the same), and the sorter hopper's colours (no block is free for a hopper's shape, so also
+ * with the pack).
  */
 final class StandInLook implements BlockWithElementHolder {
     /** How far a picture is in front of the block, so the two never flicker. */
@@ -48,7 +51,7 @@ final class StandInLook implements BlockWithElementHolder {
 
     static void register(Block block, String path) {
         switch (path) {
-            case "event_detector", "wireless_redstone_block", "elder_guardian_block", "pearl_drop", "sorter_hopper" ->
+            case "event_detector", "wireless_redstone_block", "elder_guardian_block", "pearl_drop", "sorter_hopper", "block_sensor", "pulse_converter", "pulse_shortener" ->
                 BlockWithElementHolder.registerOverlay(block, new StandInLook(path));
             default -> {
             }
@@ -94,6 +97,7 @@ final class StandInLook implements BlockWithElementHolder {
                 case "event_detector" -> state.getValue(EventDetectorBlock.MODE);
                 case "elder_guardian_block" -> state.getValue(BlockStateProperties.POWERED);
                 case "sorter_hopper" -> state.getValue(HopperBlock.FACING);
+                case "pulse_converter", "pulse_shortener" -> state;
                 default -> this.path;
             };
             if (look.equals(this.drawn)) {
@@ -110,6 +114,15 @@ final class StandInLook implements BlockWithElementHolder {
                     this.square((Boolean) look ? Blocks.CONCRETE.pick(DyeColor.ORANGE) : Blocks.DYED_TERRACOTTA.pick(DyeColor.BROWN), 2, 2, 2);
                 }
                 case "sorter_hopper" -> this.sorter((Direction) look);
+                case "block_sensor" -> this.square(Blocks.STAINED_GLASS.pick(DyeColor.RED), 16, 16, 1); // it's an observer, but red
+                case "pulse_converter" -> { // the button on it, around the repeater's second torch
+                    boolean on = state.getValue(BlockStateProperties.POWERED);
+                    this.bar(state.getValue(PulseConverterBlock.WOOD) ? Blocks.OAK_PLANKS : Blocks.STONE, state, 5, 9, 11, 13, on ? 6.8 : 7.5);
+                }
+                case "pulse_shortener" -> { // its bar, longer for a longer pulse like the real one, around the repeater's second torch
+                    int length = state.getValue(PulseShortenerBlock.LENGTH);
+                    this.bar(state.getValue(BlockStateProperties.POWERED) ? Blocks.REDSTONE_BLOCK : Blocks.POLISHED_BLACKSTONE, state, 6, 12 - 2 * length, 10, 14, 7.5);
+                }
                 default -> {
                 }
             }
@@ -163,6 +176,16 @@ final class StandInLook implements BlockWithElementHolder {
                 this.spout(Blocks.CONCRETE.pick(DyeColor.GREEN), facing.getStepX() * 6, 6, facing.getStepZ() * 6, 4);
                 this.spout(Blocks.CONCRETE.pick(DyeColor.RED), 0, 2.5, 0, 3);
             }
+        }
+
+        /** A block on top of a repeater: x and z in pixels like in the repeater's model, which points south, and how high it ends. */
+        private void bar(Block block, BlockState state, double x0, double z0, double x1, double z1, double top) {
+            DisplayElement e = new SolsPolymer.PackDisplay(block.defaultBlockState(), false);
+            Quaternionf turn = new Quaternionf().rotationY((float) Math.toRadians(-state.getValue(BlockStateProperties.HORIZONTAL_FACING).toYRot()));
+            e.setLeftRotation(turn);
+            e.setScale(new Vector3f((float) (x1 - x0) / 16F, (float) (top - 2) / 16F, (float) (z1 - z0) / 16F));
+            e.setTranslation(turn.transform(new Vector3f((float) (x0 - 8) / 16F, (2 - 8) / 16F, (float) (z0 - 8) / 16F)));
+            this.show(e);
         }
 
         /** 4 pixels wide, x and z from the middle of the block and y from its bottom, in pixels. */

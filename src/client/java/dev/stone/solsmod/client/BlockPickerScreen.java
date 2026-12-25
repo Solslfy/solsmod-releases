@@ -120,7 +120,7 @@ public class BlockPickerScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         Block b = this.at(event.x(), event.y());
         if (b != null) {
-            this.parent.sendFilter(4, BuiltInRegistries.BLOCK.getId(b));
+            this.parent.pick(b);
             return true;
         } else {
             return super.mouseClicked(event, doubleClick);

@@ -32,6 +32,19 @@ public final class SorterPayloads {
         }
     }
 
+    /** Puts a plain item on the list or takes it off, by name: unlike {@link Filter}'s number it means the same item in every version. */
+    public record Pick(BlockPos pos, Identifier item) implements CustomPacketPayload {
+        public static final Type<SorterPayloads.Pick> TYPE = new Type<>(Identifier.fromNamespaceAndPath("solsmod", "sorter_pick"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, SorterPayloads.Pick> CODEC = StreamCodec.composite(
+            BlockPos.STREAM_CODEC, SorterPayloads.Pick::pos, Identifier.STREAM_CODEC, SorterPayloads.Pick::item, SorterPayloads.Pick::new
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     public record Open(BlockPos pos, List<ItemStack> items, int match) implements CustomPacketPayload {
         public static final Type<SorterPayloads.Open> TYPE = new Type<>(Identifier.fromNamespaceAndPath("solsmod", "sorter_open"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SorterPayloads.Open> CODEC = StreamCodec.composite(

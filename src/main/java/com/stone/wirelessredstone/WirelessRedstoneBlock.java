@@ -1,8 +1,6 @@
 package com.stone.wirelessredstone;
 
 import com.mojang.serialization.MapCodec;
-import com.stone.wirelessredstone.network.OpenScreenPayload;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
@@ -74,7 +72,7 @@ public class WirelessRedstoneBlock extends BaseEntityBlock {
             return InteractionResult.PASS;
         } else {
             if (!level.isClientSide() && player instanceof ServerPlayer sp && level.getBlockEntity(pos) instanceof WirelessRedstoneBlockEntity be) {
-                ServerPlayNetworking.send(sp, OpenScreenPayload.of(sp, pos, be, state));
+                WirelessRedstone.openSettings(sp, pos, be);
             }
 
             return InteractionResult.SUCCESS;

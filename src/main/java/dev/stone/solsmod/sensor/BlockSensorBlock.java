@@ -6,6 +6,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -138,7 +139,11 @@ public class BlockSensorBlock extends Block implements EntityBlock {
             return InteractionResult.SUCCESS;
         } else {
             if (player instanceof ServerPlayer sp) {
-                ServerPlayNetworking.send(sp, SensorPayloads.Open.of(level, pos));
+                if (ServerPlayNetworking.canSend(sp, SensorPayloads.Open.TYPE)) {
+                    ServerPlayNetworking.send(sp, SensorPayloads.Open.of(level, pos));
+                } else {
+                    SensorMenu.open(sp, pos);
+                }
             }
 
             return InteractionResult.SUCCESS_SERVER;
@@ -159,8 +164,27 @@ public class BlockSensorBlock extends Block implements EntityBlock {
                 refresh(level, pos, state);
             }
 
-            ServerPlayNetworking.send(player, SensorPayloads.Open.of(level, pos));
+            showAgain(player, pos);
         }
+    }
+
+    /** Solsmod's own screen shows what changed; the chest menu draws itself again. */
+    private static void showAgain(ServerPlayer player, BlockPos pos) {
+        if (ServerPlayNetworking.canSend(player, SensorPayloads.Open.TYPE)) {
+            ServerPlayNetworking.send(player, SensorPayloads.Open.of(player.level(), pos));
+        }
+    }
+
+    /** The block that this item adds to the list, or null. */
+    static Block listed(ItemStack stack) {
+        return stack.getItem() instanceof BlockItem bi ? bi.getBlock()
+            : stack.is(Items.WATER_BUCKET) ? Blocks.WATER : stack.is(Items.LAVA_BUCKET) ? Blocks.LAVA : null;
+    }
+
+    /** Puts a block on the list, or takes it off when it's on there. By name: numbers differ between Solsmod versions. */
+    public static void pick(ServerPlayer player, BlockPos pos, Identifier block) {
+        BuiltInRegistries.BLOCK.getOptional(block).ifPresentOrElse(b -> filter(player, pos, 4, BuiltInRegistries.BLOCK.getId(b)),
+            () -> player.sendOverlayMessage(Component.literal("This server doesn't have that block").withStyle(ChatFormatting.RED)));
     }
 
     public static void filter(ServerPlayer player, BlockPos pos, int action, int value) {
@@ -176,10 +200,7 @@ public class BlockSensorBlock extends Block implements EntityBlock {
                     be.setMode(value);
                     break;
                 case 1:
-                    ItemStack held = player.getMainHandItem();
-                    Block b = held.getItem() instanceof BlockItem bi
-                        ? bi.getBlock()
-                        : (held.is(Items.WATER_BUCKET) ? Blocks.WATER : (held.is(Items.LAVA_BUCKET) ? Blocks.LAVA : null));
+                    Block b = listed(player.getMainHandItem());
                     if (b == null) {
                         player.sendOverlayMessage(Component.literal("Hold a block (or a water/lava bucket) to add it").withStyle(ChatFormatting.RED));
                     } else if (!be.add(b)) {
@@ -222,7 +243,7 @@ public class BlockSensorBlock extends Block implements EntityBlock {
 
             level.playSound(null, pos, SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.BLOCKS, 0.4F, 1.4F);
             refresh(level, pos, state);
-            ServerPlayNetworking.send(player, SensorPayloads.Open.of(level, pos));
+            showAgain(player, pos);
         }
     }
 

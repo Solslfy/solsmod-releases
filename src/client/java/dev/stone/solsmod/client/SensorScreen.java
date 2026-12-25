@@ -192,6 +192,15 @@ public class SensorScreen extends Screen {
         return this.blocks;
     }
 
+    /** On the list, or off it. */
+    void pick(Block b) {
+        if (ClientPlayNetworking.canSend(SensorPayloads.Pick.TYPE)) {
+            ClientPlayNetworking.send(new SensorPayloads.Pick(this.pos, BuiltInRegistries.BLOCK.getKey(b)));
+        } else {
+            this.sendFilter(4, BuiltInRegistries.BLOCK.getId(b)); // a server from before 1.99.2
+        }
+    }
+
     void sendFilter(int action, int value) {
         ClientPlayNetworking.send(new SensorPayloads.Filter(this.pos, action, value));
     }

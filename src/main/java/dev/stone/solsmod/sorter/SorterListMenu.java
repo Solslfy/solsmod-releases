@@ -15,23 +15,29 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 
 /**
  * The sorter's list as a chest menu, for players without Solsmod: the top two rows are the list (click one to take it
- * off), click an item in your own inventory to add it (you keep the item), and Clear empties the list.
+ * off), click an item in your own inventory to add it (you keep the item), Clear empties the list, and the third row is
+ * what has to be the same for an item to match.
  */
 public final class SorterListMenu extends ChestMenu {
-    private static final int CLEAR = 22;
-    private static final int CLOSE = 26;
+    private static final int MATCH = 18;
+    private static final int CLEAR = 30;
+    private static final int CLOSE = 32;
+    private static final int SIZE = 36;
+    private static final List<Item> ICONS = List.of(Items.DIAMOND_SWORD, Items.ENCHANTED_BOOK, Items.NAME_TAG, Items.SMITHING_TABLE, Items.LOOM, Items.POTION,
+        Items.LEATHER_CHESTPLATE, Items.WRITTEN_BOOK);
     private final SimpleContainer box;
     private final SorterHopperBlockEntity be;
     private final ServerPlayer player;
 
     private SorterListMenu(int id, Inventory inv, SimpleContainer box, SorterHopperBlockEntity be, ServerPlayer player) {
-        super(MenuType.GENERIC_9x3, id, inv, box, 3);
+        super(MenuType.GENERIC_9x4, id, inv, box, 4);
         this.box = box;
         this.be = be;
         this.player = player;
@@ -39,7 +45,7 @@ public final class SorterListMenu extends ChestMenu {
     }
 
     public static void open(ServerPlayer p, SorterHopperBlockEntity be) {
-        p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new SorterListMenu(id, inv, new SimpleContainer(27), be, p),
+        p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new SorterListMenu(id, inv, new SimpleContainer(SIZE), be, p),
             Component.literal("Sorter list: click your items to add")));
     }
 
@@ -55,7 +61,7 @@ public final class SorterListMenu extends ChestMenu {
 
     private void draw() {
         List<ItemStack> list = this.be.filter();
-        for (int i = 0; i < 27; i++) {
+        for (int i = 0; i < SIZE; i++) {
             this.box.setItem(i, ItemStack.EMPTY);
         }
         for (int i = 0; i < list.size() && i < 18; i++) {
@@ -65,14 +71,26 @@ public final class SorterListMenu extends ChestMenu {
             s.set(DataComponents.LORE, new ItemLore(lore));
             this.box.setItem(i, s);
         }
+        for (int i = 0; i < ICONS.size(); i++) {
+            boolean counts = i == 0 ? (this.be.match() & SorterHopperBlockEntity.IGNORE_ITEM) == 0 : (this.be.match() & bit(i)) != 0;
+            String what = i == 0 ? "Item type" : SorterHopperBlockEntity.DETAIL_NAMES[i - 1];
+            this.box.setItem(MATCH + i, named(new ItemStack(ICONS.get(i)), what + ": " + (counts ? "counts" : "ignored"), counts ? ChatFormatting.GREEN : ChatFormatting.GRAY,
+                counts ? "Has to be the same as on the list" : "Doesn't matter for this sorter", "Click to change"));
+        }
         this.box.setItem(CLEAR, named(new ItemStack(Items.LAVA_BUCKET), "Clear the list", ChatFormatting.RED, list.size() + " of 18 items"));
         this.box.setItem(CLOSE, named(new ItemStack(Items.OAK_DOOR), "Close", ChatFormatting.GRAY));
         this.broadcastFullState();
     }
 
+    private static int bit(int i) {
+        return i == 0 ? SorterHopperBlockEntity.IGNORE_ITEM : 1 << i - 1;
+    }
+
     @Override
     public void clicked(int slotId, int button, ContainerInput input, Player p) {
-        if (this.be.isRemoved() || input != ContainerInput.PICKUP || slotId < 0) {
+        // checked on every click: a build lock can come on while it's open
+        if (this.be.isRemoved() || input != ContainerInput.PICKUP || slotId < 0
+            || slotId != CLOSE && (!p.mayBuild() || dev.stone.solsmod.sub.SubServers.interactBlocked(p, this.player.level(), this.be.getBlockPos()))) {
             this.broadcastFullState();
             return;
         }
@@ -80,12 +98,14 @@ public final class SorterListMenu extends ChestMenu {
             if (slotId < this.be.filter().size()) {
                 this.be.remove(slotId);
             }
+        } else if (slotId >= MATCH && slotId < MATCH + ICONS.size()) {
+            this.be.toggleDetail(bit(slotId - MATCH));
         } else if (slotId == CLEAR) {
             this.be.clearFilter();
         } else if (slotId == CLOSE) {
             this.player.closeContainer();
             return;
-        } else if (slotId >= 27 && slotId < this.slots.size()) {
+        } else if (slotId >= SIZE && slotId < this.slots.size()) {
             ItemStack yours = this.slots.get(slotId).getItem();
             if (!yours.isEmpty() && !this.be.add(yours)) {
                 this.player.sendOverlayMessage(Component.literal("The list is full (18 items)").withStyle(ChatFormatting.RED));
