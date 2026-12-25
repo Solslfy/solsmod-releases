@@ -38,8 +38,6 @@ final class Civ {
     CompoundTag flying;
     /** The planet they were on a moment ago, to say it when they get to another one. Not saved. */
     int seen = -1;
-    /** They heard that their small planet can be bigger now. Not saved: it's said again after a restart, until they do it. */
-    boolean toldBigger;
 
     Civ(UUID id, String realName) {
         this.id = id;

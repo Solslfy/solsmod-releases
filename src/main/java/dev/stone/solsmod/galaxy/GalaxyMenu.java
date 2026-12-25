@@ -41,7 +41,6 @@ final class GalaxyMenu extends ChestMenu {
     }
 
     static final int MOD = 0;
-    static final int GROW = 2;
     private static final int CIV = 4;
     static final int VISITORS = 6;
     static final int MAP = 8;
@@ -123,10 +122,6 @@ final class GalaxyMenu extends ChestMenu {
         this.box.setItem(VISITORS, named(new ItemStack(Items.PLAYER_HEAD), "Visitors", ChatFormatting.GOLD, List.of(
             Gear.line(c.open ? "Everyone can visit your planets." : c.friends.isEmpty() ? "Nobody can visit your planets yet." : c.friends.size() + (c.friends.size() == 1 ? " player" : " players") + " can visit your planets.", ChatFormatting.GRAY),
             Gear.line("Click to choose who can", ChatFormatting.YELLOW)), false));
-        Planet theirs = GalaxyCommands.theirs(this.player, this.galaxy, c);
-        if (theirs != null) {
-            this.drawGrow(theirs);
-        }
         if (Galaxy.op(this.player)) {
             this.box.setItem(MOD, named(new ItemStack(Items.ENDER_EYE), "Moderator", ChatFormatting.LIGHT_PURPLE, List.of(
                 Gear.line("Go to any planet. Shields and turrets let ops through.", ChatFormatting.GRAY), Gear.line("Click to open (only ops see this)", ChatFormatting.YELLOW)), false));
@@ -160,22 +155,6 @@ final class GalaxyMenu extends ChestMenu {
             this.box.setItem(WORKSHOP + g.ordinal(), named(icon, g.title + (g.amount > 1 ? " x" + g.amount : ""), open ? ChatFormatting.GOLD : ChatFormatting.DARK_GRAY, lore, false));
         }
         this.box.setItem(CLOSE, named(new ItemStack(Items.BARRIER), "Close", ChatFormatting.RED, List.of(), false));
-    }
-
-    private void drawGrow(Planet p) {
-        List<Component> lore = new ArrayList<>();
-        int next = p.nextSize();
-        lore.add(Gear.line("It's " + p.radius * 2 + " blocks wide" + (next == 0 ? ", as big as a planet gets." : "."), ChatFormatting.GRAY));
-        if (p.growing()) {
-            lore.add(Gear.line("It's growing right now", ChatFormatting.GREEN));
-        } else if (next > 0) {
-            lore.add(Gear.line("Make it " + next * 2 + " wide: new land and ore around and", ChatFormatting.GRAY));
-            lore.add(Gear.line("below it. What you built stays where it is.", ChatFormatting.GRAY));
-            lore.add(Component.empty());
-            this.costs(lore, p.growCost());
-            lore.add(!Cost.canPay(this.player, p.growCost()) ? Gear.line("You still need the red ones", ChatFormatting.RED) : Gear.line(p.growCost().isEmpty() ? "Free. Click to grow" : "Click to grow", ChatFormatting.YELLOW));
-        }
-        this.box.setItem(GROW, named(new ItemStack(Items.GRASS_BLOCK), "Make " + p.name + " bigger", next == 0 ? ChatFormatting.GREEN : ChatFormatting.GOLD, lore, false));
     }
 
     private boolean unlocked(Civ c, Gear g) {
@@ -414,13 +393,6 @@ final class GalaxyMenu extends ChestMenu {
     private void mainClick(int slot) {
         Civ c = this.galaxy.civ(this.player);
         if (c.startOver) {
-            return;
-        }
-        Planet theirs = GalaxyCommands.theirs(this.player, this.galaxy, c);
-        if (slot == GROW && theirs != null) {
-            if (!this.galaxy.grow(this.player, theirs)) {
-                this.click(0.5F);
-            }
             return;
         }
         if (slot >= AGES && slot < AGES + Age.values().length) {
