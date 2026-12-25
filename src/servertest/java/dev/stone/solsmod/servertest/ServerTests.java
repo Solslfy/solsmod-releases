@@ -103,6 +103,9 @@ public final class ServerTests implements ModInitializer {
         ticker.setDaemon(true);
         ticker.start();
 
+        // at night creepers blew up the ground the players stand on, and they were kicked for floating
+        command("gamerule spawn_monsters false");
+
         String only = System.getProperty("solstest.only", "");
         int ran = 0;
         List<String> failed = new ArrayList<>();

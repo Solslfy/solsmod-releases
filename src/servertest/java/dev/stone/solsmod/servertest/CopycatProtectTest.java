@@ -8,6 +8,7 @@ import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -36,6 +37,23 @@ final class CopycatProtectTest {
                 t.command("solsmod-sub lobby " + (was ? "on" : "off"));
             }
         });
+        tests.put("lobby protection: explosions", t -> {
+            TestClient c = t.join(NAME);
+            boolean was = t.fromServer(dev.stone.solsmod.sub.SubServers::lobbyMode);
+            try {
+                t.command("solsmod-sub lobby on");
+                check(!blowsUp(t, creeper(t)), "a creeper blew up the lobby");
+                check(!blowsUp(t, t.player(c)), "someone who can't build there blew up the lobby");
+                check(blowsUp(t, null), "an explosion by nobody (an op's strike) broke nothing in the lobby");
+                t.command("solsmod-rank " + NAME + " builder");
+                check(blowsUp(t, t.player(c)), "a Builder's explosion broke nothing in the lobby");
+                t.command("solsmod-sub lobby off");
+                check(blowsUp(t, creeper(t)), "a creeper broke nothing without a lobby");
+            } finally {
+                t.command("solsmod-rank " + NAME + " none");
+                t.command("solsmod-sub lobby " + (was ? "on" : "off"));
+            }
+        });
         tests.put("copycat protection: sub server build lock and spawn protection", t -> {
             t.command("solsmod-sub create panelsub flat");
             TestClient c = t.join(NAME);
@@ -49,6 +67,24 @@ final class CopycatProtectTest {
             breaks(t, c, "anyone in an open sub server");
             t.command("solsmod-sub spawnprotect panelsub on");
             kept(t, c, "in spawn protection");
+        });
+    }
+
+    private static Entity creeper(ServerTests t) {
+        return t.fromServer(() -> net.minecraft.world.entity.EntityTypes.CREEPER.create(t.server.overworld(), net.minecraft.world.entity.EntitySpawnReason.COMMAND));
+    }
+
+    /** Does an explosion by them break a block of dirt, high up in the main world? */
+    private static boolean blowsUp(ServerTests t, Entity by) {
+        return t.fromServer(() -> {
+            ServerLevel level = t.server.overworld();
+            BlockPos pos = new BlockPos(60, 150, 60);
+            level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState());
+            level.explode(by, pos.getX() + 0.5, pos.getY() + 1.5, pos.getZ() + 0.5, 3, by instanceof net.minecraft.world.entity.Mob
+                ? net.minecraft.world.level.Level.ExplosionInteraction.MOB : net.minecraft.world.level.Level.ExplosionInteraction.TNT);
+            boolean gone = level.getBlockState(pos).isAir();
+            level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            return gone;
         });
     }
 

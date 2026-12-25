@@ -260,6 +260,12 @@ public final class SubServers {
         return !(player.isCreative() && player instanceof ServerPlayer sp && sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER));
     }
 
+    /** May this mob's or player's explosion not break anything because it's in the lobby? One by nobody (an op's strike) still does. */
+    public static boolean lobbyBlastBlocked(Level level, Entity by) {
+        return lobbyMode && groupOf(level).equals(LOBBY)
+            && (by instanceof net.minecraft.world.entity.Mob || by instanceof Player p && lobbyLocked(p, level));
+    }
+
     /** A sub server whose build lock doesn't let this player build. */
     static boolean buildLocked(Player player, Level level) {
         Sub sub = SUBS.get(groupOf(level));
