@@ -117,6 +117,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.joml.Quaternionfc;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 
@@ -129,6 +131,7 @@ public final class TestClient {
     /** The numbers a display entity's translation, scale and view range are sent under. */
     private static final int DISPLAY_MOVE = 11;
     private static final int DISPLAY_SCALE = 12;
+    private static final int DISPLAY_TURN = 13;
     private static final int DISPLAY_VIEW_RANGE = 17;
     /** Where the hotbar starts in the player's own inventory screen. */
     private static final int HOTBAR = 36;
@@ -143,6 +146,7 @@ public final class TestClient {
     private final Map<Integer, Byte> flags = new HashMap<>();
     private final Map<BlockPos, BlockState> changedBlocks = new HashMap<>();
     private final Map<Integer, BlockDisplay> blockDisplays = new HashMap<>();
+    private final Map<Integer, ItemDisplay> itemDisplays = new HashMap<>();
     /** How fast each pearl in view flew when the server last said so: the client flies it on from there by itself. */
     private final Map<Integer, Vec3> pearls = new HashMap<>();
     private int pearlsSeen;
@@ -165,6 +169,8 @@ public final class TestClient {
     /** How often the server put this player somewhere: once more for every move it didn't allow. */
     private volatile int putBack;
     private final boolean takesPack;
+    /** Every time the server asked them to use its resource pack. */
+    public final List<ClientboundResourcePackPushPacket> packQuestions = new CopyOnWriteArrayList<>();
     private volatile String disconnected;
     private volatile int menu;
     private volatile int menuState;
@@ -280,20 +286,44 @@ public final class TestClient {
         return this.changedBlocks.get(pos);
     }
 
-    /** A block display in view: where it is, the block it shows and how that block is moved and stretched. */
-    public record BlockDisplay(Vec3 pos, BlockState block, Vector3fc move, Vector3fc scale, float viewRange) {
+    /** A block display in view: where it is, the block it shows and how that block is moved, stretched and turned. */
+    public record BlockDisplay(Vec3 pos, BlockState block, Vector3fc move, Vector3fc scale, float viewRange, Quaternionfc turn) {
         private BlockDisplay with(SynchedEntityData.DataValue<?> v) {
             if (v.value() instanceof BlockState s) {
-                return new BlockDisplay(this.pos, s, this.move, this.scale, this.viewRange);
+                return new BlockDisplay(this.pos, s, this.move, this.scale, this.viewRange, this.turn);
             } else if (v.id() == DISPLAY_MOVE) {
-                return new BlockDisplay(this.pos, this.block, (Vector3fc)v.value(), this.scale, this.viewRange);
+                return new BlockDisplay(this.pos, this.block, (Vector3fc)v.value(), this.scale, this.viewRange, this.turn);
             } else if (v.id() == DISPLAY_SCALE) {
-                return new BlockDisplay(this.pos, this.block, this.move, (Vector3fc)v.value(), this.viewRange);
+                return new BlockDisplay(this.pos, this.block, this.move, (Vector3fc)v.value(), this.viewRange, this.turn);
             } else if (v.id() == DISPLAY_VIEW_RANGE) {
-                return new BlockDisplay(this.pos, this.block, this.move, this.scale, (Float)v.value());
+                return new BlockDisplay(this.pos, this.block, this.move, this.scale, (Float)v.value(), this.turn);
+            } else if (v.id() == DISPLAY_TURN) {
+                return new BlockDisplay(this.pos, this.block, this.move, this.scale, this.viewRange, (Quaternionfc)v.value());
             }
             return this;
         }
+    }
+
+    /** An item display in view: where it is, the item it shows and how that is stretched and turned. */
+    public record ItemDisplay(Vec3 pos, ItemStack item, Vector3fc scale, Quaternionfc turn) {
+        private ItemDisplay with(SynchedEntityData.DataValue<?> v) {
+            if (v.value() instanceof ItemStack s) {
+                return new ItemDisplay(this.pos, s.copy(), this.scale, this.turn);
+            } else if (v.id() == DISPLAY_SCALE) {
+                return new ItemDisplay(this.pos, this.item, (Vector3fc)v.value(), this.turn);
+            }
+            return v.id() == DISPLAY_TURN ? new ItemDisplay(this.pos, this.item, this.scale, (Quaternionfc)v.value()) : this;
+        }
+    }
+
+    /** The item displays closer than a block to this one's middle: they're in front of its sides. */
+    public synchronized List<ItemDisplay> itemDisplays(BlockPos pos) {
+        return this.itemDisplays.values().stream().filter(d -> d.pos().distanceTo(Vec3.atCenterOf(pos)) < 1).toList();
+    }
+
+    /** The same for block displays. */
+    public synchronized List<BlockDisplay> displaysAround(BlockPos pos) {
+        return this.blockDisplays.values().stream().filter(d -> d.pos().distanceTo(Vec3.atCenterOf(pos)) < 1).toList();
     }
 
     /** The block displays in this block. */
@@ -569,7 +599,9 @@ public final class TestClient {
             case ClientboundShowDialogPacket d -> this.dialog = d.dialog().value();
             case ClientboundPingPacket p -> this.conn.send(new ServerboundPongPacket(p.getId()));
             case ClientboundResourcePackPushPacket r -> {
-                if (!this.takesPack) {
+                this.packQuestions.add(r);
+                // a game that said no before only asks its player again when the pack is required
+                if (!this.takesPack && !r.required()) {
                     this.conn.send(new ServerboundResourcePackPacket(r.id(), ServerboundResourcePackPacket.Action.DECLINED));
                     return;
                 }
@@ -679,7 +711,9 @@ public final class TestClient {
                     this.pearlsSeen++;
                 } else if (type.equals("block_display")) {
                     this.blockDisplays.put(a.getId(), new BlockDisplay(new Vec3(a.getX(), a.getY(), a.getZ()),
-                        Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F), 1.0F));
+                        Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F), 1.0F, new Quaternionf()));
+                } else if (type.equals("item_display")) {
+                    this.itemDisplays.put(a.getId(), new ItemDisplay(new Vec3(a.getX(), a.getY(), a.getZ()), ItemStack.EMPTY, new Vector3f(1.0F), new Quaternionf()));
                 }
             }
             case ClientboundSetEntityDataPacket d when this.itemEntities.contains(d.id()) -> d.packedItems().forEach(v -> {
@@ -689,6 +723,8 @@ public final class TestClient {
             });
             case ClientboundSetEntityDataPacket d when this.blockDisplays.containsKey(d.id()) ->
                 d.packedItems().forEach(v -> this.blockDisplays.computeIfPresent(d.id(), (id, display) -> display.with(v)));
+            case ClientboundSetEntityDataPacket d when this.itemDisplays.containsKey(d.id()) ->
+                d.packedItems().forEach(v -> this.itemDisplays.computeIfPresent(d.id(), (id, display) -> display.with(v)));
             case ClientboundSetEntityMotionPacket m when this.pearls.containsKey(m.id()) -> {
                 // the client flies it with gravity and drag: somewhere along that the new speed should be the same
                 Vec3 flying = this.pearls.put(m.id(), m.movement());
@@ -711,6 +747,7 @@ public final class TestClient {
                 this.entities.remove(id);
                 this.flags.remove(id);
                 this.blockDisplays.remove(id);
+                this.itemDisplays.remove(id);
                 this.pearls.remove(id);
             });
             default -> onCommon(packet);

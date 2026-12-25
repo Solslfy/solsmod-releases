@@ -3,6 +3,8 @@ package dev.stone.solsmod;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.stone.eventdetector.DetectorMode;
+import dev.stone.eventdetector.EventDetectorBlock;
 import dev.stone.solsmod.copycat.CopycatPanelBlock;
 import dev.stone.solsmod.copycat.CopycatPanelBlockEntity;
 import dev.stone.solsmod.copycat.CopycatStairsBlock;
@@ -44,6 +46,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -88,6 +91,7 @@ public final class SolsPolymer {
             return;
         }
         enableAutoHost();
+        showAgainWithPack();
         loadEnglish();
         PolymerResourcePackUtils.addModAssets("solsmod");
 
@@ -310,6 +314,7 @@ public final class SolsPolymer {
         if (path.startsWith("copycat_")) {
             BlockWithElementHolder.registerOverlay(block, new CopycatLook());
         }
+        StandInLook.register(block, path);
     }
 
     /** What players without the resource pack see (always used for blocks that look vanilla anyway). */
@@ -320,11 +325,12 @@ public final class SolsPolymer {
             return st -> s;
         }
         return switch (path) {
-            case "event_detector" -> st -> Blocks.TARGET.defaultBlockState();
+            // the plain block in the real one's colour: StandInLook draws the picture on these
+            case "event_detector" -> st -> (st.getValue(EventDetectorBlock.MODE) == DetectorMode.NONE ? Blocks.DYED_TERRACOTTA.pick(DyeColor.CYAN) : Blocks.CONCRETE.pick(DyeColor.WHITE)).defaultBlockState();
             case "restart_detector" -> st -> st.getValue(BlockStateProperties.POWERED)
                 ? Blocks.REDSTONE_BLOCK.defaultBlockState() : Blocks.TARGET.defaultBlockState();
             case "fake_tnt" -> st -> Blocks.TNT.defaultBlockState();
-            case "wireless_redstone_block" -> st -> Blocks.REDSTONE_LAMP.defaultBlockState();
+            case "wireless_redstone_block", "pearl_drop" -> st -> Blocks.CONCRETE.pick(DyeColor.WHITE).defaultBlockState();
             case "block_sensor" -> st -> Blocks.OBSERVER.defaultBlockState()
                 .setValue(BlockStateProperties.FACING, st.getValue(BlockStateProperties.FACING))
                 .setValue(BlockStateProperties.POWERED, st.getValue(BlockStateProperties.POWERED));
@@ -333,9 +339,7 @@ public final class SolsPolymer {
                 Direction f = st.hasProperty(HopperBlock.FACING) ? st.getValue(HopperBlock.FACING) : Direction.DOWN;
                 return Blocks.HOPPER.defaultBlockState().setValue(HopperBlock.FACING, f == Direction.UP ? Direction.DOWN : f);
             };
-            case "elder_guardian_block" -> st -> st.hasProperty(BlockStateProperties.POWERED) && st.getValue(BlockStateProperties.POWERED)
-                ? Blocks.SEA_LANTERN.defaultBlockState() : Blocks.PRISMARINE_BRICKS.defaultBlockState();
-            case "pearl_drop" -> st -> Blocks.LODESTONE.defaultBlockState();
+            case "elder_guardian_block" -> st -> Blocks.DARK_PRISMARINE.defaultBlockState();
             case "pulse_converter" -> st -> Blocks.COMPARATOR.defaultBlockState()
                 .setValue(ComparatorBlock.FACING, st.getValue(BlockStateProperties.HORIZONTAL_FACING))
                 .setValue(ComparatorBlock.POWERED, st.getValue(BlockStateProperties.POWERED));
@@ -564,7 +568,7 @@ public final class SolsPolymer {
         }
     }
 
-    private static final class CopycatHolder extends ElementHolder {
+    private static final class CopycatHolder extends ElementHolder implements PackLook {
         private final ServerLevel level;
         private final BlockPos pos;
         private Object last;
@@ -663,8 +667,28 @@ public final class SolsPolymer {
         }
     }
 
+    /** Displays that differ with and without the resource pack: shown again to whoever gets it while playing. */
+    interface PackLook {
+    }
+
+    /** Polymer sends someone who gets the pack while playing the blocks again, but not the displays they already have. */
+    private static void showAgainWithPack() {
+        eu.pb4.polymer.common.api.PolymerCommonUtils.ON_RESOURCE_PACK_STATUS_CHANGE.register((handler, pack, had, has) -> {
+            if (had == has || !(handler instanceof net.minecraft.server.network.ServerGamePacketListenerImpl game)) {
+                return;
+            }
+            game.player.level().getServer().execute(() -> {
+                for (ElementHolder h : List.copyOf(((eu.pb4.polymer.virtualentity.impl.HolderHolder) game).polymer$getHolders())) {
+                    if (h instanceof PackLook && h.stopWatching(game)) {
+                        h.startWatching(game);
+                    }
+                }
+            });
+        });
+    }
+
     /** A display only for players with the resource pack, or only for those without. */
-    private static final class PackDisplay extends BlockDisplayElement {
+    static final class PackDisplay extends BlockDisplayElement {
         private final boolean pack;
 
         PackDisplay(BlockState show, boolean pack) {
@@ -760,6 +784,13 @@ public final class SolsPolymer {
         };
     }
 
+    /** Without the pack: icons you can tell apart, for the blocks whose picture is drawn on them in the world. The item itself is the block they place. */
+    private static final Map<String, Identifier> ICONS = Map.of(
+        "event_detector", Identifier.withDefaultNamespace("target"),
+        "wireless_redstone_block", Identifier.withDefaultNamespace("redstone_lamp"),
+        "pearl_drop", Identifier.withDefaultNamespace("lodestone")
+    );
+
     /** A Solsmod item as a vanilla item: our icon + name with the pack, the look-alike + English name without. */
     private record StandInItem(Item vanilla, Identifier id) implements PolymerItem {
         @Override
@@ -788,7 +819,7 @@ public final class SolsPolymer {
             if (stack.getItem() == SolsMod.KILL_STICK) {
                 return Identifier.withDefaultNamespace("stick"); // the vanilla stick picture, with or without the pack
             }
-            return PolymerResourcePackUtils.hasMainPack(context) ? stack.get(DataComponents.ITEM_MODEL) : null;
+            return PolymerResourcePackUtils.hasMainPack(context) ? stack.get(DataComponents.ITEM_MODEL) : ICONS.get(this.id.getPath());
         }
 
         @Override
