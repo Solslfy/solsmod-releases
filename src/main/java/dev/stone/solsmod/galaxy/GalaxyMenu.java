@@ -195,7 +195,9 @@ final class GalaxyMenu extends ChestMenu {
                 lore.add(Gear.line("Empire of " + empire + " planets" + (empire == most ? ", the biggest here" : ""), ChatFormatting.LIGHT_PURPLE));
             }
             if (p.owner != null && !mine && this.isOn(p.owner)) {
-                lore.add(Gear.line("Its owner is here now", ChatFormatting.YELLOW));
+                // they can own several planets, and be on none of them
+                boolean there = this.galaxy.planetAt(this.galaxy.online(p.owner).position()) == p;
+                lore.add(Gear.line(there ? "Its owner is on it now" : "Its owner is playing, but not on it", ChatFormatting.YELLOW));
             }
             String landing = this.landing(p, mine);
             if (landing != null) {

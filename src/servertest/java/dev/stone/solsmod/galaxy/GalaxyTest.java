@@ -53,6 +53,7 @@ public final class GalaxyTest {
         tests.put("galaxy: giving up resets the planet", t -> new GalaxyTest(t).givesUp());
         tests.put("galaxy: giving up, a restart halfway and when it isn't possible", t -> new GalaxyTest(t).givesUpHalfway());
         tests.put("galaxy: visitors and helpers", t -> new GalaxyTest(t).visitors());
+        tests.put("galaxy: the map says which planet an owner is on", t -> new GalaxyTest(t).whereOwnersAre());
         tests.put("galaxy: a disguise isn't given away", t -> new GalaxyTest(t).disguised());
         tests.put("galaxy: ops go to any planet", t -> new GalaxyTest(t).moderator());
         tests.put("galaxy: the last three ages", t -> new GalaxyTest(t).lastAges());
@@ -845,6 +846,29 @@ public final class GalaxyTest {
         this.t.onServer(() -> SubServers.teleportTo(this.p(c), this.g.level(), this.g.standOn(on), 0, 0));
         sleep(1200);
         return this.t.fromServer(() -> this.g.planetAt(this.p(c).position()) == on);
+    }
+
+    /** Someone with two planets is only on one of them, or on neither. */
+    private void whereOwnersAre() {
+        this.in(this.a, this.b);
+        Planet home = this.t.fromServer(() -> this.home(this.a));
+        Planet second = new Planet(9003, 13, 13, 4244L, PlanetType.FOREST, Planet.RADII[0], 0, "Twin Rock");
+        this.t.onServer(() -> {
+            second.owner = this.a.uuid();
+            this.g.add(second);
+        });
+        try {
+            this.mapSays(this.b, home, "Its owner is on it now");
+            this.mapSays(this.b, second, "Its owner is playing, but not on it");
+            this.t.onServer(() -> SubServers.teleportTo(this.p(this.a), this.g.level(), second.center().add(0, 20, 0), 0, 0));
+            this.mapSays(this.b, second, "Its owner is on it now");
+            this.mapSays(this.b, home, "Its owner is playing, but not on it");
+            this.t.onServer(() -> SubServers.teleportTo(this.p(this.a), this.g.level(), Galaxy.station(), 0, 0));
+            this.mapSays(this.b, home, "Its owner is playing, but not on it");
+            this.mapSays(this.b, second, "Its owner is playing, but not on it");
+        } finally {
+            this.t.onServer(() -> second.owner = null);
+        }
     }
 
     /** What the galaxy map tells this player about that planet. */
