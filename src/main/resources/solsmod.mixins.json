@@ -24,6 +24,7 @@
     "LivingEquipmentAccessor",
     "AttributeSwapMixin",
     "PlayerInfoPacketAccessor",
+    "PolymerBlocksAccessor",
     "ConnectionAccessor",
     "EntityFlagInvoker",
     "NpcNoPushMixin",

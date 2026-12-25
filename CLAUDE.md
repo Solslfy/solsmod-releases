@@ -30,7 +30,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   every server setting (`config/carpetfix.json`; field, `ConfigData` key, `load`, `save`,
   `loadDefaults`, getter/setter). `OrbitalStrikeCommands.applyOsSetting` changes them.
 - Mixins: `src/main/resources/solsmod.mixins.json`, `solsmod.client.mixins.json`.
-- `src/servertest/`: the server tests (see Testing).
+- `src/servertest/`: the server tests, `src/pictures/`: pictures in a real client (see Testing).
 
 ## Everything works for everyone (the owner's rule, for every change)
 
@@ -75,6 +75,13 @@ Before you call anything done, go through who can meet it, and test the ones it 
   block right after it, in `Shown.onPolymerBlockSend`. A display over a stand-in flickers and is gone from far away: only
   do that when there's no block for it, over the vanilla block closest in colour (`SolsPolymer.closest`), not an invisible
   one (Polymer's still hide the sides of the blocks next to them).
+- **Copycat stairs and trapdoors with the resource pack** (`CopycatModels`): a block display only stretches the whole block, so
+  its textures get squeezed. The pack has a model of every block in every shape instead, made from `copycat_textures.txt`: after a
+  Minecraft update that adds blocks, run `tools/copycat-textures.py` again. What's under trapdoors and see-through stairs is invisible
+  (`SolsPolymer.hides`), which can't be sent with `Shown.onPolymerBlockSend` (Polymer turns it into the vanilla block it borrowed): send
+  nothing there and let Polymer do it. A stand-in for something you click must be clickable by hand too (never iron): if the player's
+  game thinks nothing happened, it also uses the item they hold.
+  Invisible stairs still hide the sides of the blocks around them, so glass stairs draw those again (`CopycatHolder.behind`).
 - **Creative**: the server tells its own version, fingerprint and numbers too, so a Solsmod game knows whether its own items mean the same there
   (`SolsModClient.serverSharesOurs`). If not, it shows the server's stand-ins of them in creative instead (`CreativeStandInFilterMixin`).
 - **Clicking a stand-in** with a block in hand: the player's game thinks it was placed and shows one less. `StandInClickMixin` sends their items again.
@@ -198,8 +205,21 @@ allows. It exits with 0 only when every test passed. It stops itself when one te
 - Do in the test what a real client does (it confirms chunks, says when it's loaded, and predicts drops itself). When
   a test fails, first rule out the test: a chunk that's still being made holds back every entity in it, in vanilla too.
 
-`TestClient` joins like a vanilla player (Polymer stand-ins). Client-side changes (`src/client`) can only be checked by
-compiling (`compileClientJava`) and checking mixin targets against the 26.2 client: say that they weren't tested in game.
+`TestClient` joins like a vanilla player (Polymer stand-ins).
+
+**Pictures**: look at everything that's seen in the world, in a real game client, before you say it looks right. `src/pictures`
+builds a scene on a server (`SceneServer`: put what you changed in it), joins it and takes pictures (`ClientPictures`), into
+`run/pictures/screenshots`. It's never in the released jar either. Needs about 2.5 GB of free memory and a screen: `Xvfb` with Mesa
+(`LIBGL_ALWAYS_SOFTWARE=1`) will do, both can be unpacked from their packages without root.
+
+```
+./gradlew runPicturesServer --no-daemon        # wait for "PICTURES ready", and stop it when you're done
+./gradlew runPictures --no-daemon              # a player with this Solsmod
+./gradlew runPictures --no-daemon -Pnomod      # without Solsmod, with the resource pack (add -Pnopack: without it too)
+```
+
+Other client-side changes (`src/client`) are checked by compiling (`compileClientJava`) and by the mixin targets in the 26.2
+client: say what you didn't see in game.
 
 ## Publishing (after your PR is merged into `source`)
 
@@ -207,7 +227,7 @@ The merge doesn't publish anything. In the turn that tells you it's merged:
 
 1. Check out the merged `source`, build it (`./gradlew build -q --no-daemon`: an idle daemon keeps ~800 MB for hours).
 2. Check the jar before step 3, in a command of its own: unpack it into an empty folder with `$JAVA_HOME/bin/jar xf <full path of the jar>`
-   (the VPS has no `unzip`), and make sure `grep -rl sk-or-v1` finds nothing, there's no `servertest`
+   (the VPS has no `unzip`), and make sure `grep -rl sk-or-v1` finds nothing, there's no `servertest` or `pictures`
    class, and `fabric.mod.json` has the new version.
 3. On `main`: add the jar to `jars/`, write `latest.json` with the version, `jars/<file>` and its
    sha256 (`sha256sum`), commit "<version>: <what changed>" and push to `main`.

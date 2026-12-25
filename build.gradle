@@ -20,6 +20,18 @@ sourceSets {
 loom {
 	splitEnvironmentSourceSets()
 
+	// pictures of our blocks in a real game client, see Testing in CLAUDE.md. Never part of the released jar either.
+	sourceSets {
+		pictures {
+			def ours = sourceSets.client.output + sourceSets.main.output
+			compileClasspath += ours + sourceSets.client.compileClasspath
+			// -Pnomod: a player without Solsmod (and the mods that are in its jar)
+			def all = ours + sourceSets.client.runtimeClasspath
+			runtimeClasspath += !project.hasProperty("nomod") ? all
+				: (all - ours).filter { !(it.path =~ /eu\.pb4|xyz\.nucleoid/) }
+		}
+	}
+
 	runs {
 		serverTest {
 			server()
@@ -28,6 +40,23 @@ loom {
 			runDir "run/servertest"
 			programArgs "nogui"
 			vmArgs "-Xmx768m", "-XX:MaxMetaspaceSize=384m", "-XX:ReservedCodeCacheSize=128m"
+			ideConfigGenerated false
+		}
+		picturesServer {
+			server()
+			name "Pictures server"
+			source sourceSets.pictures
+			runDir "run/pictures-server"
+			programArgs "nogui"
+			vmArgs "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "-XX:ReservedCodeCacheSize=96m"
+			ideConfigGenerated false
+		}
+		pictures {
+			client()
+			name "Pictures"
+			source sourceSets.pictures
+			runDir "run/pictures"
+			vmArgs "-Xmx1100m", "-XX:MaxMetaspaceSize=384m", "-XX:ReservedCodeCacheSize=128m", "-Dfabric.client.gametest"
 			ideConfigGenerated false
 		}
 	}
@@ -39,6 +68,9 @@ loom {
 		}
 		"solsmod-servertest" {
 			sourceSet sourceSets.servertest
+		}
+		"solsmod-pictures" {
+			sourceSet sourceSets.pictures
 		}
 	}
 }
@@ -60,6 +92,8 @@ dependencies {
 	}
 	implementation "xyz.nucleoid:fantasy:0.8.3+26.2"
 	include "xyz.nucleoid:fantasy:0.8.3+26.2"
+
+	picturesImplementation fabricApi.module("fabric-client-gametest-api-v1", project.fabric_api_version)
 }
 
 processResources {
@@ -118,6 +152,22 @@ tasks.named("runServerTest") {
 		}
 	}
 	systemProperty "solstest.only", findProperty("only") ?: ""
+}
+
+// a new world every time, on the port that the game client joins
+tasks.named("runPicturesServer") {
+	def dir = file("run/pictures-server")
+	doFirst {
+		delete new File(dir, "world")
+		dir.mkdirs()
+		new File(dir, "eula.txt").text = "eula=true\n"
+		new File(dir, "server.properties").text = "online-mode=false\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\n" +
+			"server-ip=127.0.0.1\nserver-port=25599\nview-distance=5\nsimulation-distance=3\nmax-tick-time=-1\n"
+	}
+}
+tasks.named("runPictures") {
+	systemProperty "pictures.name", findProperty("nomod") != null ? (findProperty("nopack") != null ? "nopack" : "nomod") : "mod"
+	systemProperty "pictures.nopack", findProperty("nopack") != null
 }
 
 tasks.withType(JavaCompile).configureEach {
