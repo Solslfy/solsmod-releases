@@ -384,12 +384,12 @@ public class SolsMod implements ModInitializer {
         java.util.Map.entry("strike", "Short for /orbitalstrike"),
         java.util.Map.entry("solsmod-sub", "Sub servers: list, join, create <name> <normal|flat|void|galaxy>, import, delete, npc, npcskin, setspawn, unban, lobby on|off, copy <from> <to|all>. rtp, gamemode, difficulty, home, returnspot, locatorbar, spawnprotect, lock and settings take a name or all. settings <name|all> deathban <on|off|kick|permanent|30m|1h|1d> sets the death ban. galaxy <name> protection <minutes> sets how long new players in a galaxy are shielded, shield <player> off|<minutes> changes one player's shield, offlineraids on|off"),
         java.util.Map.entry("galaxy", "In a galaxy sub server: your civilization, workshop and ships. visitors shows who can visit (friend <player>, helper <player> lets them invite others too, open on|off for everyone), map, rename <name>, shield off, giveup (start over: your planet is reset), stuck (get home when you're stranded). Ops: mod teleports to any planet"),
-        java.util.Map.entry("solsmod-rank", "Give a player a rank, also when they're offline: /solsmod-rank <player> <owner|builder|none|one you made> (ops show OP, unless their rank is above OP). Without a rank it says which one they have. /solsmod-rank order opens a menu to reorder ranks, change color and bold, and see who has each"),
+        java.util.Map.entry("solsmod-rank", "Give a player a rank, also when they're offline: /solsmod-rank <player> <owner|builder|none|one you made> (ops show OP, unless their rank is above OP). Without a rank it says which one they have. /solsmod-rank order opens a menu to reorder ranks, change color and bold, and see who has each. /solsmod-rank edit <rank> gamemodes <all|none|survival creative ...> picks which game modes it can switch to"),
         java.util.Map.entry("solsmod-textures", "Playing without Solsmod and blocks look different? This asks your game again to use the server's textures"),
         java.util.Map.entry("solsmod-give", "Give yourself a Solsmod block or item"),
         java.util.Map.entry("solsmod-soundrange", "Show how far nearby sound blocks can be heard"),
         java.util.Map.entry("solsmod-setting", "Change a Solsmod setting"),
-        java.util.Map.entry("gamemode", "Change your game mode (builders can use it on themselves)")
+        java.util.Map.entry("gamemode", "Change your game mode (to the ones your rank can use)")
     );
 
     private static final List<SolsMod.HelpEntry> HELP = List.of(

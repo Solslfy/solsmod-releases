@@ -3,13 +3,24 @@ package dev.stone.solsmod.servertest;
 import static dev.stone.solsmod.servertest.ServerTests.check;
 
 import dev.stone.solsmod.sub.Disguise;
+import dev.stone.solsmod.sub.Ranks;
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.storage.LevelResource;
 
-/** /solsmod-rank: an op with a rank above OP shows that rank (tab list, tab order, above the head); below OP they show OP. */
+/** /solsmod-rank: which rank shows for an op (tab list, tab order, above the head), and the game modes a rank can switch to. */
 final class RankTest {
     static void register(Map<String, ServerTests.Test> tests) {
         tests.put("ranks: a rank above OP shows before OP", t -> {
@@ -46,6 +57,7 @@ final class RankTest {
             t.command("deop RankOp");
         });
         registerOffline(tests);
+        registerModes(tests);
     }
 
     private static void registerOffline(Map<String, ServerTests.Test> tests) {
@@ -148,6 +160,196 @@ final class RankTest {
             var commands = t.server.getCommands().getDispatcher();
             return commands.getCompletionSuggestions(commands.parse(typed, t.player(c).createCommandSourceStack())).join()
                 .getList().stream().map(com.mojang.brigadier.suggestion.Suggestion::getText).toList();
+        });
+    }
+
+    private static void registerModes(Map<String, ServerTests.Test> tests) {
+        tests.put("ranks: only the game modes picked for a rank", t -> {
+            List<String> all = List.of("adventure", "creative", "spectator", "survival");
+            TestClient c = t.join("RankModes");
+            t.command("solsmod-rank create modes gold");
+            t.command("solsmod-rank RankModes modes");
+            check(!canUse(t, c), "a rank without the permission has /gamemode");
+            mode(t, c, GameType.ADVENTURE);
+            c.command("gamemode creative");
+            ServerTests.sleep(1000);
+            check(t.fromServer(() -> t.player(c).gameMode()) == GameType.ADVENTURE, "a rank without the permission switched");
+
+            // the old on/off permission is still every mode
+            t.command("solsmod-rank edit modes perm gamemode on");
+            t.waitFor("/gamemode to be suggested", () -> c.knowsCommand("gamemode"));
+            check(offered(t, c).equals(all), "perm gamemode on didn't offer every mode: " + offered(t, c));
+            for (GameType m : GameType.values()) {
+                switches(t, c, m);
+            }
+
+            check(console(t, "solsmod-rank edit modes gamemodes Survival, spectator").contains("can only switch to survival, spectator"), "no answer to picking modes");
+            check(offered(t, c).equals(List.of("spectator", "survival")), "offered " + offered(t, c));
+            switches(t, c, GameType.SURVIVAL);
+            refused(t, c, GameType.CREATIVE, "Your rank can't switch to creative, only to survival, spectator");
+            refused(t, c, GameType.ADVENTURE, "Your rank can't switch to adventure, only to survival, spectator");
+            switches(t, c, GameType.SPECTATOR);
+            c.command("gamemode survival RankModes"); // with a name it's for ops only
+            ServerTests.sleep(1000);
+            check(t.fromServer(() -> t.player(c).gameMode()) == GameType.SPECTATOR, "a rank used /gamemode with a name");
+            check(console(t, "solsmod-rank list").contains("(only survival, spectator)"), "the list doesn't say which modes");
+            check(console(t, "solsmod-rank edit modes gamemodes").contains("can only switch to survival, spectator"), "gamemodes alone doesn't say which modes");
+
+            // after a restart
+            reload(t);
+            t.command("solsmod-rank edit modes bold on");
+            check(offered(t, c).equals(List.of("spectator", "survival")), "after loading: offered " + offered(t, c));
+            refused(t, c, GameType.CREATIVE, "Your rank can't switch to creative");
+
+            // wrong input changes nothing
+            check(console(t, "solsmod-rank edit modes gamemodes creative flying").contains("No game mode called flying"), "a wrong mode was taken");
+            check(console(t, "solsmod-rank edit modes gamemodes ,").contains("Use all, none or any of"), "no modes were taken");
+            check(console(t, "solsmod-rank edit nope gamemodes all").contains("No rank called nope"), "a rank that isn't there was taken");
+            check(console(t, "solsmod-rank edit op gamemodes survival").contains("Owner and OP can always"), "OP was limited");
+            check(offered(t, c).equals(List.of("spectator", "survival")), "wrong input changed it: " + offered(t, c));
+            c.command("solsmod-rank edit modes gamemodes all");
+            ServerTests.sleep(1000);
+            check(offered(t, c).equals(List.of("spectator", "survival")), "a player changed their own rank");
+
+            check(console(t, "solsmod-rank edit modes gamemodes creative").contains("not back to survival"), "no word about survival");
+            check(console(t, "solsmod-rank edit modes gamemodes none").contains("can't use /gamemode"), "no answer to none");
+            check(!canUse(t, c), "none left them /gamemode");
+            t.waitFor("/gamemode to be gone", () -> !c.knowsCommand("gamemode"));
+            check(console(t, "solsmod-rank edit modes gamemodes all").contains("every game mode"), "no answer to all");
+            check(offered(t, c).equals(all), "all offers " + offered(t, c));
+            switches(t, c, GameType.CREATIVE);
+
+            // an op with a limited rank isn't limited, and still changes others
+            t.command("solsmod-rank edit modes gamemodes survival");
+            t.command("op RankModes");
+            switches(t, c, GameType.ADVENTURE);
+            c.command("gamemode creative RankModes");
+            t.waitFor("an op's /gamemode with a name", () -> t.player(c).gameMode() == GameType.CREATIVE);
+            t.command("deop RankModes");
+            refused(t, c, GameType.ADVENTURE, "Your rank can't switch to adventure");
+            t.command("execute as RankModes run gamemode adventure");
+            check(t.fromServer(() -> t.player(c).gameMode()) == GameType.ADVENTURE, "the console couldn't switch them");
+
+            // builders can be limited too
+            t.command("solsmod-rank RankModes builder");
+            check(offered(t, c).equals(all), "a builder is offered " + offered(t, c));
+            t.command("solsmod-rank edit builder gamemodes creative survival");
+            switches(t, c, GameType.CREATIVE);
+            refused(t, c, GameType.SPECTATOR, "Your rank can't switch to spectator, only to survival, creative");
+            reload(t);
+            check(offered(t, c).equals(List.of("creative", "survival")), "a builder after loading: " + offered(t, c));
+            t.command("solsmod-rank edit builder gamemodes none");
+            reload(t);
+            check(!canUse(t, c), "a builder with none has /gamemode after loading");
+
+            // ranks saved before there were game modes keep every mode
+            t.command("solsmod-rank edit builder gamemodes survival");
+            t.command("solsmod-rank RankModes modes");
+            t.onServer(() -> {
+                try {
+                    Path file = t.server.getWorldPath(LevelResource.ROOT).resolve("solsmod").resolve("ranks.dat");
+                    CompoundTag saved = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+                    saved.getCompoundOrEmpty("custom_ranks").getCompoundOrEmpty("modes").remove("gamemodes");
+                    saved.getCompoundOrEmpty("custom_builtin").getCompoundOrEmpty("BUILDER").remove("gamemodes");
+                    saved.getCompoundOrEmpty("custom_builtin").getCompoundOrEmpty("BUILDER").remove("gamemode");
+                    NbtIo.writeCompressed(saved, file);
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            reload(t);
+            check(offered(t, c).equals(all), "a rank from before offers " + offered(t, c));
+            t.command("solsmod-rank RankModes builder");
+            check(offered(t, c).equals(all), "a builder from before is offered " + offered(t, c));
+
+            t.command("solsmod-rank RankModes none");
+            check(!canUse(t, c), "someone unranked has /gamemode");
+            t.command("solsmod-rank delete modes");
+        });
+
+        tests.put("ranks: the game modes suggested while picking them", t -> {
+            t.command("solsmod-rank create picks gold");
+            String edit = "solsmod-rank edit picks gamemodes ";
+            check(suggestions(t, t.server.createCommandSourceStack(), edit).equals(List.of("adventure", "all", "creative", "none", "spectator", "survival")), "the first word");
+            check(suggestions(t, t.server.createCommandSourceStack(), edit + "survival cr").equals(List.of("creative")), "the second word");
+            check(suggestions(t, t.server.createCommandSourceStack(), edit + "survival,creative ").equals(List.of("adventure", "spectator")), "the third word");
+            check(suggestions(t, t.server.createCommandSourceStack(), edit + "all ").isEmpty(), "after all");
+            t.command("solsmod-rank delete picks");
+        });
+    }
+
+    private static void mode(ServerTests t, TestClient c, GameType mode) {
+        t.onServer(() -> t.player(c).setGameMode(mode));
+    }
+
+    /** They type /gamemode and get it. */
+    private static void switches(ServerTests t, TestClient c, GameType mode) {
+        c.command("gamemode " + mode.getName());
+        t.waitFor("/gamemode " + mode.getName(), () -> t.player(c).gameMode() == mode);
+    }
+
+    /** They type /gamemode, are told why not, and stay in the mode they're in. */
+    private static void refused(ServerTests t, TestClient c, GameType mode, String why) {
+        GameType before = t.fromServer(() -> t.player(c).gameMode());
+        int told = c.chat().size();
+        c.command("gamemode " + mode.getName());
+        t.waitFor("\"" + why + "\"", () -> c.chat().stream().skip(told).anyMatch(m -> m.getString().contains(why)));
+        check(t.fromServer(() -> t.player(c).gameMode()) == before, mode.getName() + " wasn't refused");
+    }
+
+    private static boolean canUse(ServerTests t, TestClient c) {
+        return t.fromServer(() -> t.server.getCommands().getDispatcher().getRoot().getChild("gamemode").canUse(t.player(c).createCommandSourceStack()));
+    }
+
+    private static List<String> offered(ServerTests t, TestClient c) {
+        return suggestions(t, t.fromServer(() -> t.player(c).createCommandSourceStack()), "gamemode ");
+    }
+
+    private static List<String> suggestions(ServerTests t, CommandSourceStack who, String command) {
+        return t.fromServer(() -> {
+            var dispatcher = t.server.getCommands().getDispatcher();
+            return dispatcher.getCompletionSuggestions(dispatcher.parse(command, who)).join().getList().stream().map(s -> s.getText()).sorted().toList();
+        });
+    }
+
+    /** Runs a command from the console and gives back what it answered. */
+    private static String console(ServerTests t, String command) {
+        StringBuilder said = new StringBuilder();
+        CommandSource hears = new CommandSource() {
+            @Override
+            public void sendSystemMessage(Component m) {
+                said.append(m.getString()).append('\n');
+            }
+
+            @Override
+            public boolean acceptsSuccess() {
+                return true;
+            }
+
+            @Override
+            public boolean acceptsFailure() {
+                return true;
+            }
+
+            @Override
+            public boolean shouldInformAdmins() {
+                return false;
+            }
+        };
+        t.onServer(() -> t.server.getCommands().performPrefixedCommand(t.server.createCommandSourceStack().withSource(hears), command));
+        return said.toString();
+    }
+
+    /** Reads the ranks from their file again, like a restart does. */
+    private static void reload(ServerTests t) {
+        t.onServer(() -> {
+            try {
+                Method load = Ranks.class.getDeclaredMethod("load");
+                load.setAccessible(true);
+                load.invoke(null);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
         });
     }
 
