@@ -45,10 +45,13 @@ enum Gear {
         new Cost("iron_ingot", 24), new Cost("redstone", 12), new Cost("gold_ingot", 4)),
     TANK("Tank", Age.MILITARY, Items.FURNACE_MINECART, 1, "W drives where you look, Space fires the cannon.|Takes the hits for whoever is inside",
         new Cost("iron_ingot", 64), new Cost("redstone", 16), new Cost("coal", 32)),
+    URANIUM("Uranium", Age.NUCLEAR, Items.DYE.pick(net.minecraft.world.item.DyeColor.LIME), 1, "Every deepslate ore you or a Drill Rig digs out|can bring some up, from the Nuclear Age on"),
+    FUEL_ROD("Fuel Rod", Age.NUCLEAR, Items.BREEZE_ROD, 1, "A Centrifuge makes it out of 2 Uranium"),
     FIGHTER("Starfighter", Age.SPACE, Items.PHANTOM_MEMBRANE, 1, "W flies where you look, Space fires, Sprint boosts",
         new Cost("iron_ingot", 48), new Cost("redstone", 24), new Cost("gold_ingot", 8), new Cost("glass", 8), new Cost("diamond", 2)),
     DROPSHIP("Dropship", Age.SPACE, Items.ELYTRA, 1, "Slower and tougher: 4 seats, Space drops bombs",
         new Cost("iron_ingot", 80), new Cost("redstone", 32), new Cost("gold_ingot", 16), new Cost("glass", 16), new Cost("diamond", 3)),
+    FUSION_CORE("Fusion Core", Age.SPACE, Items.HEART_OF_THE_SEA, 1, "A Fusion Reactor makes it out of Fuel Rods and quartz"),
     PLASMA("Plasma Rifle", Age.GALACTIC, Items.GOLDEN_HOE, 1, "Hold right-click. No ammo, it only has to cool down",
         new Cost("iron_ingot", 16), new Cost("redstone", 16), new Cost("gold_ingot", 8), new Cost("diamond", 2)),
     DESIGNATOR("Bombardment Beacon", Age.GALACTIC, Items.REDSTONE_TORCH, 1, "Right-click a spot up to 128 blocks away:|5 turbolaser shots from orbit. Used up",
@@ -114,10 +117,15 @@ enum Gear {
     }
 
     /** The ids of what's only there to build other things with (`Cost.part`): it does nothing when it's clicked. */
-    private static final java.util.Set<String> MATERIALS = java.util.Set.of();
+    private static final java.util.Set<String> MATERIALS = java.util.Set.of("uranium", "fuel_rod", "fusion_core");
 
     boolean material() {
         return MATERIALS.contains(this.id());
+    }
+
+    /** Can the workshop build it? What costs nothing there comes from somewhere else, which its description says. */
+    boolean built() {
+        return !this.cost.isEmpty();
     }
 
     boolean isVehicle() {
@@ -152,7 +160,7 @@ enum Gear {
             s.remove(DataComponents.MAX_DAMAGE);
             s.remove(DataComponents.DAMAGE);
         }
-        s.set(DataComponents.MAX_STACK_SIZE, this.amount > 1 ? 64 : 1);
+        s.set(DataComponents.MAX_STACK_SIZE, this.amount > 1 || this.material() ? 64 : 1);
         return s;
     }
 

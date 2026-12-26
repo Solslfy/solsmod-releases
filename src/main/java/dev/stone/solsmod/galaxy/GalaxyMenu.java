@@ -155,6 +155,7 @@ final class GalaxyMenu extends ChestMenu {
             lore.add(Component.empty());
             this.costs(lore, g.cost);
             lore.add(!open ? Gear.line("Unlocks in the " + g.age.title, ChatFormatting.DARK_GRAY)
+                : !g.built() && !this.player.isCreative() ? Gear.line("The workshop can't build this", ChatFormatting.DARK_GRAY)
                 : Cost.canPay(this.player, g.cost) ? Gear.line("Click to build", ChatFormatting.YELLOW) : Gear.line("You still need the red ones", ChatFormatting.RED));
             ItemStack icon = open ? g.stack() : new ItemStack(Items.STRUCTURE_VOID);
             icon.remove(DataComponents.CUSTOM_DATA); // only a picture of it
@@ -435,7 +436,7 @@ final class GalaxyMenu extends ChestMenu {
         List<Gear> things = this.looking.gear();
         if (n >= 0 && n < things.size()) {
             Gear g = things.get(n);
-            if (!this.unlocked(c, g) || !Cost.pay(this.player, g.cost)) {
+            if (!this.unlocked(c, g) || !g.built() && !this.player.isCreative() || !Cost.pay(this.player, g.cost)) {
                 this.click(0.5F);
                 return;
             }

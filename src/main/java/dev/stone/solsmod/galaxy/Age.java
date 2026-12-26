@@ -11,6 +11,8 @@ enum Age {
         new Cost("cobblestone", 64), new Cost("coal", 16), new Cost("iron_ingot", 16)),
     MILITARY("Military Age", Items.NETHERITE_HELMET, "Guns, explosives, combat armor, turrets and a tank",
         new Cost("iron_ingot", 40), new Cost("copper_ingot", 32), new Cost("redstone", 24)),
+    NUCLEAR("Nuclear Age", Items.DYE.pick(net.minecraft.world.item.DyeColor.LIME), "Uranium, reactors, the first power armor and a nuclear missile",
+        new Cost("iron_ingot", 56), new Cost("copper_ingot", 40), new Cost("redstone", 32), new Cost("gold_ingot", 8), new Cost("diamond", 2)),
     SPACE("Space Age", Items.FIREWORK_ROCKET, "Spaceships: leave your planet and land on others",
         new Cost("iron_ingot", 64), new Cost("copper_ingot", 48), new Cost("redstone", 48), new Cost("gold_ingot", 16), new Cost("diamond", 3)),
     GALACTIC("Galactic Age", Items.NETHER_STAR, "Plasma guns, orbital fire, planet invasions and the Planet Cracker",
