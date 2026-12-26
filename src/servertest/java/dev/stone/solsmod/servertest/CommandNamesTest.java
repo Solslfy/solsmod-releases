@@ -56,6 +56,9 @@ final class CommandNamesTest {
             says(op, "solsmod-rank Thunder builder", "Thunder is somebody's disguise");
 
             says(op, "op Thunder", "Thunder is somebody's disguise");
+            // however it's typed or looked up, it's named as it's shown
+            says(op, "solsmod-rank thunder builder", "Thunder is somebody's disguise");
+            says(op, "op thunder", "Thunder is somebody's disguise");
             says(op, "ban Thunder", "Thunder is somebody's disguise");
 
             // changed their disguise after asking: the button still works

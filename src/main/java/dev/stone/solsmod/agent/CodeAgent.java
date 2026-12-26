@@ -15,9 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -35,10 +33,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.HoverEvent;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dialog.ActionButton;
@@ -55,7 +50,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Talking to the owner's code agent from the game (/agent): it sends tasks to the code agent's website (AgentApi) and
- * says its answers and questions in the owner's chat. Only for the Minecraft account Solslfy: nobody else has the
+ * leaves answers and questions on the website. Only for the Minecraft account Solslfy: nobody else has the
  * commands, and nobody (ops, /execute as, command blocks, signs, the AI assistant) can use them in their name.
  *
  * The access code is typed in a window, never in chat, and saved with the current task in config/solsmod-agent.json, so
@@ -66,8 +61,6 @@ public final class CodeAgent {
     static final UUID SOLSLFY = UUID.fromString("20e5eeb7-b5e7-47d1-a8b9-87d81de21f5f");
     public static final Identifier CLICK = Identifier.fromNamespaceAndPath("solsmod", "code_agent");
     static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("solsmod-agent.json");
-    /** The longest answer shown in chat, the rest is a click away. */
-    private static final int MAX_SHOWN = 2000;
     private static final long WORKING_MS = 4000L;
     private static final long QUIET_MS = 10000L;
     private static final int WIDTH = 320;
@@ -76,13 +69,10 @@ public final class CodeAgent {
 
     // saved
     private static String code = "";
-    /** Goes along with every button, so only windows and messages made here work, not ones another op makes. */
+    /** Goes along with every button, so only windows made here work, not ones another op makes. */
     private static String buttons = "";
     private static String task = "";
-    private static String title = "";
     private static String status = "";
-    /** The task's answers and questions that were already shown: which message, and what it said. */
-    private static final Map<String, String> SEEN = new LinkedHashMap<>();
     /** What couldn't be sent, for the next window. */
     private static final List<String> DRAFTS = new ArrayList<>();
     /** What's still to be sent. After a restart it's for the next window too. */
@@ -109,10 +99,7 @@ public final class CodeAgent {
     private record Unsure(String text, String task, String newest, String shown, int times) {
     }
 
-    private static String nowDoing = "";
-    private static String lastShown = "";
-    /** Solslfy just joined: a question that's still open is asked again, the one from before may be gone from their chat. */
-    private static boolean askAgain;
+    private static String progress = "";
     /** They still have to hear that something wasn't sent. */
     private static boolean remind;
     /** Counts the times this started: what was still on its way from before is dropped. */
@@ -148,8 +135,7 @@ public final class CodeAgent {
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             if (handler.getPlayer().getUUID().equals(owner)) {
-                nextRead = System.currentTimeMillis() + 3000L; // what it said meanwhile
-                askAgain = true;
+                nextRead = System.currentTimeMillis() + 3000L; // refresh task status
                 remind = true;
             }
         });
@@ -173,18 +159,14 @@ public final class CodeAgent {
         List<ActionButton> actions = new ArrayList<>();
         boolean going = continues();
         if (going) {
-            body.add(line(Component.literal(title.isEmpty() ? "Your task" : title).withStyle(ChatFormatting.GOLD)));
             body.add(line(Component.literal(statusText()).withStyle(ChatFormatting.GRAY)));
-            if (!lastShown.isEmpty()) {
-                body.add(line(AgentText.of(lastShown.length() > 400 ? lastShown.substring(0, 400) + "..." : lastShown)));
-            }
             actions.add(button("Send", null, "send"));
             actions.add(button("Send as a new task", "Leaves this task as it is and starts another one", "new"));
             if (working()) {
                 actions.add(button("Stop it", "Stops what it's doing now", "stop"));
             }
         } else {
-            body.add(line(Component.literal("Tell it what to build, change or fix. It answers in your chat.").withStyle(ChatFormatting.GRAY)));
+            body.add(line(Component.literal("Tell it what to build, change or fix. Read replies on the code agent website.").withStyle(ChatFormatting.GRAY)));
             actions.add(button("Send", null, "new"));
         }
         for (int i = 0; i < actions.size(); i++) {
@@ -203,7 +185,7 @@ public final class CodeAgent {
         ), new Input("text", new TextInput(WIDTH, Component.literal("Access code"), true, "", 200, Optional.empty())), List.of(button("Connect", null, "connect")));
     }
 
-    /** A button of one of the windows, or an answer to a question in chat. */
+    /** A button of one of the windows. */
     public static void clicked(ServerPlayer p, Tag payload) {
         if (!p.getUUID().equals(owner) || !(payload instanceof CompoundTag tag) || buttons.isEmpty() || !buttons.equals(tag.getStringOr("key", ""))) {
             return;
@@ -220,7 +202,6 @@ public final class CodeAgent {
             case "stop" -> stop(p);
             case "code" -> askCode(p);
             case "connect" -> connect(p, text);
-            case "pick" -> pick(p, tag.getStringOr("task", ""), tag.getStringOr("question", ""), tag.getIntOr("option", -1));
             default -> {
             }
         }
@@ -275,13 +256,12 @@ public final class CodeAgent {
         }, on(server)), () -> {
             WAITING.remove(m);
             DRAFTS.remove(text); // typed again instead of opening the window
-            lastShown = "";
             status = "working";
             save();
             nextRead = System.currentTimeMillis() + 1500L;
             if (!hadIt[0]) {
                 tell(server, started[0]
-                    ? Component.literal("Sent. It answers here when it's done or has a question.").withStyle(ChatFormatting.GREEN)
+                    ? Component.literal("Sent. Check the code agent website for replies.").withStyle(ChatFormatting.GREEN)
                     : Component.literal("Sent to this task. ").withStyle(ChatFormatting.GREEN)
                         .append(Component.literal("Something new? /agent-new <task>").withStyle(ChatFormatting.GRAY)));
             }
@@ -426,7 +406,7 @@ public final class CodeAgent {
                 DRAFTS.remove(u.text);
                 arrived(in);
                 status = "working";
-                tell(server, Component.literal("It did get your last " + what + ", and answers here.").withStyle(ChatFormatting.GREEN));
+                tell(server, Component.literal("It did get your last " + what + ".").withStyle(ChatFormatting.GREEN));
             } else {
                 unsure = null;
                 if (WAITING.stream().noneMatch(m -> m.text.equals(u.text))) {
@@ -469,24 +449,7 @@ public final class CodeAgent {
     /** From here on this is the task. */
     private static void begin(String id) {
         task = id;
-        title = "";
-        nowDoing = "";
-        lastShown = "";
-        SEEN.clear();
-    }
-
-    private static void pick(ServerPlayer p, String of, String question, int option) {
-        MinecraftServer server = p.level().getServer();
-        if (code.isEmpty() || !of.equals(task)) {
-            tell(server, Component.literal("That question is from an earlier task.").withStyle(ChatFormatting.RED));
-            return;
-        }
-        inOrder(server, () -> AgentApi.pick(code, of, question, option), () -> {
-            lastShown = "";
-            status = "working";
-            nextRead = System.currentTimeMillis() + 1500L;
-            tell(server, Component.literal("Answered.").withStyle(ChatFormatting.GREEN));
-        }, e -> refused(server, e));
+        progress = "";
     }
 
     private static int stop(ServerPlayer p) {
@@ -542,7 +505,7 @@ public final class CodeAgent {
         }
     }
 
-    // what the code agent says
+    // task status
 
     private static void tick(MinecraftServer server) {
         long now = System.currentTimeMillis();
@@ -585,7 +548,7 @@ public final class CodeAgent {
                 } // anything else passes: it's asked again soon
             } else if (player(server) != null) {
                 try {
-                    update(server, t);
+                    update(t);
                 } catch (RuntimeException ex) {
                     OrbitalStrikeWemmbuMod.LOGGER.warn("[code agent] couldn't read its answer: {}", ex.toString());
                 }
@@ -597,94 +560,20 @@ public final class CodeAgent {
         }, on(server));
     }
 
-    /** Shows what's new in the task as the website has it now. */
-    private static void update(MinecraftServer server, JsonObject t) {
-        title = string(t, "title");
+    /** Only fixed status labels and numeric progress may reach Minecraft. */
+    private static void update(JsonObject t) {
         status = string(t, "status");
-        nowDoing = doing(t);
-        String url = string(t, "url");
-        List<JsonObject> answers = new ArrayList<>();
-        Map<String, String> all = new LinkedHashMap<>();
-        for (JsonElement e : array(t, "messages")) {
-            JsonObject m = e.getAsJsonObject();
-            if (string(m, "from").equals("agent") && !string(m, "text").isBlank()) {
-                answers.add(m);
-                all.put(messageKey(m), key(string(m, "text").strip()));
+        progress = "";
+        if (t.has("live") && t.get("live").isJsonObject()) {
+            JsonObject live = t.getAsJsonObject("live");
+            if (live.has("progress") && live.get("progress").isJsonObject()) {
+                JsonElement percent = live.getAsJsonObject("progress").get("percent");
+                if (percent != null && percent.isJsonPrimitive() && percent.getAsJsonPrimitive().isNumber()) {
+                    progress = percent.getAsInt() + "%";
+                }
             }
         }
-        // shown before, but not there any more: what it wrote while it worked comes back as its answer, with another time
-        List<String> moved = new ArrayList<>();
-        SEEN.forEach((message, text) -> {
-            if (!all.containsKey(message)) {
-                moved.add(text);
-            }
-        });
-        for (JsonObject m : answers) {
-            String text = string(m, "text").strip();
-            if (SEEN.containsKey(messageKey(m)) || moved.remove(key(text)) || text.equals(lastShown)) {
-                continue;
-            }
-            lastShown = text;
-            MutableComponent said = AgentText.of(text.length() > MAX_SHOWN ? text.substring(0, MAX_SHOWN) + "... " : text);
-            if (text.length() > MAX_SHOWN) {
-                said.append(Component.literal("Read the rest").withStyle(AgentText.link(url)));
-            }
-            tell(server, said);
-        }
-        if (t.has("question") && t.get("question").isJsonObject()) {
-            // once it's answered it's one of the messages, so it counts as moved then
-            JsonObject q = t.getAsJsonObject("question");
-            String id = key("question " + string(q, "id"));
-            all.put(id, key(string(q, "text").strip()));
-            if (askAgain || !SEEN.containsKey(id)) {
-                ask(server, q);
-            }
-        }
-        askAgain = false;
-        SEEN.clear();
-        SEEN.putAll(all);
         save();
-    }
-
-    private static String messageKey(JsonObject m) {
-        return key(string(m, "at") + "|" + string(m, "text").strip());
-    }
-
-    private static void ask(MinecraftServer server, JsonObject q) {
-        String text = string(q, "text").strip();
-        lastShown = text;
-        MutableComponent all = AgentText.of(text);
-        for (JsonElement e : array(q, "plan")) {
-            all.append(Component.literal("\n  ")).append(AgentText.of(e.getAsString()).withStyle(ChatFormatting.GRAY));
-        }
-        JsonArray options = array(q, "options");
-        for (int i = 0; i < options.size(); i++) {
-            CompoundTag answer = payload("pick");
-            answer.putString("task", task);
-            answer.putString("question", string(q, "id"));
-            answer.putInt("option", i);
-            all.append(Component.literal("\n" + (i + 1) + ". " + options.get(i).getAsString()).withStyle(s -> s.withColor(ChatFormatting.AQUA)
-                .withClickEvent(new ClickEvent.Custom(CLICK, Optional.of(answer)))
-                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to pick this")))));
-        }
-        all.append(Component.literal(options.isEmpty() ? "\nAnswer with /agent <your answer>" : "\nClick one, or answer with /agent <your answer>").withStyle(ChatFormatting.GRAY));
-        tell(server, all);
-    }
-
-    private static String doing(JsonObject t) {
-        if (!t.has("live") || !t.get("live").isJsonObject()) {
-            return "";
-        }
-        JsonObject live = t.getAsJsonObject("live");
-        if (!string(live, "waiting").isEmpty()) {
-            return string(live, "waiting");
-        }
-        if (!live.has("progress") || !live.get("progress").isJsonObject()) {
-            return "";
-        }
-        JsonObject progress = live.getAsJsonObject("progress");
-        String now = string(progress, "now");
-        return progress.get("percent").getAsInt() + "%" + (now.isEmpty() ? "" : ": " + now);
     }
 
     // shared bits
@@ -711,7 +600,7 @@ public final class CodeAgent {
             case "idle" -> "Finished";
             default -> "Working on it";
         };
-        return nowDoing.isEmpty() ? s : s + " (" + nowDoing + ")";
+        return progress.isEmpty() ? s : s + " (" + progress + ")";
     }
 
     private static ServerPlayer player(MinecraftServer server) {
@@ -782,12 +671,7 @@ public final class CodeAgent {
         code = AgentApi.cleanCode(string(o, "code"));
         buttons = string(o, "buttons").isEmpty() ? UUID.randomUUID().toString() : string(o, "buttons");
         task = string(o, "task");
-        title = string(o, "title");
         status = string(o, "status");
-        SEEN.clear();
-        if (o.has("seen") && o.get("seen").isJsonObject()) {
-            o.getAsJsonObject("seen").entrySet().forEach(e -> SEEN.put(e.getKey(), e.getValue().getAsString()));
-        }
         DRAFTS.clear();
         array(o, "drafts").forEach(e -> DRAFTS.add(e.getAsString()));
         array(o, "waiting").forEach(e -> keep(e.getAsString())); // a restart came before they were sent
@@ -800,8 +684,7 @@ public final class CodeAgent {
         }
         life++;
         remind = true;
-        nowDoing = "";
-        lastShown = "";
+        progress = "";
         sending = CompletableFuture.completedFuture(null);
         reading = false;
         nextRead = 0L;
@@ -815,7 +698,6 @@ public final class CodeAgent {
         o.addProperty("code", code);
         o.addProperty("buttons", buttons);
         o.addProperty("task", task);
-        o.addProperty("title", title);
         o.addProperty("status", status);
         JsonArray drafts = new JsonArray();
         DRAFTS.forEach(drafts::add);
@@ -832,9 +714,6 @@ public final class CodeAgent {
             u.addProperty("times", unsure.times);
             o.add("unsure", u);
         }
-        JsonObject seen = new JsonObject();
-        SEEN.forEach(seen::addProperty);
-        o.add("seen", seen);
         String json = o.toString();
         if (json.equals(saved)) {
             return;
