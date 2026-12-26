@@ -537,12 +537,13 @@ public final class GalaxyTest {
         });
         // both a few blocks deep in what will be ground, however high the land is there
         BlockPos mobIn = this.t.fromServer(() -> new BlockPos(first.x() - r - 8, first.shape(Planet.RADII[1]).top(-r - 8, 9) - 2, first.z() + 9));
-        BlockPos shipIn = this.t.fromServer(() -> new BlockPos(first.x() - r - 7, first.shape(Planet.RADII[1]).top(-r - 7, -12) - 3, first.z() - 12));
-        // they were just moved out here: a ship put down before its chunk is there can be taken out again and read back as another one
-        this.t.waitFor("the chunk the ship goes in", () -> this.g.level().isPositionEntityTicking(shipIn));
+        BlockPos rigIn = this.t.fromServer(() -> new BlockPos(first.x() - r - 7, first.shape(Planet.RADII[1]).top(-r - 7, -12) - 3, first.z() - 12));
+        // they were just moved out here: a rig put down before its chunk is there can be taken out again and read back as another one
+        this.t.waitFor("the chunk the rig goes in", () -> this.g.level().isPositionEntityTicking(rigIn));
         Zombie floating = this.zombie(mobIn);
         this.t.onServer(() -> floating.setNoGravity(true));
-        Rig ship = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.FIGHTER, Vec3.atBottomCenterOf(shipIn), 0, fresh.uuid(), null));
+        // An unpiloted fighter falls before the new ground reaches it on slower runs.
+        Rig rig = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.REFINERY, Vec3.atBottomCenterOf(rigIn), 0, fresh.uuid(), null));
         Planet p = this.wasGrowing(first, Planet.RADII[1]);
         this.waitGrown(p);
         sleep(500);
@@ -561,9 +562,10 @@ public final class GalaxyTest {
             check(!level.getBlockState(out.below()).isAir(), "no land came up under the room");
             check(level.noCollision(this.p(fresh)) && this.p(fresh).blockPosition().equals(out.above()) && this.p(fresh).isAlive(), "they were moved out of their room to " + this.p(fresh).position());
             check(floating.isAlive() && level.noCollision(floating) && floating.getY() > mobIn.getY() + 2, "a mob is stuck in the new ground at " + floating.position() + (floating.isAlive() ? "" : ", dead") + ", it was at " + mobIn);
-            check(!level.getBlockState(BlockPos.containing(ship.middle())).isSuffocating(level, BlockPos.containing(ship.middle())), "a ship is stuck in the new ground at " + ship.position() + (Rig.all().contains(ship) ? "" : ", and it was read in again meanwhile"));
+            check(rig.position().y > rigIn.getY() + 2 && !level.getBlockState(BlockPos.containing(rig.middle())).isSuffocating(level, BlockPos.containing(rig.middle())),
+                "a rig was not lifted out of the new ground: from " + rigIn + " to " + rig.position());
             floating.discard();
-            ship.remove();
+            rig.remove();
             check(level.getBiome(new BlockPos(p.x() + p.radius - 2, rim.getY(), p.z())).is(p.type.biome), "the new land still has the biome of space");
         });
         this.checkBlocks(p);
