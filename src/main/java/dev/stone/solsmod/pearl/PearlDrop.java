@@ -84,7 +84,7 @@ public final class PearlDrop {
     public static final String BLOCK_PREFIX = "solsmod_pd_block:";
     public static final String NPC_OWNER_PREFIX = "solsmod_pd_owner:";
     /**
-     * The pearls come down like the wither cannon's shot: all at once, as the lower half of a small ball straight above
+     * The pearls come down like the wither cannon's shot: all at once, as a shallow cap of a small ball straight above
      * the drop, which opens up to this many times its size on the way down. Its lowest pearl starts this high up.
      */
     private static final double RISE = 55.0;
@@ -96,7 +96,7 @@ public final class PearlDrop {
     private static final double CLOSE_ENOUGH_DOWN = 1.5;
     /** The one in the middle flies this long, and the ones at the edge this much longer: it lands from the middle out. */
     private static final int FLIGHT_TICKS = 40;
-    private static final int WAVE_TICKS = 18;
+    private static final int WAVE_TICKS = 9;
     /** A drop that reaches less far than this from its middle has a shorter wave. */
     private static final double WAVE_RADIUS = 16.0;
     /** A signal starts a drop at most this often (ticks): once the pearls of the one before are down. */
@@ -604,8 +604,8 @@ public final class PearlDrop {
             }
         }
 
-        double ball = radius / GROW;
-        double lowest = Math.max(highest + 1.0, Math.min(highest + RISE, level.getMaxY() - 1.0 - ball));
+        double capHeight = 0.5 * radius / GROW;
+        double lowest = Math.max(highest + 1.0, Math.min(highest + RISE, level.getMaxY() - 1.0 - capHeight));
         lowest = freeAbove(level, new Vec3(cx, highest, cz), lowest);
         Vec3[] starts = new Vec3[n];
         int[] ticks = new int[n];
@@ -616,7 +616,7 @@ public final class PearlDrop {
             double dx = aims[i].x - cx;
             double dz = aims[i].z - cz;
             double out = radius <= 0.0 ? 0.0 : Math.min(1.0, Math.hypot(dx, dz) / radius); // 0 in the middle, 1 at the edge
-            starts[i] = new Vec3(cx + dx / GROW, lowest + ball * (1.0 - Math.sqrt(1.0 - out * out)), cz + dz / GROW);
+            starts[i] = new Vec3(cx + dx / GROW, lowest + capHeight * (1.0 - Math.sqrt(1.0 - out * out)), cz + dz / GROW);
             ticks[i] = FLIGHT_TICKS + (int) Math.round(wave * out * out);
             reaches[i] = reaches(level, starts[i], aims[i], fall(starts[i].y - aims[i].y, ticks[i]), true);
             blocked += reaches[i] ? 0 : 1;
