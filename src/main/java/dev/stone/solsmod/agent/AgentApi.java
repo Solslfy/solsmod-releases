@@ -77,13 +77,6 @@ final class AgentApi {
         return call(code, "tasks/" + task + "/messages", text(text)).thenApply(x -> null);
     }
 
-    static CompletableFuture<Void> pick(String code, String task, String question, int option) {
-        JsonObject o = new JsonObject();
-        o.addProperty("questionId", question);
-        o.addProperty("option", option);
-        return call(code, "tasks/" + task + "/messages", o).thenApply(x -> null);
-    }
-
     static CompletableFuture<Void> stop(String code, String task) {
         return call(code, "tasks/" + task + "/stop", new JsonObject()).thenApply(x -> null);
     }

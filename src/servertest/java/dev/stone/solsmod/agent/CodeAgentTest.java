@@ -23,8 +23,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.ClickEvent;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Style;
 import net.minecraft.server.dialog.ActionButton;
 import net.minecraft.server.dialog.MultiActionDialog;
 import net.minecraft.server.dialog.action.CustomAll;
@@ -177,35 +175,15 @@ public final class CodeAgentTest {
         site.slow = 0;
 
         site.task("T1").message("agent", "**Done**, PR `#12` is open: https://github.com/a/b/pull/12.", "2026-01-01T00:00:00Z");
-        t.waitFor("its answer", () -> has(sols, "[Code agent] Done, PR #12 is open: https://github.com/a/b/pull/12."));
-        Component answer = last(sols, "PR #12 is open");
-        check(style(answer, "Done").isBold(), "bold text isn't bold");
-        check(style(answer, "#12").getClickEvent() instanceof ClickEvent.CopyToClipboard c && c.value().equals("#12"), "code can't be copied");
-        check(style(answer, "https://github.com/a/b/pull/12").getClickEvent() instanceof ClickEvent.OpenUrl u
-            && u.uri().toString().equals("https://github.com/a/b/pull/12"), "the link doesn't open");
-        // the last thing it wrote while working is its answer too
-        site.task("T1").message("agent", "**Done**, PR `#12` is open: https://github.com/a/b/pull/12.", "2026-01-01T00:00:09Z");
-
-        // a question with options
         site.task("T1").ask("q1", "Which colour?", "Red", "Blue");
-        t.waitFor("its question", () -> has(sols, "Which colour?"));
-        check(count(sols, "PR #12 is open") == 1, "the same answer was shown twice");
-        Component question = last(sols, "Which colour?");
-        check(question.getString().contains("1. Red\n2. Blue"), "the options are missing: " + question.getString());
-        ClickEvent.Custom blue = (ClickEvent.Custom)style(question, "2. Blue").getClickEvent();
-        sols.click(blue);
-        t.waitFor("the picked option", () -> site.said.contains("T1 picked 1 of q1"));
-        t.waitFor("that it's answered", () -> has(sols, "Answered."));
-        sols.click(blue);
-        t.waitFor("that it was answered before", () -> has(sols, "That question was already answered."));
+        window(t, sols, "Waiting for your answer");
+        hidden(sols, "PR #12", "github.com", "Which colour?", "Red", "Blue", "Name of T1");
+        sols.command("agent 2");
+        t.waitFor("the typed option", () -> site.said.contains("T1: 2"));
         site.task("T1").message("agent", "Blue it is.", "2026-01-01T00:01:00Z");
-        t.waitFor("the next answer", () -> has(sols, "Blue it is."));
-        check(count(sols, "Which colour?") == 1, "the question was shown again once it was answered");
-
-        // the window: what it's doing, and a message with several lines
         site.task("T1").working(40, "Running tests");
-        window(t, sols, "Working on it (40%: Running tests)");
-        check(sols.dialog().common().body().toString().contains("Name of T1"), "the window doesn't say which task it is");
+        window(t, sols, "Working on it (40%)");
+        hidden(sols, "Blue it is.", "Running tests", "Name of T1");
         String lines = "first line\nsecond \"line\" \u00e9 " + "x".repeat(5000);
         sols.click(button(t, sols, "Send", lines));
         t.waitFor("the message with several lines", () -> site.said.contains("T1: " + lines));
@@ -219,10 +197,10 @@ public final class CodeAgentTest {
         // a new task: the old one's question and answers are over
         sols.command("agent-new something else");
         t.waitFor("the second task", () -> site.said.contains("new: something else"));
-        sols.click(blue);
-        t.waitFor("the old question to be over", () -> has(sols, "That question is from an earlier task."));
         site.task("T2").message("agent", "y".repeat(3000), "2026-01-01T00:02:00Z");
-        t.waitFor("a long answer to be cut", () -> has(sols, "yyy... Read the rest"));
+        site.task("T2").status("idle");
+        window(t, sols, "Finished");
+        hidden(sols, "yyy", "Read the rest");
         // closed: the next message is a new task
         site.task("T2").status("closed");
         window(t, sols, "Tell it what to build");
@@ -236,7 +214,7 @@ public final class CodeAgentTest {
         // the task got there, the answer about it didn't
         site.lose = true;
         sols.command("agent build a shop");
-        t.waitFor("the task to be found after all", () -> has(sols, "Sent. It answers here"));
+        t.waitFor("the task to be found after all", () -> has(sols, "Sent. Check the code agent website"));
         check(!has(sols, "Your message is kept"), "it offered to send a task again that got there");
         sols.command("agent with a roof");
         t.waitFor("the message to be found after all", () -> has(sols, "Sent to this task."));
@@ -245,13 +223,12 @@ public final class CodeAgentTest {
 
         // what it wrote before a question comes back with another time once it asked
         site.task("T1").message("agent", "I looked at the shop.", "2026-01-01T00:00:00Z");
-        t.waitFor("what it wrote", () -> has(sols, "I looked at the shop."));
         site.task("T1").ask("q1", "How big?", "Small", "Huge");
-        t.waitFor("its question", () -> has(sols, "How big?"));
+        window(t, sols, "Waiting for your answer");
         site.task("T1").replace("I looked at the shop.", "2026-01-01T00:00:05Z");
         int reads = site.reads;
         t.waitFor("the task to be read again", () -> site.reads > reads + 1);
-        check(count(sols, "I looked at the shop.") == 1, "what it wrote before the question was shown again");
+        hidden(sols, "I looked at the shop.", "How big?", "Small", "Huge");
 
         // the website goes away right after it got a new task: found again later, also after a restart
         site.lose = true;
@@ -262,7 +239,9 @@ public final class CodeAgentTest {
         site.lose = site.brokenAfterSend = site.broken = false;
         t.waitFor("the task to be found once it's back", () -> has(sols, "It did get your last task"));
         site.task("T2").message("agent", "The pool is ready.", "2026-01-01T00:01:00Z");
-        t.waitFor("the found task's answer", () -> has(sols, "The pool is ready."));
+        site.task("T2").status("idle");
+        window(t, sols, "Finished");
+        hidden(sols, "The pool is ready.");
         check(inWindow(sols).isEmpty(), "a task that got there was kept to send again");
 
         // sent again from the window before it knew: still only once
@@ -340,20 +319,20 @@ public final class CodeAgentTest {
 
         // an answer to its question, typed as a number, which the website shows as the option
         site.task("T1").ask("q1", "Which roof?", "Flat", "Round");
-        t.waitFor("its question", () -> has(sols, "Which roof?"));
+        window(t, sols, "Waiting for your answer");
+        hidden(sols, "Which roof?", "Flat", "Round");
         site.lose = true;
         sols.command("agent 2");
         t.waitFor("the answer to be found", () -> has(sols, "Sent to this task."));
         site.lose = false;
         check(site.said.size() == 3, "the answer was sent twice: " + site.said);
-        // joining again with a question still open: it's asked again
+        // A pending question stays hidden across a reconnect.
         site.task("T1").ask("q2", "Which door?", "Oak", "Iron");
-        t.waitFor("the next question", () -> has(sols, "Which door?"));
         t.leave(sols);
         TestClient back = t.join("AgentSols");
-        t.waitFor("the open question again", () -> has(back, "Which door?"));
-        check(!has(back, "Which roof?"), "an answered question was asked again");
-        check(has(back, "There's a message that wasn't sent"), "it doesn't say that something wasn't sent");
+        t.waitFor("draft reminder", () -> has(back, "There's a message that wasn't sent"));
+        window(t, back, "Waiting for your answer");
+        hidden(back, "Which door?", "Which roof?", "Oak", "Iron");
     }
 
     private static void sentAgain(ServerTests t, Site site, TestClient sols) throws Exception {
@@ -427,7 +406,7 @@ public final class CodeAgentTest {
         first.command("agent fix the lobby");
         t.waitFor("the task", () -> site.said.size() == 1 && has(first, "Sent. "));
         site.task("T1").message("agent", "Looking at it.", "2026-01-01T00:00:00Z");
-        t.waitFor("its first answer", () -> has(first, "Looking at it."));
+        window(t, first, "Working on it");
         t.leave(first);
         site.task("T1").message("agent", "Fixed while you were away.", "2026-01-01T00:01:00Z");
         site.task("T1").ask("q9", "Publish it?");
@@ -437,9 +416,8 @@ public final class CodeAgentTest {
         t.onServer(CodeAgent::load); // what a restart does
 
         TestClient sols = t.join("AgentSols");
-        t.waitFor("what it said meanwhile", () -> has(sols, "Fixed while you were away.") && has(sols, "Publish it?"));
-        check(!has(sols, "Looking at it."), "an answer from before the restart was shown again");
-        check(last(sols, "Publish it?").getString().contains("Answer with /agent <your answer>"), "it doesn't say how to answer");
+        window(t, sols, "Waiting for your answer");
+        hidden(sols, "Looking at it.", "Fixed while you were away.", "Publish it?");
 
         // the website is down for a moment (it's updating): nothing is lost, and the message is kept
         site.broken = true;
@@ -516,14 +494,11 @@ public final class CodeAgentTest {
         return c.chat().stream().filter(m -> m.getString().contains(text)).count();
     }
 
-    private static Component last(TestClient c, String text) {
-        return c.chat().stream().filter(m -> m.getString().contains(text)).reduce((a, b) -> b).orElseThrow();
-    }
-
-    /** The style of the part that says exactly this. */
-    private static Style style(Component message, String part) {
-        return message.visit((style, text) -> text.strip().equals(part) ? Optional.of(style) : Optional.empty(), Style.EMPTY)
-            .orElseThrow(() -> new AssertionError("\"" + part + "\" isn't a part of \"" + message.getString() + "\""));
+    private static void hidden(TestClient c, String... parts) {
+        for (String text : parts) {
+            check(!has(c, text), "agent text in chat: " + text);
+            check(!c.dialog().common().body().toString().contains(text), "agent text in the window: " + text);
+        }
     }
 
     private static JsonObject saved() throws IOException {
