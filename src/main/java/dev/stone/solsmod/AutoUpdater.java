@@ -42,6 +42,7 @@ public final class AutoUpdater {
             LOG.info("[auto-update] Not running from a jar (dev environment), skipping");
         } else {
             currentJar = jar;
+            archiveDisabled(jar.getParent());
             cleanLeftovers(jar);
             Runtime.getRuntime().addShutdownHook(new Thread(AutoUpdater::onClose, "Solsmod auto-update install"));
             Thread t = new Thread(() -> {
@@ -124,10 +125,49 @@ public final class AutoUpdater {
         return false;
     }
 
+    // Keep backups separate from the staging folder that cleanLeftovers prunes.
+    static Path backupPath(Path disabled) throws java.io.IOException {
+        Path dir = Files.createDirectories(disabled.resolveSibling("solsmod-disabled"));
+        String name = disabled.getFileName().toString();
+        Path dest = dir.resolve(name);
+        for (int i = 2; Files.exists(dest, java.nio.file.LinkOption.NOFOLLOW_LINKS); i++) {
+            dest = dir.resolve(i + "-" + name);
+        }
+        return dest;
+    }
+
+    static void archiveDisabled(Path mods) {
+        Pattern release = Pattern.compile("Solsmod-26\\.2-fabric-\\d+(?:\\.\\d+)*\\.jar\\.disabled", Pattern.CASE_INSENSITIVE);
+        try (Stream<Path> files = Files.list(mods)) {
+            for (Path file : files.toList()) {
+                if (!release.matcher(file.getFileName().toString()).matches()
+                    || !Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+                try {
+                    Files.move(file, backupPath(file));
+                } catch (java.io.IOException e) {
+                    LOG.warn("[auto-update] Couldn't archive {}: {}", file, e.toString());
+                }
+            }
+        } catch (java.io.IOException e) {
+            LOG.warn("[auto-update] Couldn't list {}: {}", mods, e.toString());
+        }
+    }
+
+    private static String windowsSwap(Path old, Path disabled, Path next, Path target) {
+        return String.join("\n",
+            "$ok = $false",
+            "for ($i = 0; $i -lt 60; $i++) { try { Move-Item -LiteralPath " + ps(old)
+                + " -Destination " + ps(disabled)
+                + " -ErrorAction Stop; $ok = $true; break } catch { Start-Sleep -Milliseconds 500 } }",
+            "if ($ok) { try { Move-Item -LiteralPath " + ps(next) + " -Destination " + ps(target)
+                + " -Force -ErrorAction Stop } catch { Move-Item -LiteralPath " + ps(disabled)
+                + " -Destination " + ps(old) + " } }");
+    }
+
     private static boolean restartInto(Path next, Path old, java.util.List<String> extra) throws Exception {
         long pid = ProcessHandle.current().pid();
         Path target = old.getParent().resolve(next.getFileName());
-        Path disabled = old.resolveSibling(old.getFileName() + ".disabled");
+        Path disabled = backupPath(old.resolveSibling(old.getFileName() + ".disabled"));
         String workDir = System.getProperty("user.dir");
         if (System.getProperty("os.name", "").toLowerCase().contains("win")) {
             String script = String.join(
@@ -136,12 +176,7 @@ public final class AutoUpdater {
                 "$cl = (Get-CimInstance Win32_Process -Filter \"ProcessId=$p\").CommandLine",
                 "Wait-Process -Id $p -ErrorAction SilentlyContinue",
                 "Start-Sleep -Milliseconds 500",
-                "for ($i = 0; $i -lt 40; $i++) { try { Move-Item -LiteralPath "
-                    + ps(old)
-                    + " -Destination "
-                    + ps(disabled)
-                    + " -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }",
-                "Move-Item -LiteralPath " + ps(next) + " -Destination " + ps(target) + " -Force",
+                windowsSwap(old, disabled, next, target),
                 "if ($cl) {",
                 "  if ($cl.StartsWith('\"')) { $e = $cl.IndexOf('\"', 1); $exe = $cl.Substring(1, $e - 1); $rest = $cl.Substring($e + 1).TrimStart() }",
                 "  else { $e = $cl.IndexOf(' '); $exe = $cl.Substring(0, $e); $rest = $cl.Substring($e + 1) }",
@@ -196,11 +231,15 @@ public final class AutoUpdater {
                     + sh(old.toString())
                     + " "
                     + sh(disabled.toString())
-                    + "; mv -f "
+                    + " && { mv -f "
                     + sh(next.toString())
                     + " "
                     + sh(target.toString())
-                    + "; cd "
+                    + " || mv "
+                    + sh(disabled.toString())
+                    + " "
+                    + sh(old.toString())
+                    + "; }; cd "
                     + sh(workDir)
                     + " && exec "
                     + cmd;
@@ -368,21 +407,14 @@ public final class AutoUpdater {
         Path old = currentJar;
         if (next != null && old != null) {
             Path target = old.getParent().resolve(next.getFileName());
-            Path disabled = old.resolveSibling(old.getFileName() + ".disabled");
-
             try {
+                Path disabled = backupPath(old.resolveSibling(old.getFileName() + ".disabled"));
                 if (System.getProperty("os.name", "").toLowerCase().contains("win")) {
                     long pid = ProcessHandle.current().pid();
                     String script = String.join(
                         "\n",
                         "Wait-Process -Id " + pid + " -ErrorAction SilentlyContinue",
-                        "$ok = $false",
-                        "for ($i = 0; $i -lt 60; $i++) { try { Move-Item -LiteralPath "
-                            + ps(old)
-                            + " -Destination "
-                            + ps(disabled)
-                            + " -Force -ErrorAction Stop; $ok = $true; break } catch { Start-Sleep -Milliseconds 500 } }",
-                        "if ($ok) { Move-Item -LiteralPath " + ps(next) + " -Destination " + ps(target) + " -Force }"
+                        windowsSwap(old, disabled, next, target)
                     );
                     String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
                     new ProcessBuilder(
@@ -402,12 +434,21 @@ public final class AutoUpdater {
                         )
                         .start();
                 } else {
-                    Files.move(old, disabled, StandardCopyOption.REPLACE_EXISTING);
-                    Files.move(next, target, StandardCopyOption.REPLACE_EXISTING);
+                    swap(old, disabled, next, target);
                 }
             } catch (Exception var8) {
                 System.err.println("[Solsmod auto-update] Install failed: " + var8);
             }
+        }
+    }
+
+    static void swap(Path old, Path disabled, Path next, Path target) throws java.io.IOException {
+        Files.move(old, disabled);
+        try {
+            Files.move(next, target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.io.IOException e) {
+            Files.move(disabled, old);
+            throw e;
         }
     }
 
