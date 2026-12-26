@@ -74,6 +74,10 @@ public final class Galaxy {
     private volatile boolean spoiledUnsaved;
     private final Map<UUID, Civ> civs = new LinkedHashMap<>();
     final List<Invasion> invasions = new ArrayList<>();
+    /** The sun, and where every planet is around it. */
+    final SolarSystem space;
+    /** Of every ship that went to another world: how often it did. A copy with fewer trips is from before a crash. */
+    private final Map<String, Integer> trips = new java.util.HashMap<>();
     /** Who broke or hurt something on someone else's planet, and until when (server ticks) every turret shoots at them for it. */
     final Map<UUID, Integer> hostile = new java.util.HashMap<>();
     private static final int ANGRY = 20 * 60 * 5;
@@ -90,6 +94,7 @@ public final class Galaxy {
         this.server = server;
         this.name = name;
         this.seed = seed;
+        this.space = new SolarSystem(this);
     }
 
     // ------------------------------------------------------------------ opening and closing
@@ -129,7 +134,16 @@ public final class Galaxy {
         return ALL.get(name);
     }
 
-    /** The galaxy this world is, or null. */
+    /** The galaxy this world belongs to: its planets' world or its space. Null for any other. */
+    static Galaxy around(Level level) {
+        if (ALL.isEmpty() || level.isClientSide()) {
+            return null;
+        }
+        Galaxy g = ALL.get(SubServers.groupOf(level));
+        return g != null && (level == g.level() || level == g.space.level()) ? g : null;
+    }
+
+    /** The galaxy this world has the planets of, or null (also for its space: that's `SolarSystem.of`). */
     static Galaxy of(Level level) {
         if (ALL.isEmpty() || level.isClientSide()) {
             return null;
@@ -138,8 +152,9 @@ public final class Galaxy {
         return g != null && level == g.level() ? g : null;
     }
 
+    /** Is this a galaxy's world, or its space? */
     public static boolean is(Level level) {
-        return of(level) != null;
+        return around(level) != null;
     }
 
     static UUID uuid(String s) {
@@ -177,6 +192,8 @@ public final class Galaxy {
                     this.add(Planet.load(p));
                 }
             }
+            this.space.load(t);
+            t.getCompoundOrEmpty("trips").forEach((ship, n) -> this.trips.put(ship, n.asInt().orElse(0)));
             for (var e : t.getListOrEmpty("civs")) {
                 Civ c = e instanceof CompoundTag tag ? Civ.load(tag, this.protection * 1200) : null;
                 if (c != null) {
@@ -226,6 +243,10 @@ public final class Galaxy {
         ListTag attacks = new ListTag();
         this.invasions.forEach(i -> attacks.add(i.save()));
         t.put("invasions", attacks);
+        this.space.save(t);
+        CompoundTag went = new CompoundTag();
+        this.trips.forEach(went::putInt);
+        t.put("trips", went);
         Path f = this.file();
         Path part = f.resolveSibling(FILE + ".part");
         try {
@@ -257,7 +278,19 @@ public final class Galaxy {
         return this.cells.get(Planet.cellKey(Planet.cell(x), Planet.cell(z)));
     }
 
-    /** The planet whose ground or sky this is, or null in space. */
+    /** The planet this is on or in the sky of, or null: also for everything out in space, whatever its coordinates are. */
+    Planet on(Entity e) {
+        return e.level() == this.level() ? this.planetAt(e.position()) : null;
+    }
+
+    /** Is this (in the planets' world) in a planet's sky or the station's? Where it isn't, space begins. */
+    boolean inSky(Vec3 at) {
+        Planet p = this.cellPlanet(at.x, at.z);
+        return p != null ? at.distanceTo(p.center()) <= p.skyRadius()
+            : Planet.cell(at.x) == 0 && Planet.cell(at.z) == 0 && at.distanceTo(station()) <= SolarSystem.STATION_SKY;
+    }
+
+    /** The planet whose ground or sky this is (in the planets' world), or null between them. */
     Planet planetAt(Vec3 at) {
         Planet p = this.cellPlanet(at.x, at.z);
         return p != null && p.contains(at) ? p : null;
@@ -287,6 +320,7 @@ public final class Galaxy {
                     }
                     int id = this.nextPlanet++;
                     Planet p = Planet.make(id, x, z, new Random(this.seed ^ id * 0x9E3779B97F4A7C15L).nextLong());
+                    this.space.place(p);
                     this.add(p);
                     this.changed();
                     return p;
@@ -450,14 +484,25 @@ public final class Galaxy {
         return c;
     }
 
+    /** Everyone in it, on the planets and out in space. */
     List<ServerPlayer> players() {
-        ServerLevel level = this.level();
-        return level == null ? List.of() : level.players();
+        List<ServerPlayer> all = new ArrayList<>();
+        for (ServerLevel level : new ServerLevel[]{this.level(), this.space.level()}) {
+            if (level != null) {
+                all.addAll(level.players());
+            }
+        }
+        return all;
+    }
+
+    /** Those of them who are on this planet or in its sky. */
+    List<ServerPlayer> playersOn(Planet planet) {
+        return this.level().players().stream().filter(p -> planet.contains(p.position())).toList();
     }
 
     ServerPlayer online(UUID id) {
         ServerPlayer p = id == null ? null : this.server.getPlayerList().getPlayer(id);
-        return p != null && p.level() == this.level() ? p : null;
+        return p != null && around(p.level()) == this ? p : null;
     }
 
     /** The planet that's kept for someone who gave up, to start over on, or null. */
@@ -469,8 +514,33 @@ public final class Galaxy {
     /** The planet around here that nobody can be on for now: it's being reset, or it's ready for an owner who isn't back yet. Or null. */
     private Planet closedAt(Vec3 at) {
         Planet p = this.cellPlanet(at.x, at.z);
-        Civ c = p == null || p.owner == null ? null : this.civs.get(p.owner);
-        return p != null && p.around(at) && (p.resetting() || c != null && this.kept(c) == p) ? p : null;
+        return p != null && p.around(at) && this.closed(p) ? p : null;
+    }
+
+    /** Nobody can be on this planet for now: it's being reset, or it's ready for an owner who isn't back yet. */
+    boolean closed(Planet p) {
+        Civ c = p.owner == null ? null : this.civs.get(p.owner);
+        return p.resetting() || c != null && this.kept(c) == p;
+    }
+
+    /** This ship went to another world, for the so manieth time. Saved at once, so an older copy of it is known. */
+    void travelled(String ship, int trips) {
+        this.trips.put(ship, trips);
+        this.changed();
+        this.save(true);
+    }
+
+    /** The ship that was loaded says this: right when a crash lost what this galaxy knew about it. */
+    void knows(String ship, int trips) {
+        if (this.trips.getOrDefault(ship, 0) < trips) {
+            this.trips.put(ship, trips);
+            this.changed();
+        }
+    }
+
+    /** Is there a newer copy of this ship than one with this many trips? */
+    boolean outdated(String ship, int trips) {
+        return this.trips.getOrDefault(ship, 0) > trips;
     }
 
     /** Gives them a new planet (or their own again, after giving up) and puts them on it with the starter kit. */
@@ -635,15 +705,15 @@ public final class Galaxy {
 
     /** About to leave this world for another one, or the server: whoever flies a ship takes it along. */
     public static void leaving(ServerPlayer p) {
-        Galaxy g = of(p.level());
+        Galaxy g = around(p.level());
         Civ c = g == null ? null : g.civs.get(p.getUUID());
         if (c == null) {
             return;
         }
         Rig rig = Rig.under(p);
         if (rig != null && rig.pilot() == p && rig.players().size() == 1) {
-            c.flying = rig.state();
-            c.flying.putString("type", rig.type.id());
+            c.flying = rig.stored();
+            g.trips.put(rig.ship(), rig.trips());
             p.stopRiding();
             rig.remove();
             g.changed();
@@ -659,7 +729,7 @@ public final class Galaxy {
 
     /** Just came in from another world (or logged in here): back into the ship they left in, or home if they'd be floating in space. */
     public static void arrived(ServerPlayer p) {
-        Galaxy g = of(p.level());
+        Galaxy g = around(p.level());
         Civ c = g == null ? null : g.civs.get(p.getUUID());
         if (c == null || c.startOver || g.home(c) == null || p.isDeadOrDying()) {
             return; // new here: the next tick gives them a planet
@@ -688,13 +758,14 @@ public final class Galaxy {
         }
         Vec3 at = p.position();
         boolean stuck = p.level().getBlockState(BlockPos.containing(p.getEyePosition())).isSuffocating(p.level(), BlockPos.containing(p.getEyePosition())); // the planet grew there meanwhile
-        if ((g.planetAt(at) == null && !onStation(at) || stuck) && !p.isCreative() && !p.isSpectator()) {
+        if ((g.on(p) == null && !onStation(p) || stuck) && !p.isCreative() && !p.isSpectator()) {
             g.toHome(p, c);
         }
     }
 
-    private static boolean onStation(Vec3 at) {
-        return Math.hypot(at.x, at.z) < 16 && at.y > GalaxyGenerator.STATION_Y - 1 && at.y < GalaxyGenerator.STATION_Y + 40;
+    private static boolean onStation(ServerPlayer p) {
+        Vec3 at = p.position();
+        return of(p.level()) != null && Math.hypot(at.x, at.z) < 16 && at.y > GalaxyGenerator.STATION_Y - 1 && at.y < GalaxyGenerator.STATION_Y + 40;
     }
 
     /** Someone who's new here and didn't get their planet yet, or has to start over, waits on the station for a moment. */
@@ -703,15 +774,15 @@ public final class Galaxy {
     }
 
     /** Where someone who died here comes back: their own bed on a planet of theirs, else their home. */
-    public static Vec3 respawn(ServerPlayer p, Vec3 bed) {
-        Galaxy g = of(p.level());
+    public static Vec3 respawn(ServerPlayer p, net.minecraft.world.level.portal.TeleportTransition bed) {
+        Galaxy g = around(p.level());
         Civ c = g == null ? null : g.civs.get(p.getUUID());
         Planet home = c == null || c.startOver ? null : g.home(c);
         if (home == null) {
             return station();
         }
-        if (bed != null) {
-            Planet there = g.planetAt(bed);
+        if (bed != null && bed.newLevel() == g.level()) {
+            Planet there = g.planetAt(bed.position());
             if (there != null && c.id.equals(there.owner)) {
                 return null; // vanilla's choice is right
             }
@@ -729,12 +800,12 @@ public final class Galaxy {
         Galaxy g = of(p.level());
         Civ c = g == null ? null : g.civs.get(p.getUUID());
         Planet home = c == null ? null : g.home(c);
-        return home != null && g.planetAt(p.position()) == home;
+        return home != null && g.on(p) == home;
     }
 
     /** To the middle of their home planet, unless they sit in a ship. */
     public static void goHome(ServerPlayer p) {
-        Galaxy g = of(p.level());
+        Galaxy g = around(p.level());
         Civ c = g == null ? null : g.civs.get(p.getUUID());
         if (c != null && Rig.under(p) == null) {
             g.toHome(p, c);
@@ -772,7 +843,7 @@ public final class Galaxy {
             c.shield = 0;
             if (p != null) {
                 say(p, "Your home " + planet.name + " " + how + ". Your empire lives on: your new home is " + next.name + ".", ChatFormatting.RED);
-                if (p.level() == this.level()) {
+                if (around(p.level()) == this) {
                     title(p, "Home lost", "You live on " + next.name + " now", ChatFormatting.RED);
                 }
             }
@@ -802,7 +873,7 @@ public final class Galaxy {
     /** Blows the planet up with everyone and everything on it. */
     void destroy(Planet planet, UUID by, String byName) {
         ServerLevel level = this.level();
-        List<ServerPlayer> there = this.players().stream().filter(p -> planet.contains(p.position()) && !p.isCreative() && !p.isSpectator() && p.isAlive()).toList();
+        List<ServerPlayer> there = this.playersOn(planet).stream().filter(p -> !p.isCreative() && !p.isSpectator() && p.isAlive()).toList();
         String loser = this.ownerName(planet);
         this.lost(planet, "was destroyed by " + byName);
         planet.destroyed = true;
@@ -821,10 +892,10 @@ public final class Galaxy {
             p.kill(level);
         }
         Vec3 c = planet.center();
-        for (ServerPlayer p : this.players()) {
+        for (ServerPlayer p : level.players()) {
             level.sendParticles(p, net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER, true, true, c.x, c.y, c.z, 60, 18, 14, 18, 0);
-            level.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.AMBIENT, 4.0F, 0.5F);
         }
+        this.space.boom(this.space.at(planet), this.space.radius(planet));
     }
 
     // ------------------------------------------------------------------ giving up
@@ -879,7 +950,7 @@ public final class Galaxy {
         if (planet == null || !planet.resetting()) {
             return false;
         }
-        if (!onStation(p.position())) {
+        if (!onStation(p)) {
             p.stopRiding();
             SubServers.teleportTo(p, this.level(), station(), p.getYRot(), 0.0F);
         }
@@ -1233,6 +1304,7 @@ public final class Galaxy {
 
     private void tick() {
         int now = this.server.getTickCount();
+        this.space.tick();
         for (ServerPlayer p : List.copyOf(this.players())) {
             if (!p.isDeadOrDying() && !SubServers.waitsForLobby(p)) {
                 this.tick(p, now);
@@ -1283,7 +1355,8 @@ public final class Galaxy {
             return;
         }
         Vec3 at = p.position();
-        Planet here = this.planetAt(at);
+        boolean out = p.level() != this.level();
+        Planet here = this.on(p);
         if (c.shield > 0 && !p.isSpectator()) {
             c.shield--;
             if (c.shield == 0) {
@@ -1294,7 +1367,7 @@ public final class Galaxy {
                 this.changed();
             }
         }
-        Planet closed = p.isCreative() || p.isSpectator() ? null : this.closedAt(at);
+        Planet closed = out || p.isCreative() || p.isSpectator() ? null : this.closedAt(at);
         if (closed != null) {
             this.bounce(p, c, closed);
             return;
@@ -1314,6 +1387,10 @@ public final class Galaxy {
                 p.sendOverlayMessage(Component.literal("Space").withStyle(ChatFormatting.DARK_AQUA));
             }
         }
+        if (out) {
+            this.space.tick(p, c);
+            return;
+        }
         // a planet pulls whoever falls off its edge back on
         if (!p.isPassenger() && !p.isCreative() && !p.isSpectator()) {
             Planet above = this.cellPlanet(at.x, at.z);
@@ -1331,22 +1408,11 @@ public final class Galaxy {
         boolean closed = this.closedAt(p.position()) == planet;
         p.sendOverlayMessage(Component.literal(planet.name + (closed ? " is being reset: " + this.ownerName(planet) + " starts over" : " is shielded: " + this.ownerName(planet) + " is new here")).withStyle(ChatFormatting.AQUA));
         if (rig != null && rig.type.flies) {
-            Vec3 out = rig.position().subtract(planet.center());
-            if (closed) { // straight out to the side, past everything that's made again
-                out = new Vec3(out.x, 0, out.z);
-                out = out.lengthSqr() < 0.01 ? new Vec3(1, 0, 0) : out.normalize();
-                double reach = ((RESET_AROUND + 1) * 16 + 4) / Math.max(Math.abs(out.x), Math.abs(out.z));
-                rig.moveTo(new Vec3(planet.x() + out.x * reach, rig.position().y, planet.z() + out.z * reach));
-                rig.velocity = out.scale(0.6);
-                return;
-            }
-            out = out.lengthSqr() < 0.01 ? new Vec3(0, 1, 0) : out.normalize();
-            rig.moveTo(planet.center().add(out.scale(planet.skyRadius() + 4)));
-            rig.velocity = out.scale(0.6);
+            this.space.launch(rig);
         } else {
             this.toHome(p, c);
         }
-        this.level().playSound(null, p.blockPosition(), SoundEvents.BEACON_POWER_SELECT, SoundSource.PLAYERS, 1.0F, 1.6F);
+        p.level().playSound(null, p.blockPosition(), SoundEvents.BEACON_POWER_SELECT, SoundSource.PLAYERS, 1.0F, 1.6F);
     }
 
     // ------------------------------------------------------------------ messages

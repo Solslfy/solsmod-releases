@@ -245,7 +245,7 @@ public final class GalaxyEvents {
                 return InteractionResult.PASS;
             }
             ItemStack held = p.getItemInHand(hand);
-            Galaxy galaxy = Galaxy.of(level);
+            Galaxy galaxy = Galaxy.around(level);
             if (Galaxy.isGuide(held)) {
                 if (galaxy != null && galaxy.home(galaxy.civ(p)) != null && !again(p)) {
                     GalaxyMenu.open(p, galaxy, GalaxyMenu.Page.MAIN);
@@ -307,7 +307,7 @@ public final class GalaxyEvents {
     }
 
     private static void use(ServerPlayer p, Gear g, ItemStack held, BlockHitResult hit) {
-        Galaxy galaxy = Galaxy.of(p.level());
+        Galaxy galaxy = Galaxy.around(p.level());
         if (galaxy == null) {
             tell(p, "This only works in a galaxy");
             return;
@@ -325,6 +325,11 @@ public final class GalaxyEvents {
         }
         if (Rig.under(p) != null && g != Gear.DESIGNATOR && g != Gear.CRACKER) {
             tell(p, "Get out first");
+            return;
+        }
+        boolean out = p.level() != galaxy.level();
+        if (out && g != Gear.AMMO && g != Gear.ROCKET) {
+            tell(p, "You need a planet for that");
             return;
         }
         switch (g) {

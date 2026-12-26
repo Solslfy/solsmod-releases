@@ -95,7 +95,7 @@ public final class GalaxyCommands {
 
     private static int here(CommandContext<CommandSourceStack> c, Does what) throws CommandSyntaxException {
         ServerPlayer p = c.getSource().getPlayerOrException();
-        Galaxy g = Galaxy.of(p.level());
+        Galaxy g = Galaxy.around(p.level());
         if (g == null) {
             List<String> names = Galaxy.all().stream().map(x -> x.name).toList();
             c.getSource().sendFailure(Component.literal(names.isEmpty() ? "There's no galaxy here yet. Ops make one with /solsmod-sub create <name> galaxy"
@@ -213,7 +213,7 @@ public final class GalaxyCommands {
     }
 
     private static int rename(ServerPlayer p, Galaxy g, Civ civ, String name) {
-        Planet here = g.planetAt(p.position());
+        Planet here = g.on(p);
         if (here == null || !civ.id.equals(here.owner)) {
             Galaxy.say(p, "Stand on a planet of yours to rename it", ChatFormatting.RED);
             return 0;

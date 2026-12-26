@@ -371,7 +371,7 @@ public final class SubServers {
         }
         boolean own = vanilla != null && groupOf(vanilla.newLevel()).equals(g);
         if (sub.type.equals("galaxy")) {
-            Vec3 at = Galaxy.respawn(p, own ? vanilla.position() : null);
+            Vec3 at = Galaxy.respawn(p, own ? vanilla : null);
             return at == null ? null : new TeleportTransition(sub.over.asLevel(), at, Vec3.ZERO, 0.0F, 0.0F, post);
         }
         if (own) {
@@ -672,6 +672,12 @@ public final class SubServers {
     public static ServerLevel overworldOf(String name) {
         Sub sub = SUBS.get(name);
         return sub == null || sub.over == null ? null : sub.over.asLevel();
+    }
+
+    /** The same for its end (a galaxy's space). */
+    public static ServerLevel endOf(String name) {
+        Sub sub = SUBS.get(name);
+        return sub == null || sub.end == null ? null : sub.end.asLevel();
     }
 
     /** Moves someone inside the world group they're in. */

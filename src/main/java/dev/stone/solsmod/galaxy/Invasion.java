@@ -166,8 +166,8 @@ final class Invasion {
             }
         }
         for (ServerPlayer near : g.players()) {
-            g.level().playSound(null, near.getX(), near.getY(), near.getZ(), SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 60.0F, 0.6F);
-            g.level().playSound(null, near.getX(), near.getY(), near.getZ(), SoundEvents.WITHER_SPAWN, SoundSource.HOSTILE, 0.5F, 0.5F);
+            near.level().playSound(null, near.getX(), near.getY(), near.getZ(), SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 60.0F, 0.6F);
+            near.level().playSound(null, near.getX(), near.getY(), near.getZ(), SoundEvents.WITHER_SPAWN, SoundSource.HOSTILE, 0.5F, 0.5F);
         }
     }
 
@@ -338,7 +338,7 @@ final class Invasion {
     }
 
     private List<ServerPlayer> there() {
-        return this.galaxy.players().stream().filter(p -> this.planet.contains(p.position())).toList();
+        return this.galaxy.playersOn(this.planet);
     }
 
     private boolean defends(ServerPlayer p) {

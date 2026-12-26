@@ -48,6 +48,8 @@ final class Planet {
     BlockPos generator;
     /** How often in a row it wasn't where it should be. */
     int generatorMissing;
+    /** Which orbit around the sun it has (`Orbit.of`), or -1 when it didn't get one yet. */
+    int orbit = -1;
     String name;
     /** Null = nobody's (destroyed, or it was given up). */
     UUID owner;
@@ -92,6 +94,7 @@ final class Planet {
     Planet again() {
         Planet p = varied(this.id, this.cellX, this.cellZ, this.seed, this.type, this.name);
         p.owner = this.owner;
+        p.orbit = this.orbit;
         p.reset = 0;
         p.resetSaved = 0;
         return p;
@@ -198,6 +201,7 @@ final class Planet {
         if (this.generator != null) {
             t.putLong("generator", this.generator.asLong());
         }
+        t.putInt("orbit", this.orbit);
         t.putString("name", this.name);
         if (this.owner != null) {
             t.putString("owner", this.owner.toString());
@@ -218,6 +222,7 @@ final class Planet {
         p.grown = t.getIntOr("grown", Integer.MAX_VALUE);
         p.grownSaved = p.grown;
         p.generator = t.getLong("generator").map(BlockPos::of).orElse(null);
+        p.orbit = t.getIntOr("orbit", -1);
         p.owner = Galaxy.uuid(t.getStringOr("owner", ""));
         p.destroyed = t.getBooleanOr("destroyed", false);
         p.blown = t.getIntOr("blown", Integer.MAX_VALUE);

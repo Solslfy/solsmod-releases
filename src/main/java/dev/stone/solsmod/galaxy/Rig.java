@@ -56,8 +56,11 @@ final class Rig {
     private static final Set<UUID> LIVE_TEMP = new HashSet<>();
     /** The displays glide over this many ticks to where the server puts them. */
     private static final int GLIDE = 3;
+    /** Ticks a ship waits after it came to another world. */
+    private static final int HOLD = 25;
 
-    final Display.ItemDisplay root;
+    /** Another one after it went to another world (`travel`). */
+    Display.ItemDisplay root;
     final RigType type;
     UUID owner;
     float health;
@@ -78,6 +81,10 @@ final class Rig {
     private float aim;
     private boolean onGround;
     private boolean stateChanged;
+    /** How often it went from one world to another: of two copies with the same `ship`, the one with more trips is the real one. */
+    private int trips;
+    /** Ticks it still waits in the world it just came to: its players' games are loading that. */
+    private int hold;
     List<BlockPos> ores;
     long nextScan;
 
@@ -146,12 +153,17 @@ final class Rig {
 
     // ------------------------------------------------------------------ making and loading them
 
-    /** Puts a new one with its ground side at `at`. `state` is a packed-up one's health and fuel, or null. */
-    static Rig place(ServerLevel level, RigType type, Vec3 at, float yaw, UUID owner, CompoundTag state) {
+    private static Display.ItemDisplay root(ServerLevel level, RigType type, Vec3 at, float yaw) {
         Display.ItemDisplay root = EntityTypes.ITEM_DISPLAY.create(level, EntitySpawnReason.COMMAND);
         root.addTag(TAG);
         root.snapTo(at.x, at.y + type.lift, at.z, yaw, 0.0F);
         root.setPosRotInterpolationDuration(GLIDE);
+        return root;
+    }
+
+    /** Puts a new one with its ground side at `at`. `state` is a packed-up one's health and fuel, or null. */
+    static Rig place(ServerLevel level, RigType type, Vec3 at, float yaw, UUID owner, CompoundTag state) {
+        Display.ItemDisplay root = root(level, type, at, yaw);
         Rig rig = new Rig(root, type);
         rig.owner = owner;
         rig.aim = yaw;
@@ -159,6 +171,7 @@ final class Rig {
             rig.health = Math.clamp(state.getFloatOr("hp", type.health), 1.0F, type.health);
             rig.fuel = Math.clamp(state.getFloatOr("fuel", 100.0F), 0.0F, 100.0F);
             rig.ship = state.getStringOr("ship", rig.ship);
+            rig.trips = state.getIntOr("trips", 0);
         }
         rig.store();
         RIGS.put(root.getUUID(), rig);
@@ -199,10 +212,16 @@ final class Rig {
         rig.fuel = Math.clamp(t.getFloatOr("fuel", 100.0F), 0.0F, 100.0F);
         rig.aim = root.getYRot();
         rig.ship = t.getStringOr("ship", rig.ship);
-        Galaxy g = Galaxy.of(root.level());
+        rig.trips = t.getIntOr("trips", 0);
+        Galaxy g = Galaxy.around(root.level());
         rig.on = t.getIntOr("on", -1);
         Planet on = g == null ? null : g.planet(rig.on);
-        if (g != null && (on != null && on.destroyed || g.shipStored(rig.ship) || RIGS.values().stream().anyMatch(r -> r.ship.equals(rig.ship)))) {
+        Rig twin = RIGS.values().stream().filter(r -> r.ship.equals(rig.ship)).findFirst().orElse(null);
+        if (twin != null && twin.trips < rig.trips) {
+            twin.remove(); // that one is from before it went to another world
+            twin = null;
+        }
+        if (g != null && (on != null && on.destroyed || g.shipStored(rig.ship) || g.outdated(rig.ship, rig.trips) || twin != null)) {
             // its planet was blown up while it wasn't loaded, or it's an old copy from before a crash
             List.copyOf(root.getPassengers()).forEach(e -> {
                 if (!(e instanceof ServerPlayer)) {
@@ -213,6 +232,9 @@ final class Rig {
             return;
         }
         RIGS.put(root.getUUID(), rig);
+        if (g != null) {
+            g.knows(rig.ship, rig.trips);
+        }
         rig.guard(true);
         rig.build();
         rig.outOfTheRock();
@@ -321,6 +343,23 @@ final class Rig {
         t.putFloat("hp", this.health);
         t.putFloat("fuel", this.fuel);
         t.putString("ship", this.ship);
+        t.putInt("trips", this.trips);
+        return t;
+    }
+
+    String ship() {
+        return this.ship;
+    }
+
+    int trips() {
+        return this.trips;
+    }
+
+    /** The same, for when it waits somewhere until its pilot is back. That counts as a trip: any copy that's still in a world is an old one. */
+    CompoundTag stored() {
+        this.trips++;
+        CompoundTag t = this.state();
+        t.putString("type", this.type.id());
         return t;
     }
 
@@ -328,7 +367,9 @@ final class Rig {
         CompoundTag t = this.state();
         t.putString("type", this.type.id());
         Galaxy g = Galaxy.of(this.root.level());
-        if (g != null) { // it's closed already when a stopping server saves the last chunks: then what it knew is still right
+        if (SolarSystem.of(this.root.level()) != null) {
+            this.on = -1;
+        } else if (g != null) { // it's closed already when a stopping server saves the last chunks: then what it knew is still right
             Planet there = g.planetAt(this.position());
             this.on = there == null ? -1 : there.id;
         }
@@ -350,6 +391,56 @@ final class Rig {
         RIGS.remove(this.root.getUUID());
         this.root.ejectPassengers();
         this.root.discard();
+    }
+
+    int holds() {
+        return this.hold;
+    }
+
+    /**
+     * Takes it to another world of the galaxy, with everyone in it. It's the same rig there, on a new entity. First the
+     * players' own files (which have the ship they sit in), then the galaxy with how often it went: a crash in between
+     * leaves an old copy at most, and `adopt` knows that one by its trips.
+     */
+    void travel(ServerLevel to, Vec3 ground, Vec3 speed, float yaw, float pitch) {
+        ServerPlayer pilot = this.pilot();
+        List<ServerPlayer> crew = this.players();
+        net.minecraft.world.level.ChunkPos there = net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(ground));
+        to.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, there, 3);
+        to.getChunk(there.x(), there.z());
+        to.waitForEntities(there, 1); // or the new one could be read back over itself
+        this.guard(false);
+        crew.forEach(Entity::stopRiding);
+        this.clearLooks();
+        RIGS.remove(this.root.getUUID());
+        this.root.discard();
+        for (ServerPlayer p : crew) {
+            SubServers.teleportTo(p, to, ground.add(0, this.type.lift, 0), yaw, pitch);
+        }
+        this.root = root(to, this.type, ground, yaw);
+        this.root.setXRot(pitch);
+        this.aim = yaw;
+        this.velocity = speed;
+        this.trips++;
+        this.hold = crew.isEmpty() ? 0 : HOLD;
+        this.store();
+        RIGS.put(this.root.getUUID(), this);
+        to.addFreshEntity(this.root);
+        this.build();
+        if (pilot != null) {
+            pilot.startRiding(this.root, true, false);
+        }
+        int seat = 0;
+        for (ServerPlayer p : crew) {
+            if (p != pilot && seat < this.seats.size()) {
+                p.startRiding(this.seats.get(seat++), true, false);
+            }
+        }
+        crew.forEach(SubServers::savePlayer);
+        Galaxy g = Galaxy.around(to);
+        if (g != null) {
+            g.travelled(this.ship, this.trips);
+        }
     }
 
     void moveTo(Vec3 ground) {
@@ -566,8 +657,8 @@ final class Rig {
 
     static void tickAll() {
         for (Rig rig : all()) {
-            Galaxy g = Galaxy.of(rig.root.level());
-            Planet near = g == null ? null : g.cellPlanet(rig.position().x, rig.position().z);
+            Galaxy g = Galaxy.around(rig.root.level());
+            Planet near = g == null || g.level() != rig.root.level() ? null : g.cellPlanet(rig.position().x, rig.position().z);
             if (near != null && near.resetting() && near.around(rig.position()) && rig.players().isEmpty()) {
                 continue; // the ground under it is being made again: it stays where it is until that's done
             }
@@ -602,13 +693,22 @@ final class Rig {
     }
 
     private void drive() {
+        if (this.hold > 0) {
+            this.hold--;
+        }
+        Galaxy space = SolarSystem.of(this.root.level());
+        if (space != null && !space.space.tick(this)) {
+            return;
+        }
         ServerPlayer pilot = this.pilot();
-        Input in = pilot == null ? Input.EMPTY : pilot.getLastClientInput();
+        Input in = pilot == null || this.hold > 0 ? Input.EMPTY : pilot.getLastClientInput(); // (their game is still loading the new world)
         Vec3 was = this.position();
         float power = this.fuel > 0 || pilot != null && pilot.isCreative() ? 1.0F : 0.25F; // empty: slow, but never stranded
         if (this.type.flies) {
             Vec3 want = Vec3.ZERO;
-            if (pilot != null) {
+            if (this.hold > 0) {
+                want = this.velocity; // on in the same direction
+            } else if (pilot != null) {
                 Vec3 look = pilot.getLookAngle();
                 Vec3 right = new Vec3(-look.z, 0, look.x);
                 right = right.lengthSqr() < 1.0E-4 ? Vec3.ZERO : right.normalize();
@@ -618,7 +718,7 @@ final class Rig {
                 this.turn(pilot.getYRot(), pilot.getXRot(), 9.0F);
             } else {
                 Galaxy g = Galaxy.of(this.root.level());
-                if (g != null && g.planetAt(was) != null && !this.onGround) {
+                if (g != null && !this.onGround) {
                     want = new Vec3(0, -0.25, 0); // nobody in it: it settles on the planet, and just drifts in space
                 }
                 this.turn(this.root.getYRot(), 0.0F, 3.0F);
@@ -650,6 +750,11 @@ final class Rig {
         if (this.type.flies && moved > 0.3) {
             Vec3 back = now.add(0, 1, 0).subtract(Vec3.directionFromRotation(this.root.getXRot(), this.root.getYRot()).scale(3));
             this.level().sendParticles(ParticleTypes.SOUL_FIRE_FLAME, back.x, back.y, back.z, 2, 0.25, 0.15, 0.25, 0.01);
+        }
+        Galaxy g = Galaxy.of(this.root.level());
+        if (g != null && this.type.flies && pilot != null && this.hold == 0 && !g.inSky(this.middle())) {
+            g.space.launch(this);
+            return;
         }
         if (now.y < this.level().getMinY() - 40) {
             this.blowUp();
@@ -684,7 +789,7 @@ final class Rig {
         }
         this.velocity = new Vec3(blocked && can.x != want.x ? 0 : want.x, can.y != want.y ? 0 : want.y, blocked && can.z != want.z ? 0 : want.z);
         Vec3 to = at.add(can);
-        double top = this.level().getMaxY() + 20;
+        double top = this.level().getMaxY() + 20; // (higher than any planet's sky, and than any orbit)
         if (to.y > top) {
             to = new Vec3(to.x, top, to.z);
         }
@@ -733,18 +838,21 @@ final class Rig {
     /** Fuel, health and speed for the pilot, and the way to the planet they set course for. */
     private void dashboard(ServerPlayer pilot, double moved) {
         String text = "Fuel " + Math.round(this.fuel) + "%  Hull " + Math.round(this.health) + "  " + Math.round(moved * 20) + " b/s";
-        Galaxy g = Galaxy.of(this.root.level());
+        Galaxy g = Galaxy.around(this.root.level());
         Civ c = g == null ? null : g.civ(pilot.getUUID());
         if (this.type.flies && c != null) {
             Planet to = g.planet(c.course);
             if (to == null || to.destroyed) {
                 to = g.home(c);
             }
-            Planet here = g.planetAt(this.position());
+            Planet here = g.on(this.root);
             if (to != null && here == to) {
                 text += "  At " + to.name;
+            } else if (to != null && g.level() == this.root.level()) {
+                text += "  Fly up into space, then to " + to.name;
             } else if (to != null) {
-                text += "  " + arrow(pilot, to.center()) + " " + to.name + " " + Math.round(Math.max(0, to.center().distanceTo(this.position()) - to.radius)) + "m";
+                Vec3 ball = g.space.at(to);
+                text += "  " + arrow(pilot, ball) + " " + to.name + " " + Math.round(Math.max(0, ball.distanceTo(this.position()) - g.space.radius(to))) + "m";
             }
         }
         pilot.sendOverlayMessage(Component.literal(text).withStyle(this.fuel < 15 ? ChatFormatting.RED : ChatFormatting.AQUA));

@@ -212,7 +212,7 @@ final class GalaxyMenu extends ChestMenu {
             }
             if (p.owner != null && !mine && this.isOn(p.owner)) {
                 // they can own several planets, and be on none of them
-                boolean there = this.galaxy.planetAt(this.galaxy.online(p.owner).position()) == p;
+                boolean there = this.galaxy.on(this.galaxy.online(p.owner)) == p;
                 lore.add(Gear.line(there ? "Its owner is on it now" : "Its owner is playing, but not on it", ChatFormatting.YELLOW));
             }
             String landing = this.landing(p, mine);
@@ -338,7 +338,7 @@ final class GalaxyMenu extends ChestMenu {
     @Override
     public void clicked(int slot, int button, ContainerInput input, Player who) {
         this.setCarried(ItemStack.EMPTY);
-        if (Galaxy.of(this.player.level()) != this.galaxy) {
+        if (Galaxy.around(this.player.level()) != this.galaxy) {
             this.player.closeContainer();
             return;
         }
