@@ -496,6 +496,10 @@ public final class Galaxy {
         SubServers.savePlayer(p); // right away too: a crash would lose these things, or bring back what they had before starting over
         title(p, "Planet " + planet.name, "It's yours, but it won't last forever", ChatFormatting.GREEN);
         say(p, "This is " + planet.name + ", your own planet. The house next to you is yours too: there's a bed, a furnace and a chest with things to start with.", ChatFormatting.GREEN);
+        List<Land> lands = planet.lands();
+        if (!lands.isEmpty()) {
+            say(p, "Have a look around: there's " + lands.stream().skip(1).limit(lands.size() - 2).map(l -> l.title).collect(java.util.stream.Collectors.joining(", ")) + " and " + lands.getLast().title + " around you.", ChatFormatting.GREEN);
+        }
         say(p, "Its ore is all there is: once it runs out, take someone else's planet.", ChatFormatting.GREEN);
         say(p, "Type /galaxy (or right-click the Galaxy Guide) to advance your civilization, build machines and ships, and see every planet.", ChatFormatting.YELLOW);
         if (this.protection > 0) {

@@ -190,6 +190,11 @@ final class GalaxyMenu extends ChestMenu {
             int empire = p.owner == null ? 0 : this.galaxy.ownedBy(p.owner).size();
             List<Component> lore = new ArrayList<>();
             lore.add(Gear.line(p.type.title + ", " + p.radius * 2 + " blocks wide", ChatFormatting.GRAY));
+            List<Land> lands = p.destroyed ? List.of() : p.lands();
+            for (int from = 0; from < lands.size(); from += 3) {
+                String line = lands.subList(from, from + 3).stream().map(l -> l.title).collect(java.util.stream.Collectors.joining(", "));
+                lore.add(Gear.line(from == 0 ? Character.toUpperCase(line.charAt(0)) + line.substring(1) + "," : line, ChatFormatting.DARK_GREEN));
+            }
             lore.add(Gear.line(mine ? c.home == p.id ? "Your home" : "Yours" : p.owner == null ? "Nobody lives here" : "Owner: " + this.galaxy.ownerName(p), mine ? ChatFormatting.GREEN : ChatFormatting.WHITE));
             if (empire > 1) {
                 lore.add(Gear.line("Empire of " + empire + " planets" + (empire == most ? ", the biggest here" : ""), ChatFormatting.LIGHT_PURPLE));

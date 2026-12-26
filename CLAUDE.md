@@ -133,13 +133,16 @@ Before you call anything done, go through who can meet it, and test the ones it 
   `ENTITY_LOAD`/`ENTITY_UNLOAD` (it crashes the server while a chunk unloads): schedule it. Anything shot from a rig must
   pass that rig to `Arms.shoot`, or it hits its own box. A planet's shape comes only from its seed and size (`PlanetShape`):
   changing that code changes the planets of galaxies that already exist, in the chunks nobody has seen yet.
-  The one other thing is `Planet.house` (saved): planets from before 1.97.1 keep the plain starter house, new ones get the cottage.
-  `IslandShape` is every planet since 1.92.0. It's worked out for the biggest size, and a smaller planet shows less of it.
+  Saved with it are `Planet.land` (below) and `Planet.house`: planets from before 1.97.1 keep the plain starter house, new ones get the cottage.
+  New planets since 1.100.0 (`Planet.land` = 1, saved) are a `LandShape`: 156 blocks wide, the type's own `Land` in the middle and mountains and four
+  others around it, each with its own ground, `Growth`s (trees, boulders), plants, caves and biome (`Planet.biome`, never `type.biome`). They can't be
+  wider: chunks further out may be saved as empty space. Every plant must be able to stay where it's put (a test looks at each one).
+  `IslandShape` is every planet of 1.92.0 up to then, which stay as they are (a test compares them block by block). It's worked out for the biggest size, and a smaller planet shows less of it.
   Planets can't be made bigger (`/galaxy grow` was taken out in 1.93.1, so nobody
   gets endless land and ore), but the ones that were keep their size, so keep every size in `Planet.RADII`. `Galaxy.growMore`
   only finishes one that was still growing then: it adds blocks where the old size had none (`covers`) and never touches what
   people built. `BallShape` is the small planets of before 1.92.0, which stay as they are, or the middle of the bigger one. `/galaxy giveup` (`Galaxy.giveUp`, `resetMore`) makes the
-  same planet like new again from that shape, while its owner (`Civ.startOver`) waits on the station; `/galaxy stuck` only gets
+  same planet like a new one (so one from before 1.100.0 gets the new lands), while its owner (`Civ.startOver`) waits on the station; `/galaxy stuck` only gets
   someone home. Players are shown `Civ.name()` (the disguise, also offline); `Civ.realName` is only for ops. A shield is seen as particles (`ShieldDome`). Who may be on a
   planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.

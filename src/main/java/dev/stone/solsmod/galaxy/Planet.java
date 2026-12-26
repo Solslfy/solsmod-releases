@@ -1,9 +1,12 @@
 package dev.stone.solsmod.galaxy;
 
+import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.phys.Vec3;
 
 /** One planet: where it is, what it's made of and who owns it. */
@@ -11,8 +14,10 @@ final class Planet {
     /** Every planet sits in the middle of its own square of space this wide, so neighbours are a short flight apart. */
     static final int CELL = 400;
     static final int CENTER_Y = 96;
-    /** How big a planet can be, from its middle to its rim: what every planet is, then the sizes it could be made until 1.93.1 (those keep theirs). */
+    /** How big a planet can be, from its middle to its rim: what every planet was from 1.92.0 until 1.100.0, then the sizes it could be made until 1.93.1 (those keep theirs). */
     static final int[] RADII = {64, 76, 88, 100};
+    /** How big a new planet is since 1.100.0. More than 78 wouldn't fit: chunks further out than 80 may be saved as empty space already (`GalaxyGenerator.SMALLEST`). */
+    static final int RADIUS = 78;
     /** How far a planet's sky reaches above its ground. Beyond it is space. */
     static final int SKY = 26;
     private static final String[] FIRST = {"Kep", "Vor", "Tal", "Zer", "Ori", "Nex", "Cal", "Dra", "Hel", "Ix", "Myr", "Sol", "Ty", "Quo", "Arc", "Bel"};
@@ -29,6 +34,8 @@ final class Planet {
     final int old;
     /** Which starter house it has: 0 the plain one of before 1.97.1, 1 the cottage. Saved, so a house that's there is never changed. */
     int house = 1;
+    /** What land it has: 0 one kind everywhere, as before 1.100.0, 1 several (`LandShape`). Saved, so land that's there is never changed. */
+    int land;
     /** How big it was before it was made bigger, and how many of its chunks have the new land so far (it goes on after a restart). */
     int from;
     int grown = Integer.MAX_VALUE;
@@ -71,12 +78,19 @@ final class Planet {
         PlanetType[] types = PlanetType.values();
         PlanetType type = types[r.nextInt(types.length)];
         String name = FIRST[r.nextInt(FIRST.length)] + LAST[r.nextInt(LAST.length)] + "-" + id;
-        return new Planet(id, cellX, cellZ, seed, type, RADII[0], 0, name);
+        return varied(id, cellX, cellZ, seed, type, name);
+    }
+
+    /** A planet like every new one, with several kinds of land. */
+    static Planet varied(int id, int cellX, int cellZ, long seed, PlanetType type, String name) {
+        Planet p = new Planet(id, cellX, cellZ, seed, type, RADIUS, 0, name);
+        p.land = 1;
+        return p;
     }
 
     /** The same planet as on its first day, for the owner it has now. Its chunks still have to be made like that (`Galaxy.resetMore`). */
     Planet again() {
-        Planet p = new Planet(this.id, this.cellX, this.cellZ, this.seed, this.type, RADII[0], 0, this.name);
+        Planet p = varied(this.id, this.cellX, this.cellZ, this.seed, this.type, this.name);
         p.owner = this.owner;
         p.reset = 0;
         p.resetSaved = 0;
@@ -145,7 +159,17 @@ final class Planet {
 
     /** What it looks like (or looked like) at this size. */
     PlanetShape shape(int size) {
-        return size == this.old ? new BallShape(this, size) : new IslandShape(this, size, this.old);
+        return this.land == 1 ? new LandShape(this, size) : size == this.old ? new BallShape(this, size) : new IslandShape(this, size, this.old);
+    }
+
+    /** The biome here (in blocks from its middle), also in the sky. */
+    ResourceKey<Biome> biome(int x, int z) {
+        return this.shape() instanceof LandShape s ? s.land(x, z).biome : this.type.biome;
+    }
+
+    /** The kinds of land it has, the one in the middle first, or nothing when it's all the same. */
+    List<Land> lands() {
+        return this.land == 1 ? this.type.lands(this.seed) : List.of();
     }
 
     /** It was made bigger with an older Solsmod, and its new land isn't all there yet. */
@@ -168,6 +192,7 @@ final class Planet {
         t.putInt("radius", this.radius);
         t.putInt("old", this.old);
         t.putInt("house", this.house);
+        t.putInt("land", this.land);
         t.putInt("from", this.from);
         t.putInt("grown", this.grownSaved);
         if (this.generator != null) {
@@ -188,6 +213,7 @@ final class Planet {
         Planet p = new Planet(t.getIntOr("id", 0), t.getIntOr("cx", 0), t.getIntOr("cz", 0), t.getLongOr("seed", 0L),
             PlanetType.byName(t.getStringOr("type", "")), radius, t.getIntOr("old", radius), t.getStringOr("name", "?")); // saved without "old": from before 1.92.0
         p.house = t.getIntOr("house", 0); // saved without it: the plain house is what's built there
+        p.land = t.getIntOr("land", 0); // saved without it: one kind of land is what's there
         p.from = t.getIntOr("from", radius);
         p.grown = t.getIntOr("grown", Integer.MAX_VALUE);
         p.grownSaved = p.grown;
