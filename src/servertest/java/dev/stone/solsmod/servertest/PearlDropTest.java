@@ -99,6 +99,9 @@ final class PearlDropTest {
                 double off = Math.abs(first.x * last.z - first.z * last.x) / Math.max(1.0E-6, first.length());
                 check(off < 0.05, "a pearl went " + off + " blocks sideways instead of straight out from the middle");
             }
+            int shortest = ways.values().stream().mapToInt(List::size).min().orElseThrow();
+            int longest = ways.values().stream().mapToInt(List::size).max().orElseThrow();
+            check(longest - shortest <= 10, "the outside pearls trailed the middle by " + (longest - shortest) + " ticks");
             // the ball's middle is its lowest: it lands from the middle out
             int half = order.size() / 2;
             double first = order.subList(0, half).stream().mapToDouble(z -> z).average().orElseThrow();
