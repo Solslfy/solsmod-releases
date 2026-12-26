@@ -48,6 +48,7 @@ public final class GalaxyTest {
         tests.put("galaxy: enough of every ore, close to the top", t -> new GalaxyTest(t).enoughOre());
         tests.put("galaxy: several kinds of land on every planet", t -> new GalaxyTest(t).lands());
         tests.put("galaxy: planets from before stay as they are", t -> new GalaxyTest(t).oldLand());
+        tests.put("galaxy: nothing floats over the starter path", t -> new GalaxyTest(t).clearPath());
         tests.put("galaxy: starter house", t -> new GalaxyTest(t).house());
         tests.put("galaxy: a house from before stays as it was", t -> new GalaxyTest(t).oldHouse());
         tests.put("galaxy: a planet can't be made bigger", t -> new GalaxyTest(t).staysTheSize());
@@ -778,6 +779,25 @@ public final class GalaxyTest {
         this.in(this.b);
         this.mapSays(this.b, this.t.fromServer(() -> this.g.planet(9100)), Planet.RADIUS * 2 + " blocks wide");
         this.mapSays(this.b, this.t.fromServer(() -> this.g.planet(9100)), "Plains, mountains");
+    }
+
+    /** Tall grass and flowers that grew where the path goes left their top halves hanging over it. */
+    private void clearPath() {
+        java.util.List<String> floating = new java.util.ArrayList<>();
+        for (PlanetType type : PlanetType.values()) {
+            for (long seed = 0; seed < 12; seed++) {
+                PlanetShape shape = Planet.varied(1, 1, 1, seed * 7919 + 5, type, "Path").shape();
+                for (int x = 3; x <= 7; x++) {
+                    for (int up = 1; up <= 2; up++) {
+                        BlockState above = shape.at(x, shape.top(x, 0) + up, 0);
+                        if (above != null) {
+                            floating.add(type + " " + seed + " at " + x + ": " + BuiltInRegistries.BLOCK.getKey(above.getBlock()).getPath());
+                        }
+                    }
+                }
+            }
+        }
+        check(floating.isEmpty(), floating.size() + " blocks are over the starter path: " + floating);
     }
 
     /** Why this block wouldn't stay like this once something next to it changes, or null when it's fine. */

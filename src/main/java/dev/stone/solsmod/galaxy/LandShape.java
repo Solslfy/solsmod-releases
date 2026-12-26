@@ -532,7 +532,9 @@ final class LandShape extends HomeShape {
                 }
                 Land land = this.land(x, z);
                 int y = this.topOf(x, z) + 1;
-                if (this.extras.containsKey(BlockPos.asLong(x, y, z)) || this.besideCactus(x, y, z)) {
+                // the starter house's path comes here later and only clears the bottom block: nothing tall may grow
+                boolean path = z == 0 && x >= this.houseX - 10 && x <= this.houseX - 6;
+                if (path || this.extras.containsKey(BlockPos.asLong(x, y, z)) || this.besideCactus(x, y, z)) {
                     continue;
                 }
                 if (land.snowy()) {
