@@ -1,6 +1,7 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.SolsMod;
+import dev.stone.solsmod.sub.Ranks;
 import dev.stone.solsmod.sub.SubServers;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -85,6 +86,8 @@ public final class Galaxy {
     int protection = 120;
     /** Whether planets can be attacked while their owner isn't in the galaxy. */
     boolean offlineRaids = true;
+    /** The ranks whose players' shields are always on. */
+    final java.util.Set<String> shieldRanks = new java.util.LinkedHashSet<>();
 
     private Galaxy(MinecraftServer server, String name, long seed) {
         this.server = server;
@@ -172,6 +175,10 @@ public final class Galaxy {
             this.nextPlanet = t.getIntOr("next", 1);
             this.protection = t.getIntOr("protection", 120);
             this.offlineRaids = t.getBooleanOr("offline_raids", true);
+            var ranks = t.getListOrEmpty("shield_ranks");
+            for (int i = 0; i < ranks.size(); i++) {
+                ranks.getString(i).ifPresent(this.shieldRanks::add);
+            }
             for (var e : t.getListOrEmpty("planets")) {
                 if (e instanceof CompoundTag p) {
                     this.add(Planet.load(p));
@@ -216,6 +223,9 @@ public final class Galaxy {
         t.putInt("next", this.nextPlanet);
         t.putInt("protection", this.protection);
         t.putBoolean("offline_raids", this.offlineRaids);
+        ListTag ranks = new ListTag();
+        this.shieldRanks.forEach(r -> ranks.add(net.minecraft.nbt.StringTag.valueOf(r)));
+        t.put("shield_ranks", ranks);
         ListTag list = new ListTag();
         this.planets.values().forEach(p -> list.add(p.save()));
         t.put("planets", list);
@@ -307,7 +317,36 @@ public final class Galaxy {
     /** Is this someone's new home that can't be attacked yet, or is it being reset for them? */
     boolean shielded(Planet p) {
         Civ c = p.owner == null ? null : this.civs.get(p.owner);
-        return c != null && (this.kept(c) == p || c.home == p.id && c.shield > 0);
+        return c != null && (this.kept(c) == p || c.home == p.id && (c.shield > 0 || this.forever(c) && this.invasionOf(p) == null)); // (an attack that was already going on isn't cut off)
+    }
+
+    /** Is this player's shield always on? Then time, attacking others and they themselves don't take it down, and their Shield Generators can't be shot down. */
+    boolean forever(Civ c) {
+        return c.forever || this.shieldRank(c) != null;
+    }
+
+    /** The rank that keeps this player's shield on, or null. */
+    String shieldRank(Civ c) {
+        if (this.shieldRanks.isEmpty()) {
+            return null;
+        }
+        var who = new net.minecraft.server.players.NameAndId(c.id, c.realName);
+        return this.shieldRanks.stream().filter(r -> Ranks.hasRank(who, r)).findFirst().orElse(null);
+    }
+
+    /** A new rank with the name of a deleted one doesn't get its shields. */
+    public static void rankDeleted(String rank) {
+        for (Galaxy g : ALL.values()) {
+            if (g.shieldRanks.remove(rank)) {
+                g.changed();
+            }
+        }
+    }
+
+    /** What to tell whoever is kept off a shielded planet. */
+    String shieldedText(Planet p) {
+        Civ c = this.civs.get(p.owner);
+        return p.name + (c.home == p.id && this.forever(c) ? " is always shielded: only " + c.name() + "'s visitors can land" : " is shielded: " + c.name() + " is new here");
     }
 
     /** The planet's owner, their friends, and ops in creative can be and build there whatever the shield and turrets think. */
@@ -321,25 +360,26 @@ public final class Galaxy {
         return owner == null || owner.id.equals(who) || owner.friends.contains(who);
     }
 
-    /** Can this player be there: also when the owner lets everyone in, and ops, to look after things. Building there is another matter (`welcome`). */
+    /** Can this player be there: also when the owner lets everyone in, and moderators, to look after things. Building there is another matter (`welcome`). */
     boolean mayVisit(Planet p, ServerPlayer who) {
         if (this.welcome(p, who)) {
             return true;
         }
         Invasion attack = this.invasionOf(p);
-        if (op(who)) {
-            return attack == null || !attack.attacker.equals(who.getUUID()); // an op who's playing gets no free pass through the turrets
+        if (moderates(who)) {
+            return attack == null || !attack.attacker.equals(who.getUUID()); // a moderator who's playing gets no free pass through the turrets
         }
         return attack == null && this.civs.get(p.owner).open;
     }
 
-    /** Do this planet's turrets shoot at this player? Also at a guest or op who started to break things here. */
+    /** Do this planet's turrets shoot at this player? Also at a guest or moderator who started to break things here. */
     boolean turretsShoot(Planet p, ServerPlayer who) {
         return p.owner != null && !this.welcome(p, who) && (!this.mayVisit(p, who) || this.hostile.getOrDefault(who.getUUID(), 0) > this.server.getTickCount());
     }
 
-    static boolean op(ServerPlayer p) {
-        return p.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
+    /** Ops, and players whose rank lets them moderate galaxies. */
+    static boolean moderates(ServerPlayer p) {
+        return Ranks.has(p, Ranks.Perm.GALAXY_MOD);
     }
 
     /** The ship with this id waits for its pilot to come back, so any copy of it in the world is an old one. */
@@ -355,7 +395,7 @@ public final class Galaxy {
             return;
         }
         this.hostile.put(by.getUUID(), this.server.getTickCount() + ANGRY);
-        if (c.shield <= 0) {
+        if (c.shield <= 0 || this.forever(c)) {
             return;
         }
         c.shield = 0;
@@ -380,12 +420,13 @@ public final class Galaxy {
             boolean same = left == c.shield;
             c.shield = left;
             c.shieldFull = full;
-            if (left > 0) {
+            boolean forever = this.forever(c); // this time only counts once that ends
+            if (left > 0 || forever) {
                 kept++;
             } else {
                 ended++;
             }
-            if (!same) {
+            if (!same && !forever) {
                 this.tellShield(c);
             }
         }
@@ -397,8 +438,32 @@ public final class Galaxy {
     void setShield(Civ c, int minutes) {
         c.shield = minutes * 1200;
         c.shieldFull = 0;
+        c.forever = false;
+        c.toldForever = false;
         this.changed();
         this.tellShield(c);
+    }
+
+    /** An op gives someone a shield that's always on, until an op turns it off or gives them a number of minutes. */
+    void setForever(Civ c) {
+        c.forever = true;
+        this.changed();
+        this.tellForever(c);
+    }
+
+    /** Tells a player who's online when their shield is always on from now, or not any more. */
+    void tellForever(Civ c) {
+        boolean forever = this.forever(c);
+        ServerPlayer p = c.toldForever == forever ? null : this.server.getPlayerList().getPlayer(c.id);
+        if (p == null) {
+            return;
+        }
+        c.toldForever = forever;
+        this.changed();
+        String mine = "Your planet's shield in " + this.name;
+        say(p, forever ? mine + " is always on now: only your visitors can land on your home, nobody can invade it, and attacking others doesn't turn it off. Nobody can shoot down your Shield Generators either"
+            : c.shield > 0 ? mine + " isn't always on any more: it lasts " + minutes(c.shield) + " of playing from now"
+            : mine + " isn't always on any more, so it's gone: anyone with a ship can land on it or invade it now", forever ? ChatFormatting.AQUA : ChatFormatting.RED);
     }
 
     private void tellShield(Civ c) {
@@ -502,7 +567,10 @@ public final class Galaxy {
         }
         say(p, "Its ore is all there is: once it runs out, take someone else's planet.", ChatFormatting.GREEN);
         say(p, "Type /galaxy (or right-click the Galaxy Guide) to advance your civilization, build machines and ships, and see every planet.", ChatFormatting.YELLOW);
-        if (this.protection > 0) {
+        if (this.forever(c)) {
+            say(p, "Your shield is always on: only your visitors can land here.", ChatFormatting.GRAY);
+            c.toldForever = true;
+        } else if (this.protection > 0) {
             say(p, "A shield keeps everyone else away for your first " + minutes(c.shield) + " of playing here.", ChatFormatting.GRAY);
         }
         return planet;
@@ -573,11 +641,11 @@ public final class Galaxy {
         }
     }
 
-    /** An op goes to look at someone's planet. */
+    /** A moderator goes to look at someone's planet. */
     void inspect(ServerPlayer op, Planet shown) {
         Planet planet = this.planet(shown.id); // it may have been reset since they opened the menu
-        if (!op(op) || planet.destroyed) {
-            say(op, planet.destroyed ? planet.name + " is gone" : "Only ops can do that", ChatFormatting.RED);
+        if (!moderates(op) || planet.destroyed) {
+            say(op, planet.destroyed ? planet.name + " is gone" : "Only ops and galaxy moderators can do that", ChatFormatting.RED);
             return;
         }
         if (planet.resetting()) {
@@ -1284,7 +1352,8 @@ public final class Galaxy {
         }
         Vec3 at = p.position();
         Planet here = this.planetAt(at);
-        if (c.shield > 0 && !p.isSpectator()) {
+        this.tellForever(c); // their rank may have changed
+        if (c.shield > 0 && !p.isSpectator() && !this.forever(c)) {
             c.shield--;
             if (c.shield == 0) {
                 say(p, "Your planet's shield is gone: anyone with a ship can land on it or invade it now. Build turrets!"
@@ -1329,7 +1398,7 @@ public final class Galaxy {
     private void bounce(ServerPlayer p, Civ c, Planet planet) {
         Rig rig = Rig.under(p);
         boolean closed = this.closedAt(p.position()) == planet;
-        p.sendOverlayMessage(Component.literal(planet.name + (closed ? " is being reset: " + this.ownerName(planet) + " starts over" : " is shielded: " + this.ownerName(planet) + " is new here")).withStyle(ChatFormatting.AQUA));
+        p.sendOverlayMessage(Component.literal(closed ? planet.name + " is being reset: " + this.ownerName(planet) + " starts over" : this.shieldedText(planet)).withStyle(ChatFormatting.AQUA));
         if (rig != null && rig.type.flies) {
             Vec3 out = rig.position().subtract(planet.center());
             if (closed) { // straight out to the side, past everything that's made again

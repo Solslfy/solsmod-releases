@@ -144,7 +144,9 @@ Before you call anything done, go through who can meet it, and test the ones it 
   people built. `BallShape` is the small planets of before 1.92.0, which stay as they are, or the middle of the bigger one. `/galaxy giveup` (`Galaxy.giveUp`, `resetMore`) makes the
   same planet like a new one (so one from before 1.100.0 gets the new lands), while its owner (`Civ.startOver`) waits on the station; `/galaxy stuck` only gets
   someone home. Players are shown `Civ.name()` (the disguise, also offline); `Civ.realName` is only for ops. A shield is seen as particles (`ShieldDome`). Who may be on a
-  planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
+  planet is `mayVisit` (visitors, `moderates`: ops and ranks with `galaxy_mod`); who may build and hurt there is `welcome`. A shield that's
+  always on (`Galaxy.forever`: an op gave it to the player or their rank) is only taken down by an op: whatever ends or
+  lowers `Civ.shield` must skip those. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
