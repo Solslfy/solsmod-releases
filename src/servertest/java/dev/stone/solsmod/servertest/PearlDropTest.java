@@ -222,6 +222,11 @@ final class PearlDropTest {
             d.portal = true;
             d.swarm();
         });
+        tests.put("portal drop on a spawn map: nobody flies back through the portal they came out of", t -> {
+            Drop d = new Drop(t, MAIN);
+            d.portal = true;
+            d.cleanFlight();
+        });
         tests.put("portal drop: a crash leaves no portals behind", t -> {
             Drop d = new Drop(t, MAIN);
             d.portal = true;
@@ -270,6 +275,15 @@ final class PearlDropTest {
                     build.setAccessible(true);
                     Object from = build.invoke(run, new BlockPos(104, 60, 110), net.minecraft.core.Direction.Axis.Z);
                     check(from != null && build.invoke(run, new BlockPos(110, 60, 113), net.minecraft.core.Direction.Axis.X) != null, "both portals should fit");
+                    // ledges at both portals' feet that are part of them (they vanish with them): one of them over the lava
+                    var made = runs.getDeclaredField("before");
+                    made.setAccessible(true);
+                    @SuppressWarnings("unchecked") java.util.Map<BlockPos, BlockState> before = (java.util.Map<BlockPos, BlockState>)made.get(run);
+                    for (int[] ledge : new int[][]{{103, 111}, {103, 112}, {105, 111}, {105, 112}, {111, 112}, {112, 112}, {111, 114}, {112, 114}}) {
+                        BlockPos at = new BlockPos(ledge[0], 60, ledge[1]);
+                        before.put(at, nether.getBlockState(at));
+                        nether.setBlockAndUpdate(at, Blocks.OBSIDIAN.defaultBlockState());
+                    }
                     var comesDown = java.util.Arrays.stream(runs.getDeclaredMethods()).filter(m -> m.getName().equals("comesDown")).findFirst().orElseThrow();
                     comesDown.setAccessible(true);
                     var launch = launches.getDeclaredConstructors()[0];
@@ -839,6 +853,29 @@ final class PearlDropTest {
                     all(Mannequin.class).forEach(Entity::discard);
                     this.level.setBlockAndUpdate(block, Blocks.AIR.defaultBlockState());
                 });
+            }
+        }
+
+        void cleanFlight() {
+            List<Long> spots = new ArrayList<>();
+            for (int x = -6; x < 22; x++) {
+                spots.add(SpawnMap.pack(x, 14));
+                spots.add(SpawnMap.pack(x, 18));
+            }
+            java.util.Set<java.util.UUID> bumped = new java.util.HashSet<>();
+            try {
+                this.t.command("tp PearlA 8.5 " + this.ground + " 60.5 180 0");
+                sleep(1000);
+                this.t.onServer(() -> throwRod(spots));
+                this.t.waitFor("everyone to come down", () -> {
+                    all(Mannequin.class).stream().filter(e -> e.entityTags().contains(PortalDrop.FLYING) && e.horizontalCollision)
+                        .forEach(e -> bumped.add(e.getUUID()));
+                    return all(Mannequin.class).size() == spots.size() && all(Mannequin.class).stream().noneMatch(e -> e.entityTags().contains(PortalDrop.FLYING));
+                });
+                check(bumped.isEmpty(), bumped.size() + " of " + spots.size() + " flew into something on the way");
+                this.t.waitFor("the portals to vanish", () -> portalBlocks() == 0);
+            } finally {
+                this.t.onServer(() -> all(Mannequin.class).forEach(Entity::discard));
             }
         }
 
