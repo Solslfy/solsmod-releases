@@ -54,7 +54,8 @@ final class Civ {
         CompoundTag t = new CompoundTag();
         t.putString("id", this.id.toString());
         t.putString("name", this.realName);
-        t.putInt("age", this.age.ordinal());
+        t.putInt("age", this.age.number());
+        t.putString("age_name", this.age.name());
         t.putInt("home", this.home);
         t.putInt("shield", this.shield);
         t.putInt("shield_full", this.shieldFull);
@@ -77,7 +78,7 @@ final class Civ {
             return null;
         }
         Civ c = new Civ(id, t.getStringOr("name", "?"));
-        c.age = Age.of(t.getIntOr("age", 0));
+        c.age = Age.saved(t.getStringOr("age_name", ""), t.getIntOr("age", 0));
         c.home = t.getIntOr("home", -1);
         c.shield = t.getIntOr("shield", 0);
         c.shieldFull = t.getIntOr("shield_full", Math.max(c.shield, protection));

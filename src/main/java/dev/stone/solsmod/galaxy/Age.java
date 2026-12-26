@@ -41,4 +41,31 @@ enum Age {
     static Age of(int number) {
         return values()[Math.clamp(number, 0, values().length - 1)];
     }
+
+    /** The ages there were while they were saved by their number (up to 1.100.3), in that order. Never change it. */
+    private static final List<Age> NUMBERED = List.of(BASIC, INDUSTRIAL, MILITARY, SPACE, GALACTIC, QUANTUM, STELLAR, INFINITY);
+
+    /** The number an older Solsmod knows this age by (for a new one: the last age before it that had one). */
+    int number() {
+        Age a = this;
+        while (!NUMBERED.contains(a)) {
+            a = of(a.ordinal() - 1);
+        }
+        return NUMBERED.indexOf(a);
+    }
+
+    /** What was saved: the name since ages can come in between others, else its number from before. */
+    static Age saved(String name, int number) {
+        for (Age a : values()) {
+            if (a.name().equals(name)) {
+                return a;
+            }
+        }
+        return NUMBERED.get(Math.clamp(number, 0, NUMBERED.size() - 1));
+    }
+
+    /** What the workshop builds in this age. */
+    List<Gear> gear() {
+        return java.util.Arrays.stream(Gear.values()).filter(g -> g.age == this).toList();
+    }
 }

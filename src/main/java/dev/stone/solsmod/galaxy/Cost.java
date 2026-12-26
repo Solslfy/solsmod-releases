@@ -8,15 +8,35 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
-/** So many of one item, taken from the player's inventory. */
+/** So many of one item, or of something from the workshop, taken from the player's inventory. */
 record Cost(String id, int count) {
+    private static final String PART = "part:";
+
+    /** Paid with something the workshop builds or a machine makes, by its `Gear.id()` (a name, as gear can cost other gear). */
+    static Cost part(String gear, int count) {
+        return new Cost(PART + gear, count);
+    }
+
+    /** The gear it's paid with, or null when that's a normal item. */
+    Gear gear() {
+        return this.id.startsWith(PART) ? Gear.byId(this.id.substring(PART.length())) : null;
+    }
+
+    /** One of what it's paid with, as people see it. */
+    ItemStack stack() {
+        Gear part = this.gear();
+        return part == null ? new ItemStack(this.item()) : part.stack();
+    }
+
     Item item() {
-        return BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(this.id));
+        Gear part = this.gear();
+        return part != null ? part.base : BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(this.id));
     }
 
     /** Only plain ones count, so nobody pays with a named or special item by accident. */
     private boolean pays(ItemStack s) {
-        return s.is(this.item()) && s.getComponentsPatch().isEmpty();
+        Gear part = this.gear();
+        return part != null ? Gear.of(s) == part : s.is(this.item()) && s.getComponentsPatch().isEmpty();
     }
 
     int has(ServerPlayer p) {

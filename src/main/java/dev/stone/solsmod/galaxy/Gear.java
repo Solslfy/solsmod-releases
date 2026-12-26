@@ -101,13 +101,23 @@ enum Gear {
         if (data == null || data.isEmpty()) {
             return null;
         }
-        String id = data.copyTag().getStringOr(KEY, "");
+        return byId(data.copyTag().getStringOr(KEY, ""));
+    }
+
+    static Gear byId(String id) {
         for (Gear g : values()) {
             if (g.id().equals(id)) {
                 return g;
             }
         }
         return null;
+    }
+
+    /** The ids of what's only there to build other things with (`Cost.part`): it does nothing when it's clicked. */
+    private static final java.util.Set<String> MATERIALS = java.util.Set.of();
+
+    boolean material() {
+        return MATERIALS.contains(this.id());
     }
 
     boolean isVehicle() {

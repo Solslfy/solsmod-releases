@@ -319,6 +319,10 @@ public final class GalaxyEvents {
         if (again(p)) {
             return;
         }
+        if (g.material()) {
+            tell(p, "Keep it in your inventory: you build other things with it (/galaxy)");
+            return;
+        }
         if (Rig.under(p) != null && g != Gear.DESIGNATOR && g != Gear.CRACKER) {
             tell(p, "Get out first");
             return;
