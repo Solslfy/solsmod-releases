@@ -358,7 +358,7 @@ public class SolsMod implements ModInitializer {
     private static final java.util.Set<String> VANILLA_COMMANDS = new java.util.HashSet<>();
     /** Descriptions for commands that aren't in HELP (keyed by command name). */
     private static final java.util.Map<String, String> MORE_HELP = java.util.Map.ofEntries(
-        java.util.Map.entry("agent", "Talk to your code agent: /agent opens it, /agent <message> sends it something. It answers in your chat"),
+        java.util.Map.entry("agent", "Talk to your code agent: /agent opens it, /agent <message> sends it something. Read replies on the code agent website"),
         java.util.Map.entry("agent-new", "Give your code agent a new task: /agent-new <task>"),
         java.util.Map.entry("agent-stop", "Stop what your code agent is doing"),
         java.util.Map.entry("lobby", "Go back to the lobby from a sub server"),
