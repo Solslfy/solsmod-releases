@@ -177,6 +177,7 @@ public final class CodeAgentTest {
         site.task("T1").message("agent", "**Done**, PR `#12` is open: https://github.com/a/b/pull/12.", "2026-01-01T00:00:00Z");
         site.task("T1").ask("q1", "Which colour?", "Red", "Blue");
         window(t, sols, "Waiting for your answer");
+        window(t, sols, "Replies and questions are on the code agent website.");
         hidden(sols, "PR #12", "github.com", "Which colour?", "Red", "Blue", "Name of T1");
         sols.command("agent 2");
         t.waitFor("the typed option", () -> site.said.contains("T1: 2"));

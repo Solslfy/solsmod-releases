@@ -60,6 +60,7 @@ final class CommandNamesTest {
             says(op, "solsmod-rank thunder builder", "Thunder is somebody's disguise");
             says(op, "op thunder", "Thunder is somebody's disguise");
             says(op, "ban Thunder", "Thunder is somebody's disguise");
+            says(op, "ban thunder", "Thunder is somebody's disguise");
 
             // changed their disguise after asking: the button still works
             says(hidden, "tpahere NamesOp", "Asked NamesOp to come to you");

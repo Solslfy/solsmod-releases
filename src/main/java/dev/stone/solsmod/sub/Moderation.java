@@ -172,11 +172,11 @@ public final class Moderation {
         }
         if (Disguise.allowed(s) || Disguise.onlyRealNames(s)) {
             if (Disguise.isOnlyDisguise(s.getServer(), typed)) {
-                throw Disguise.ONLY_DISGUISE.create(typed);
+                throw Disguise.ONLY_DISGUISE.create(Disguise.disguiseSpelling(s.getServer(), typed));
             }
             ServerPlayer p = Disguise.find(s, typed);
             if (p != null && !typed.equalsIgnoreCase(p.getGameProfile().name())) {
-                s.sendSuccess(() -> Component.literal("This is about the account " + typed + ". The " + typed + " online is somebody's disguise: /realname shows who").withStyle(ChatFormatting.GRAY), false);
+                s.sendSuccess(() -> Component.literal("This is about the account " + typed + ". The " + Disguise.disguiseSpelling(s.getServer(), typed) + " online is somebody's disguise: /realname shows who").withStyle(ChatFormatting.GRAY), false);
             }
         } else {
             ServerPlayer p = Disguise.find(s, typed);

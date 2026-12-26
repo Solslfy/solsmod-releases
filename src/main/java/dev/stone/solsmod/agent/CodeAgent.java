@@ -160,6 +160,7 @@ public final class CodeAgent {
         boolean going = continues();
         if (going) {
             body.add(line(Component.literal(statusText()).withStyle(ChatFormatting.GRAY)));
+            body.add(line(Component.literal("Replies and questions are on the code agent website.").withStyle(ChatFormatting.GRAY)));
             actions.add(button("Send", null, "send"));
             actions.add(button("Send as a new task", "Leaves this task as it is and starts another one", "new"));
             if (working()) {
