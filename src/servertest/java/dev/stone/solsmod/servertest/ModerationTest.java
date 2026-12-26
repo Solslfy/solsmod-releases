@@ -88,6 +88,47 @@ final class ModerationTest {
             says(mod, "history ModPlain", "ModPlain: no warnings");
         });
 
+        add(tests, "moderation: staff chat toggle", t -> {
+            TestClient mod = t.join("ModStaff");
+            TestClient plain = t.join("ModPlain");
+            TestClient op = t.join("ModOp");
+            rank(t, mod);
+            t.command("op ModOp");
+            says(plain, "sc", UNKNOWN);
+            says(mod, "sc", "Staff chat on");
+            mod.say("private first");
+            t.waitFor("ranked staff message", () -> op.wasTold("[Staff] [MOD] ModStaff: private first"));
+            says(mod, "staffchat one shot", "ModStaff: one shot");
+            mod.say("private again");
+            t.waitFor("still in staff chat", () -> op.wasTold("[Staff] [MOD] ModStaff: private again"));
+            t.command("mute ModStaff 10m");
+            mod.say("private muted");
+            t.waitFor("mute in staff mode", () -> mod.wasTold("Not sent: you're muted"));
+            t.command("unmute ModStaff");
+            says(mod, "staffchat", "Staff chat off");
+            mod.say("public again");
+            t.waitFor("public chat", () -> plain.wasTold("public again"));
+            says(mod, "staffchat", "Staff chat on");
+            t.command("solsmod-rank ModStaff none");
+            mod.say("private after demotion");
+            t.waitFor("staff access lost", () -> mod.wasTold("no longer have staff access"));
+            check(!op.wasTold("private muted"), "muted player could still send");
+            check(!op.wasTold("private after demotion"), "demoted player could still send");
+            // a disguised op: whoever may know who they are sees the real rank, the others only what everyone sees
+            rank(t, mod);
+            says(op, "disguise ModMask", "You now show as ModMask");
+            says(op, "sc", "Staff chat on");
+            op.say("private masked");
+            t.waitFor("the disguise", () -> mod.wasTold("[Staff] ModMask: private masked") && op.wasTold("[Staff] [OP] ModOp: private masked"));
+            check(!mod.wasTold("ModOp: private masked"), "the staff chat gave a disguise away");
+            t.command("undisguise ModOp");
+            t.leave(op);
+            TestClient back = t.join("ModOp");
+            back.say("public after reconnect");
+            t.waitFor("session reset", () -> plain.wasTold("public after reconnect"));
+            check(!plain.wasTold("private") && !plain.wasTold("one shot"), "staff chat leaked");
+        });
+
         add(tests, "moderation: who it can be done to", t -> {
             TestClient mod = t.join("ModStaff");
             TestClient other = t.join("ModStaff2");
@@ -134,7 +175,7 @@ final class ModerationTest {
             does(t, op, "warn ModStaff2 again", () -> mod.wasTold("[Staff] Staff warned ModStaff2: again"));
             says(mod, "history ModStaff2", "warned by Staff: again");
             says(op, "staffchat psst", "1 staff didn't get that: you're vanished");
-            t.waitFor("the Owner to get it", () -> owner.wasTold("[Staff] ModOp: psst"));
+            t.waitFor("the Owner to get it", () -> owner.wasTold("[Staff] [OP] ModOp: psst"));
             check(!mod.wasTold("psst"), "the staff chat gave a vanished op away");
             // an account's UUID is public, and finds them too (the ones only for players never take one, like in the game itself)
             says(mod, "tp " + op.uuid(), "No entity was found");
@@ -146,7 +187,7 @@ final class ModerationTest {
             check(mod.chat().stream().noneMatch(m -> m.getString().contains("froze ModOp")), "staff were told a vanished op is here");
             says(op, "vanish", "Everyone can see you again");
             says(mod, "history ModStaff2", "warned by Staff: again"); // not the name now that they're back
-            does(t, mod, "sc hello staff", () -> op.wasTold("[Staff] ModStaff: hello staff") && mod.wasTold("[Staff] ModStaff: hello staff"));
+            does(t, mod, "sc hello staff", () -> op.wasTold("[Staff] [MOD] ModStaff: hello staff") && mod.wasTold("[Staff] [MOD] ModStaff: hello staff"));
             check(!other.wasTold("hello staff"), "someone who isn't staff reads the staff chat");
             says(mod, "unwarn ModStaff2", "Took back ModStaff2's last warning (again). They have 1 now");
             says(mod, "unwarn ModStaff2", "They have 0 now");

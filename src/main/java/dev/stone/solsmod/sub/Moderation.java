@@ -17,6 +17,7 @@ import dev.stone.solsmod.mixin.CommandSourceAccessor;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -43,6 +44,7 @@ import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.permissions.Permissions;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.players.UserBanListEntry;
@@ -578,9 +580,40 @@ public final class Moderation {
         s.sendSuccess(() -> text, false);
     }
 
-    private static int staffChat(CommandContext<CommandSourceStack> c) {
+    // A connection survives respawns and world changes, but not reconnects.
+    private static final Set<ServerGamePacketListenerImpl> STAFF_CHAT = new HashSet<>();
+
+    private static int toggleStaffChat(CommandContext<CommandSourceStack> c) {
         CommandSourceStack s = c.getSource();
-        String text = StringArgumentType.getString(c, "message").trim();
+        ServerPlayer p = s.getPlayer();
+        if (p == null || ((CommandSourceAccessor) s).solsmod$source() != p.commandSource()) {
+            s.sendFailure(Component.literal("Type /sc yourself in game to toggle staff chat"));
+            return 0;
+        }
+        if (STAFF_CHAT.remove(p.connection)) {
+            tell(p, "Staff chat off. Your messages are public again", ChatFormatting.GOLD);
+        } else {
+            STAFF_CHAT.add(p.connection);
+            tell(p, "Staff chat on. Only staff see your chat until you type /sc again or reconnect", ChatFormatting.GREEN);
+        }
+        return 1;
+    }
+
+    private static boolean allowPublicChat(ServerPlayer p, String text) {
+        if (!STAFF_CHAT.contains(p.connection)) {
+            return Vanish.mayTalk(p) && mayTalk(p);
+        }
+        CommandSourceStack s = p.createCommandSourceStack();
+        if (!staff(s)) {
+            STAFF_CHAT.remove(p.connection);
+            tell(p, "Not sent. You no longer have staff access. Your next message will be public", ChatFormatting.RED);
+        } else if (mayTalk(p)) {
+            staffChat(s, text);
+        }
+        return false;
+    }
+
+    private static int staffChat(CommandSourceStack s, String text) {
         ModRecords.By by = by(s);
         ServerPlayer from = by.id() == null ? null : s.getServer().getPlayerList().getPlayer(by.id());
         int got = 0;
@@ -594,8 +627,12 @@ public final class Moderation {
                 missed++;
                 continue;
             }
+            Component name = Component.literal(staffName(viewer, by));
+            // the real name comes with the real rank, a disguise only with what everyone sees
+            Component ranked = from == null ? null : name.getString().equals(by.name()) ? Ranks.decorateReal(from, name) : Ranks.decorate(from, name);
             p.sendSystemMessage(Component.literal("[Staff] ").withStyle(ChatFormatting.AQUA)
-                .append(Component.literal(staffName(viewer, by) + ": ").withStyle(ChatFormatting.WHITE))
+                .append(ranked == null ? name.copy().withStyle(ChatFormatting.WHITE) : ranked)
+                .append(Component.literal(": ").withStyle(ChatFormatting.WHITE))
                 .append(Component.literal(text).withStyle(ChatFormatting.AQUA)));
             got += p == from ? 0 : 1;
         }
@@ -689,13 +726,14 @@ public final class Moderation {
         CommandRegistrationCallback.EVENT.register(Ranks.LATE, (d, ctx, env) -> teleport(d));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> joined(handler.getPlayer()));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {
+            STAFF_CHAT.remove(handler);
             ServerPlayer p = handler.getPlayer();
             if (Freeze.is(p) && s.isRunning() && !s.getPlayerList().getBans().isBanned(p.nameAndId())) {
                 tellStaff(s.createCommandSourceStack(), p.getUUID(), p.getUUID(), v -> nameFor(v, p) + " left while frozen. They're still frozen when they come back");
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(Moderation::tick);
-        ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, p, type) -> mayTalk(p));
+        ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, p, type) -> allowPublicChat(p, message.signedContent()));
         // /execute run say: the command itself is checked in mayRun
         ServerMessageEvents.ALLOW_COMMAND_MESSAGE.register((message, source, type) -> mayTalk(Disguise.typedBy(source)));
         // they can't run or fight back, so nothing hurts them (falling out of the world still does)
@@ -753,7 +791,9 @@ public final class Moderation {
                 .then(Commands.literal("enderchest").executes(c -> invsee(c, true)))));
         for (String name : List.of("staffchat", "sc")) {
             d.register(Commands.literal(name).requires(Moderation::staff)
-                .then(Commands.argument("message", StringArgumentType.greedyString()).executes(Moderation::staffChat)));
+                .executes(Moderation::toggleStaffChat)
+                .then(Commands.argument("message", StringArgumentType.greedyString())
+                    .executes(c -> staffChat(c.getSource(), StringArgumentType.getString(c, "message").trim()))));
         }
     }
 

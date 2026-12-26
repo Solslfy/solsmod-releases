@@ -124,8 +124,8 @@ public final class Vanish {
                 }
             }
         });
-        // typing in chat would give them away (/msg still works: that's only for who they send it to)
-        ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, p, type) -> mayTalk(p));
+        // typing in chat would give them away (/msg still works: that's only for who they send it to). Chat itself is in
+        // Moderation.allowPublicChat: with the staff chat on it isn't public
         ServerMessageEvents.ALLOW_COMMAND_MESSAGE.register((message, source, type) -> source.getPlayer() == null || mayTalk(source.getPlayer()));
     }
 

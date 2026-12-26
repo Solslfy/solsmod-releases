@@ -263,6 +263,13 @@ public final class Ranks {
         return Component.empty().append(tag).append(name.copy().withStyle(c.color));
     }
 
+    /** The same with the rank they really have, also while disguised: only for who may know who they are. */
+    static MutableComponent decorateReal(ServerPlayer p, Component name) {
+        Rank r = real(p);
+        Custom c = r == Rank.NONE ? customOf(p) : BUILTIN.get(r);
+        return c == null ? null : styled(c, name);
+    }
+
     /** The look (and layer) of whatever rank shows for this player, or null for none. */
     private static Custom look(ServerPlayer p) {
         Rank r = shown(p);
@@ -283,6 +290,11 @@ public final class Ranks {
         if (Disguise.nameOf(p) != null && !Disguise.keepsRank(p)) {
             return Rank.NONE;
         }
+        return real(p);
+    }
+
+    /** The rank that shows for them when they aren't disguised. */
+    private static Rank real(ServerPlayer p) {
         Rank r = of(p);
         if (r == Rank.OP) {
             // a rank they were given shows instead of OP when its layer is above OP's
