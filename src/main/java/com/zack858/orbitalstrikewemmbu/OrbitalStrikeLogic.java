@@ -305,9 +305,10 @@ public class OrbitalStrikeLogic {
             BlockPos target = at != null ? at : (aimed ? ((BlockHitResult)hit).getBlockPos() : player.blockPosition());
             double cx = target.getX() + 0.5;
             double cz = target.getZ() + 0.5;
-            Vec3 start = new Vec3(cx, Math.min(target.getY() + 1 + 100.0, world.getMaxY() - 3.0), cz);
+            Vec3 start = new Vec3(cx, Math.min(target.getY() + 1 + MOB_DROP_HEIGHT, world.getMaxY() - 3.0), cz);
+            double radius = MOB_SPACING * Math.sqrt(amount);
             if (aimed) {
-                WitherCannon.keepLoaded(world, target.getX(), target.getZ(), 1.7 * Math.sqrt(amount) + 8.0, 300);
+                WitherCannon.keepLoaded(world, target.getX(), target.getZ(), radius + 8.0, 300);
             }
 
             DifficultyInstance difficulty = world.getCurrentDifficultyAt(target);
@@ -329,12 +330,20 @@ public class OrbitalStrikeLogic {
                     double pitch = (Math.random() - 0.5) * Math.PI * 0.5;
                     e.setDeltaMovement(Math.cos(angle) * Math.cos(pitch) * 0.8, Math.sin(pitch) * 0.6 + 0.3, Math.sin(angle) * Math.cos(pitch) * 0.8);
                 } else {
-                    double r = 1.7 * Math.sqrt(i + (amount == 1 ? 0.0 : 0.5));
+                    // Launch from a rounded shell like the Wither Cannon, expanding 2.5x
+                    // instead of 4x. Keep the evenly spaced landing points and a lone mob centered.
+                    double r = amount == 1 ? 0.0 : MOB_SPACING * Math.sqrt(i + 0.5);
                     double a = i * 2.399963;
-                    double tx = cx + r * Math.cos(a);
-                    double tz = cz + r * Math.sin(a);
+                    double dx = r * Math.cos(a);
+                    double dz = r * Math.sin(a);
+                    double tx = cx + dx;
+                    double tz = cz + dz;
+                    double depth = amount == 1 ? 0.0 : Math.sqrt(radius * radius - r * r) / 2.5;
+                    double launchY = start.y - Math.min(depth, Math.max(0.0, start.y - target.getY() - 3.0));
+                    double launchX = cx + dx / 2.5;
+                    double launchZ = cz + dz / 2.5;
                     int ground = world.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(tx), (int)Math.floor(tz));
-                    double fall = Math.max(1.0, start.y - ground);
+                    double fall = Math.max(1.0, launchY - ground);
                     double vy = -1.0;
                     double y = 0.0;
                     double reach = 0.0;
@@ -347,8 +356,8 @@ public class OrbitalStrikeLogic {
                         h *= 0.91;
                     }
 
-                    e.setPos(start.x, start.y, start.z);
-                    e.setDeltaMovement((tx - cx) / Math.max(1.0, reach), -1.0, (tz - cz) / Math.max(1.0, reach));
+                    e.setPos(launchX, launchY, launchZ);
+                    e.setDeltaMovement((tx - launchX) / reach, -1.0, (tz - launchZ) / reach);
                     e.addTag("solsmod_soft_land:" + until);
                 }
 
