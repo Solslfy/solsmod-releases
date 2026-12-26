@@ -46,6 +46,8 @@ public final class GalaxyTest {
     public static void register(Map<String, ServerTests.Test> tests) {
         tests.put("galaxy: everyone gets their own planet", t -> new GalaxyTest(t).ownPlanet());
         tests.put("galaxy: enough of every ore, close to the top", t -> new GalaxyTest(t).enoughOre());
+        tests.put("galaxy: several kinds of land on every planet", t -> new GalaxyTest(t).lands());
+        tests.put("galaxy: planets from before stay as they are", t -> new GalaxyTest(t).oldLand());
         tests.put("galaxy: starter house", t -> new GalaxyTest(t).house());
         tests.put("galaxy: a house from before stays as it was", t -> new GalaxyTest(t).oldHouse());
         tests.put("galaxy: a planet can't be made bigger", t -> new GalaxyTest(t).staysTheSize());
@@ -255,7 +257,7 @@ public final class GalaxyTest {
             ServerLevel level = this.g.level();
             int iron = 0;
             int outside = 0;
-            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 72, 5, pa.z() - 72, pa.x() + 72, 180, pa.z() + 72)) {
+            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 90, 5, pa.z() - 90, pa.x() + 90, 180, pa.z() + 90)) {
                 var state = level.getBlockState(pos);
                 if (state.is(Blocks.IRON_ORE) || state.is(Blocks.DEEPSLATE_IRON_ORE)) {
                     iron++;
@@ -264,7 +266,7 @@ public final class GalaxyTest {
                     outside++;
                 }
             }
-            check(iron > 2000, "only " + iron + " iron ore in the planet");
+            check(iron > 4000, "only " + iron + " iron ore in the planet");
             check(outside == 0, outside + " blocks float outside the planet");
             check(SubServers.portalTarget(this.t.server, level, Level.NETHER) == null, "portals should lead nowhere");
         });
@@ -276,7 +278,7 @@ public final class GalaxyTest {
         sleep(1500);
         check(this.t.fromServer(() -> this.p(this.a).blockPosition()).distManhattan(before) < 3, "a teleport command worked in the galaxy");
         // falling off the edge
-        this.t.onServer(() -> this.p(this.a).teleportTo(pa.x() + pa.radius + 5.5, 20, pa.z() + 0.5));
+        this.t.onServer(() -> this.p(this.a).teleportTo(pa.x() + pa.radius + 5.5, 5, pa.z() + 0.5));
         this.t.waitFor("gravity to pull GalA back", () -> this.p(this.a).getY() > Planet.CENTER_Y);
         check(this.t.fromServer(() -> this.p(this.a).isAlive()), "falling off killed them");
         // dying: back home
@@ -464,7 +466,7 @@ public final class GalaxyTest {
         TestClient fresh = this.t.join("GalStay");
         this.in(fresh);
         Planet p = this.t.fromServer(() -> this.home(fresh));
-        check(this.t.fromServer(() -> p.radius) == Planet.RADII[0], "a new planet should have the first size");
+        check(this.t.fromServer(() -> p.radius) == Planet.RADIUS, "a new planet should be " + Planet.RADIUS + " blocks from its middle to its rim");
         List<Cost> plenty = List.of(new Cost("cobblestone", 384), new Cost("iron_ingot", 160), new Cost("coal", 64), new Cost("copper_ingot", 64), new Cost("gold_ingot", 64), new Cost("quartz", 64), new Cost("diamond", 64));
         this.pay(fresh, plenty);
         String had = this.t.fromServer(() -> this.items(fresh));
@@ -482,23 +484,38 @@ public final class GalaxyTest {
         }
         sleep(500);
         this.t.onServer(() -> {
-            check(this.home(fresh) == p && p.radius == Planet.RADII[0] && !p.growing(), "it grew to " + p.radius);
+            check(this.home(fresh) == p && p.radius == Planet.RADIUS && !p.growing(), "it grew to " + p.radius);
             check(this.items(fresh).equals(had), "it cost them something: " + this.items(fresh));
             check(this.g.server.getCommands().getDispatcher().getRoot().getChild("galaxy").getChild("grow") == null, "/galaxy grow is still there");
             this.p(fresh).closeContainer();
             net.minecraft.nbt.CompoundTag big = p.save();
+            big.remove("land");
             big.putInt("radius", Planet.RADII[2]);
             big.putInt("from", Planet.RADII[1]);
             Planet read = Planet.load(big);
-            check(read.radius == Planet.RADII[2] && !read.growing(), "a planet that was made bigger before doesn't keep its size");
+            check(read.radius == Planet.RADII[2] && !read.growing() && read.shape() instanceof IslandShape, "a planet that was made bigger before doesn't keep its size");
         });
         this.t.leave(fresh);
+    }
+
+    /** Gives someone a home of before 1.100.0, with one kind of land, where nobody has been yet. */
+    private Planet older(TestClient c, int id, int cell) {
+        Planet p = new Planet(id, cell, cell, 4200L + id, PlanetType.TERRA, Planet.RADII[0], 0, "Older-" + id);
+        this.t.onServer(() -> {
+            this.home(c).owner = null;
+            this.g.add(p);
+            p.owner = c.uuid();
+            this.civ(c).home = p.id;
+            this.g.toHome(this.p(c), this.civ(c));
+        });
+        this.ready(c);
+        return p;
     }
 
     private void grows() {
         TestClient fresh = this.t.join("GalGrow");
         this.in(fresh);
-        Planet first = this.t.fromServer(() -> this.home(fresh));
+        Planet first = this.older(fresh, 9004, 14);
         // a tower on the rim, a cellar, a room out in space with them in it, and a mob where the ground will be
         int r = Planet.RADII[0];
         BlockPos rim = new BlockPos(first.x() - r + 3, this.t.fromServer(() -> first.shape().top(-r + 3, 0)), first.z());
@@ -520,6 +537,8 @@ public final class GalaxyTest {
         // both a few blocks deep in what will be ground, however high the land is there
         BlockPos mobIn = this.t.fromServer(() -> new BlockPos(first.x() - r - 8, first.shape(Planet.RADII[1]).top(-r - 8, 9) - 2, first.z() + 9));
         BlockPos shipIn = this.t.fromServer(() -> new BlockPos(first.x() - r - 7, first.shape(Planet.RADII[1]).top(-r - 7, -12) - 3, first.z() - 12));
+        // they were just moved out here: a ship put down before its chunk is there can be taken out again and read back as another one
+        this.t.waitFor("the chunk the ship goes in", () -> this.g.level().isPositionEntityTicking(shipIn));
         Zombie floating = this.zombie(mobIn);
         this.t.onServer(() -> floating.setNoGravity(true));
         Rig ship = this.t.fromServer(() -> Rig.place(this.g.level(), RigType.FIGHTER, Vec3.atBottomCenterOf(shipIn), 0, fresh.uuid(), null));
@@ -541,7 +560,7 @@ public final class GalaxyTest {
             check(!level.getBlockState(out.below()).isAir(), "no land came up under the room");
             check(level.noCollision(this.p(fresh)) && this.p(fresh).blockPosition().equals(out.above()) && this.p(fresh).isAlive(), "they were moved out of their room to " + this.p(fresh).position());
             check(floating.isAlive() && level.noCollision(floating) && floating.getY() > mobIn.getY() + 2, "a mob is stuck in the new ground at " + floating.position() + (floating.isAlive() ? "" : ", dead") + ", it was at " + mobIn);
-            check(!level.getBlockState(BlockPos.containing(ship.middle())).isSuffocating(level, BlockPos.containing(ship.middle())), "a ship is stuck in the new ground at " + ship.position());
+            check(!level.getBlockState(BlockPos.containing(ship.middle())).isSuffocating(level, BlockPos.containing(ship.middle())), "a ship is stuck in the new ground at " + ship.position() + (Rig.all().contains(ship) ? "" : ", and it was read in again meanwhile"));
             floating.discard();
             ship.remove();
             check(level.getBiome(new BlockPos(p.x() + p.radius - 2, rim.getY(), p.z())).is(p.type.biome), "the new land still has the biome of space");
@@ -658,9 +677,9 @@ public final class GalaxyTest {
     /** Planets saved by an older Solsmod have the plain house built already: their shape must stay what it was. */
     private void oldHouse() {
         this.t.onServer(() -> {
-            Planet fresh = Planet.make(1, 1, 1, 99L);
+            Planet fresh = new Planet(1, 1, 1, 99L, PlanetType.TERRA, Planet.RADII[0], 0, "Cottage");
             var saved = fresh.save();
-            check(Planet.load(saved).house == 1, "a new planet forgot it has a cottage");
+            check(Planet.load(saved).house == 1, "a planet forgot it has a cottage");
             saved.remove("house");
             Planet old = Planet.load(saved);
             check(old.house == 0 && Planet.load(old.save()).house == 0, "an old planet got a new house");
@@ -673,6 +692,120 @@ public final class GalaxyTest {
             check(old.shape().at(10, f + 1, 0).getBlock() instanceof net.minecraft.world.level.block.DoorBlock
                 && old.shape().at(8, f + 1, 0) == null, "the plain house isn't there any more");
         });
+    }
+
+    /** Block for block what planets of before 1.100.0 were: chunks nobody has seen yet are still made from this. */
+    private void oldLand() {
+        this.t.onServer(() -> {
+            check(Planet.load(Planet.make(1, 1, 1, 99L).save()).shape() instanceof LandShape, "a new planet forgot its lands");
+            Map.of(new Planet(1, 1, 1, 4243L, PlanetType.TERRA, 64, 0, "x"), 559794578857151836L,
+                new Planet(1, 1, 1, 4244L, PlanetType.FOREST, 64, 41, "x"), -815296576287352995L,
+                new Planet(1, 1, 1, 4249L, PlanetType.ICE, 64, 0, "x"), -4539695003485030293L).forEach((planet, was) -> {
+                    var saved = planet.save();
+                    saved.remove("land");
+                    if (planet.type == PlanetType.FOREST) {
+                        saved.remove("house"); // even older
+                    }
+                    Planet p = Planet.load(saved);
+                    check(p.radius == 64 && p.shape() instanceof IslandShape && p.lands().isEmpty(), "an old " + p.type + " planet became a new one");
+                    long hash = 7;
+                    for (int x = -68; x <= 68; x++) {
+                        for (int z = -68; z <= 68; z++) {
+                            for (int y = GalaxyGenerator.LOW; y <= GalaxyGenerator.HIGH; y++) {
+                                BlockState b = p.shape().at(x, y, z);
+                                hash = hash * 31 + (b == null ? 0 : b.toString().hashCode());
+                            }
+                        }
+                    }
+                    check(hash == was, "an old " + p.type + " planet looks different: " + hash);
+                });
+        });
+    }
+
+    /** One planet of each type in the world: all its lands are there, and every block can stay where it is. */
+    private void lands() {
+        java.util.Set<Land> seen = java.util.EnumSet.noneOf(Land.class);
+        for (PlanetType type : PlanetType.values()) {
+            Planet p = Planet.varied(9100 + type.ordinal(), -14, 10 + type.ordinal(), 777L + type.ordinal(), type, "Lands-" + type);
+            this.t.onServer(() -> this.g.add(p));
+            seen.addAll(p.lands());
+            check(p.lands().size() == 6 && java.util.EnumSet.copyOf(p.lands()).size() == 6, type + " has " + p.lands());
+            Map<Land, Integer> size = new java.util.EnumMap<>(Land.class);
+            Map<String, Integer> wrong = new java.util.TreeMap<>();
+            Map<String, Integer> kinds = new java.util.TreeMap<>();
+            java.util.Set<String> biomes = new java.util.TreeSet<>();
+            int around = 6;
+            for (int cx = -around; cx < around; cx++) {
+                int row = (p.x() >> 4) + cx;
+                this.t.onServer(() -> {
+                    ServerLevel level = this.g.level();
+                    for (int cz = -around; cz < around; cz++) {
+                        for (BlockPos pos : BlockPos.betweenClosed(row * 16, GalaxyGenerator.LOW, p.z() + cz * 16, row * 16 + 15, GalaxyGenerator.HIGH, p.z() + cz * 16 + 15)) {
+                            BlockState s = level.getBlockState(pos);
+                            if (s.isAir()) {
+                                continue;
+                            }
+                            String id = BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath();
+                            kinds.merge(id, 1, Integer::sum);
+                            String problem = this.problem(level, pos, s);
+                            if (problem != null) {
+                                wrong.merge(id + " " + problem, 1, Integer::sum);
+                            }
+                        }
+                    }
+                });
+            }
+            this.t.onServer(() -> {
+                LandShape shape = (LandShape) p.shape();
+                for (int x = -p.radius; x <= p.radius; x += 2) {
+                    for (int z = -p.radius; z <= p.radius; z += 2) {
+                        if (shape.top(x, z) != Integer.MIN_VALUE) {
+                            size.merge(shape.land(x, z), 4, Integer::sum);
+                            biomes.add(this.g.level().getBiome(new BlockPos(p.x() + x, shape.top(x, z) + 1, p.z() + z)).unwrapKey().orElseThrow().identifier().getPath());
+                        }
+                    }
+                }
+            });
+            System.out.println("SOLSTEST " + type + ": " + size + ", biomes " + biomes + ", " + kinds.size() + " kinds of blocks, wrong " + wrong);
+            check(wrong.isEmpty(), type + " has blocks that can't stay where they are: " + wrong);
+            check(size.size() == 6 && size.values().stream().allMatch(n -> n > 600), type + " has a land that's too small: " + size);
+            check(biomes.size() == 6, type + " has only the biomes " + biomes);
+            check(kinds.size() > 70 && kinds.getOrDefault("water", 0) > 200, type + " has only " + kinds);
+            check(kinds.getOrDefault(type.wood + "_log", 0) + kinds.getOrDefault("oak_log", 0) + kinds.getOrDefault("birch_log", 0) > 60, type + " has too little wood: " + kinds);
+        }
+        check(seen.size() >= 18, "eight planets only have " + seen);
+        // what a player is told about them
+        this.in(this.b);
+        this.mapSays(this.b, this.t.fromServer(() -> this.g.planet(9100)), Planet.RADIUS * 2 + " blocks wide");
+        this.mapSays(this.b, this.t.fromServer(() -> this.g.planet(9100)), "Plains, mountains");
+    }
+
+    /** Why this block wouldn't stay like this once something next to it changes, or null when it's fine. */
+    private String problem(ServerLevel level, BlockPos pos, BlockState s) {
+        if (!s.canSurvive(level, pos)) {
+            return "can't be on " + BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos.below()).getBlock()).getPath();
+        }
+        var distance = net.minecraft.world.level.block.state.properties.BlockStateProperties.DISTANCE;
+        if (s.hasProperty(distance) && !s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT)) {
+            for (Direction side : Direction.values()) {
+                BlockState next = level.getBlockState(pos.relative(side));
+                if (next.is(net.minecraft.tags.BlockTags.LOGS) || next.hasProperty(distance) && next.getValue(distance) < s.getValue(distance)) {
+                    return null;
+                }
+            }
+            return "would decay";
+        }
+        if (s.is(Blocks.WATER)) {
+            for (Direction side : List.of(Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+                if (level.getBlockState(pos.relative(side)).isAir()) {
+                    return "runs out";
+                }
+            }
+        }
+        if ((s.is(Blocks.SAND) || s.is(Blocks.RED_SAND) || s.is(Blocks.GRAVEL)) && level.getBlockState(pos.below()).isAir() && pos.getY() > Planet.CENTER_Y + 5) {
+            return "would fall";
+        }
+        return null;
     }
 
     /** The starter house's chest on this planet, or null when it's gone. */
@@ -693,10 +826,10 @@ public final class GalaxyTest {
     private void givesUp() throws Exception {
         TestClient fresh = this.t.join("GalQuit");
         this.in(fresh, this.a);
-        Planet was = this.wasGrowing(this.t.fromServer(() -> this.home(fresh)), Planet.RADII[1]); // made bigger with an older Solsmod: it's the normal size again
+        Planet was = this.wasGrowing(this.older(fresh, 9005, 15), Planet.RADII[3]); // made bigger with an older Solsmod: it's like any new one again
         this.waitGrown(was);
         BlockPos top = this.t.fromServer(was::spawn);
-        BlockPos rim = new BlockPos(was.x() + 70, 120, was.z());
+        BlockPos rim = new BlockPos(was.x() + 90, 120, was.z());
         BlockPos sky = new BlockPos(was.x() + 40, 250, was.z() + 90);
         Planet second = this.t.fromServer(() -> {
             ServerLevel level = this.g.level();
@@ -716,10 +849,10 @@ public final class GalaxyTest {
             Rig.place(level, RigType.DRILL, Vec3.atBottomCenterOf(top.offset(3, 1, -8)), 0, fresh.uuid(), null);
             Rig.place(level, RigType.FIGHTER, Vec3.atBottomCenterOf(top.offset(-14, 6, 8)), 0, this.a.uuid(), null);
             // out where the biggest planet reaches, but the new one doesn't
-            BlockPos far = new BlockPos(was.x() - 71, was.shape().top(-71, 0) + 1, was.z());
+            BlockPos far = new BlockPos(was.x() - 90, was.shape().top(-90, 0) + 1, was.z());
             level.setBlockAndUpdate(far.below(), Blocks.STONE.defaultBlockState());
             Rig.place(level, RigType.TANK, Vec3.atBottomCenterOf(far), 0, this.a.uuid(), null);
-            level.setBlockAndUpdate(top.offset(0, 0, 0).offset(100, 20, 0), Blocks.GOLD_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(top.offset(112, 20, 0), Blocks.GOLD_BLOCK.defaultBlockState());
             Planet other = new Planet(9002, 12, 12, 4243L, PlanetType.FOREST, Planet.RADII[0], 0, "Second Rock");
             this.g.add(other);
             other.owner = fresh.uuid();
@@ -727,7 +860,7 @@ public final class GalaxyTest {
             this.civ(fresh).friends.add(this.a.uuid());
             this.p(fresh).getInventory().setItem(9, new ItemStack(Items.DIAMOND, 7));
             this.p(fresh).getEnderChestInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
-            SubServers.teleportTo(this.p(this.a), level, Vec3.atBottomCenterOf(top.offset(100, 21, 0)), 0, 0); // on a platform outside the new planet's sky
+            SubServers.teleportTo(this.p(this.a), level, Vec3.atBottomCenterOf(top.offset(112, 21, 0)), 0, 0); // on a platform outside the new planet's sky
             return other;
         });
         sleep(500);
@@ -743,7 +876,7 @@ public final class GalaxyTest {
         System.out.println("SOLSTEST resetting a planet took " + (System.currentTimeMillis() - from) + " ms");
         sleep(500);
         Planet p = this.t.fromServer(() -> this.home(fresh));
-        check(p.id == was.id && p.x() == was.x() && p.z() == was.z() && p.name.equals(was.name) && p.radius == Planet.RADII[0], "they're on another planet: " + p.name + ", " + p.radius);
+        check(p.id == was.id && p.x() == was.x() && p.z() == was.z() && p.name.equals(was.name) && p.radius == Planet.RADIUS && p.lands().size() == 6, "they're on another planet: " + p.name + ", " + p.radius);
         this.t.onServer(() -> {
             ServerLevel level = this.g.level();
             Map<String, Integer> wrong = new java.util.TreeMap<>();
@@ -757,7 +890,7 @@ public final class GalaxyTest {
             check(level.getBlockState(sky).isAir(), "a block high above the planet is still there");
             check(level.getFluidState(top.offset(-9, 8, -9)).isEmpty() && level.getFluidState(top.offset(-9, 7, -9)).isEmpty(), "their water is still there");
             check(this.starterChest(p) != null && this.starterChest(p).countItem(Items.BREAD) == 16, "the starter house's chest isn't filled again");
-            check(level.getBiome(new BlockPos(p.x() + 96, 120, p.z())).is(GalaxyGenerator.SPACE), "its sky is still as big as before");
+            check(level.getBiome(new BlockPos(p.x() + 112, 120, p.z())).is(GalaxyGenerator.SPACE), "its sky is still as big as before");
             net.minecraft.world.phys.AABB all = new net.minecraft.world.phys.AABB(p.x() - 100, 0, p.z() - 100, p.x() + 100, 300, p.z() + 100);
             check(level.getEntitiesOfClass(net.minecraft.world.entity.vehicle.minecart.MinecartChest.class, all).isEmpty(), "a chest minecart is still there");
             check(!level.getEntitiesOfClass(net.minecraft.world.entity.animal.Animal.class, all).isEmpty(), "there are no animals");
@@ -766,7 +899,7 @@ public final class GalaxyTest {
             check(parked != null && !level.getBlockState(BlockPos.containing(parked.middle())).isSuffocating(level, BlockPos.containing(parked.middle())), "GalA's ship is gone or stuck");
             Rig tank = this.rig(RigType.TANK);
             check(tank != null && this.g.planetAt(tank.position()) == p && !level.getBlockState(BlockPos.containing(tank.position()).below()).isAir(), "GalA's tank " + (tank == null ? "is gone" : "is at " + tank.position()));
-            check(level.getBlockState(top.offset(100, 20, 0)).isAir(), "a platform next to the planet is still there");
+            check(level.getBlockState(top.offset(112, 20, 0)).isAir(), "a platform next to the planet is still there");
             check(this.g.planetAt(this.p(this.a).position()) == this.home(this.a) && this.p(this.a).isAlive(), "GalA wasn't sent home but is at " + this.p(this.a).position());
             check(this.g.planetAt(this.p(fresh).position()) == p && this.g.shielded(p), "they aren't on their planet, with a new shield");
             check(fresh.uuid().equals(second.owner), "they lost their other planet");
@@ -1825,11 +1958,11 @@ public final class GalaxyTest {
         this.t.waitFor("the planet to be cleared away", () -> pa.blown == Integer.MAX_VALUE);
         this.t.onServer(() -> {
             int left = 0;
-            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 70, 10, pa.z() - 70, pa.x() + 70, 160, pa.z() + 70)) {
+            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 84, 10, pa.z() - 84, pa.x() + 84, 162, pa.z() + 84)) {
                 left += this.g.level().getBlockState(pos).isAir() ? 0 : 1;
             }
             System.out.println("SOLSTEST blocks of rubble left: " + left);
-            check(left < 30000, left + " blocks are still there");
+            check(left < 40000, left + " blocks are still there");
         });
     }
 

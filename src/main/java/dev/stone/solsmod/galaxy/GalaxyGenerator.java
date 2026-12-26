@@ -43,7 +43,7 @@ import net.minecraft.world.phys.Vec3;
 final class GalaxyGenerator extends ChunkGenerator {
     static final ResourceKey<Biome> SPACE = ResourceKey.create(Registries.BIOME, Identifier.fromNamespaceAndPath("solsmod", "space"));
     static final int STATION_Y = 95;
-    /** How far from its middle a new planet has blocks, and one of the biggest size (to a chunk's middle). */
+    /** How far from its middle a new planet has blocks (up to 79, so `Planet.RADIUS` can't be more), and one of the biggest size (to a chunk's middle). */
     private static final int SMALLEST = 80;
     private static final int BIGGEST = Planet.RADII[Planet.RADII.length - 1] + 16;
     /** Between these heights is everything a planet is made of. */
@@ -56,17 +56,20 @@ final class GalaxyGenerator extends ChunkGenerator {
         this.galaxy = galaxy;
     }
 
-    /** A planet's own biome up to the end of its sky, space everywhere else. */
+    /** The biome of a planet's land up to the end of its sky, space everywhere else. */
     private static final class Biomes extends BiomeSource {
         private final Galaxy galaxy;
         private final Holder<Biome> space;
-        private final java.util.Map<PlanetType, Holder<Biome>> types = new java.util.EnumMap<>(PlanetType.class);
+        private final java.util.Map<ResourceKey<Biome>, Holder<Biome>> all = new java.util.HashMap<>();
 
         Biomes(Galaxy galaxy, HolderLookup.RegistryLookup<Biome> biomes) {
             this.galaxy = galaxy;
             this.space = biomes.getOrThrow(SPACE);
             for (PlanetType t : PlanetType.values()) {
-                this.types.put(t, biomes.getOrThrow(t.biome));
+                this.all.put(t.biome, biomes.getOrThrow(t.biome));
+            }
+            for (Land l : Land.values()) {
+                this.all.put(l.biome, biomes.getOrThrow(l.biome));
             }
         }
 
@@ -77,14 +80,14 @@ final class GalaxyGenerator extends ChunkGenerator {
 
         @Override
         protected Stream<Holder<Biome>> collectPossibleBiomes() {
-            return Stream.concat(Stream.of(this.space), this.types.values().stream());
+            return Stream.concat(Stream.of(this.space), this.all.values().stream());
         }
 
         @Override
         public Holder<Biome> getNoiseBiome(int quartX, int quartY, int quartZ, Climate.Sampler sampler) {
             Vec3 at = new Vec3(quartX * 4 + 2, quartY * 4 + 2, quartZ * 4 + 2);
             Planet p = this.galaxy.cellPlanet(at.x, at.z);
-            return p != null && p.contains(at) ? this.types.get(p.type) : this.space;
+            return p != null && p.contains(at) ? this.all.get(p.biome(quartX * 4 + 2 - p.x(), quartZ * 4 + 2 - p.z())) : this.space;
         }
     }
 
@@ -177,7 +180,7 @@ final class GalaxyGenerator extends ChunkGenerator {
         }
         WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(RandomSupport.generateUniqueSeed()));
         random.setDecorationSeed(region.getSeed(), center.getMinBlockX(), center.getMinBlockZ());
-        NaturalSpawner.spawnMobsForChunkGeneration(region, region.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(p.type.biome), center, random);
+        NaturalSpawner.spawnMobsForChunkGeneration(region, region.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(p.biome(center.getMinBlockX() + 8 - p.x(), center.getMinBlockZ() + 8 - p.z())), center, random);
     }
 
     @Override
