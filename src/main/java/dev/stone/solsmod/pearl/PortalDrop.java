@@ -41,8 +41,9 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Pearl Drop "portal drop" mode: instead of pearls falling from the sky, nether portals open where you aim (or around its spawn map or block) and the
- * NPCs and players shoot out of them in arcs (like the Portal Cannon's TNT carts). About 1 portal per 8 people
- * (1-30). Nobody takes fall damage from the launch, and the portals disappear afterwards, putting back whatever
+ * NPCs and players shoot out of them in arcs (like the Portal Cannon's TNT carts). A swarm of them: they're spread wide
+ * over the area, all facing the same way and hovering at different heights (under a roof they stand on the floor).
+ * One each for up to {@link #SWARM} people, then about 1 per 3, at most {@link #MAX_PORTALS}. Nobody takes fall damage from the launch, and the portals disappear afterwards, putting back whatever
  * blocks were there. A drop of more than {@link BigDrop#FROM}, or onto spots further than {@link BigDrop#PEARL_RADIUS}
  * from their middle, falls as pearls instead. What the portals replace is written down first ({@link PortalBlocks}), so a
  * crash doesn't leave them in the world. A restart while people are still waiting brings them all out at once and takes
@@ -52,13 +53,19 @@ public final class PortalDrop {
     /** Tag on NPCs that are still flying out of a portal: their brain leaves them alone until they land. */
     public static final String FLYING = "solsmod_portal_flying";
     private static final String DEST = "solsmod_pd_dest:";
-    private static final int PER_PORTAL = 8;
+    private static final int PER_PORTAL = 3;
+    /** A small drop still opens this many (or one each). */
+    static final int SWARM = 12;
+    /** How far apart the portals are spread, in blocks: the swarm is about this times the root of their number wide. */
+    private static final double SPREAD = 5.0;
+    /** Out in the open a portal hovers 1 to this many blocks up. */
+    private static final int HOVER = 7;
     /** With a spawn map: how far from the aim point the portals open, and how many blocks above the ground. */
     private static final int MAP_DISTANCE = 28;
     private static final int MAP_HEIGHT = 20;
     /** In the nether portals only open on floors this far up or down from there. */
     private static final int UNDER_ROOF = 6;
-    private static final int MAX_PORTALS = 30;
+    private static final int MAX_PORTALS = 100;
     private static final int MIN_FLIGHT = 18;
     /** Under a roof: how many throws are tried to find one that comes down on a floor. */
     private static final int THROWS = 16;
@@ -113,25 +120,25 @@ public final class PortalDrop {
                       String blockTag, String owner, boolean fresh, long drop, List<Long> picked) {
         BlockPos target = PearlDrop.underRoof(level, aimed.getY() + 1) ? onGround(level, aimed) : aimed;
         int total = players.size() + slots.size();
-        int n = Math.max(1, Math.min(MAX_PORTALS, (total + PER_PORTAL - 1) / PER_PORTAL));
+        int n = portalsFor(total);
         RandomSource rnd = level.getRandom();
-        double radius = n == 1 ? 0 : 4.0 + 3.2 * Math.sqrt(n);
+        double radius = n == 1 ? 0 : SPREAD * Math.sqrt(n);
         // spawn map: everyone flies to their picked block anyway, so the portals open farther out and higher up
         boolean far = !picked.isEmpty();
         double ring = far ? MAP_DISTANCE : 0;
         WitherCannon.keepLoaded(level, target.getX(), target.getZ(), ring + radius + 16.0, 400);
         Run run = new Run(level, blockTag, owner, fresh, drop, players, slots);
 
-        // spots: a sunflower spiral around the aim point, at least 6 blocks apart
+        // spots: a sunflower spiral around the aim point, at least 7 blocks apart
         List<BlockPos> spots = new ArrayList<>();
         for (int i = 0, tries = 0; spots.size() < n && tries < n * 30; tries++, i++) {
-            double r = ring + (n == 1 && spots.isEmpty() ? 0 : Math.min(radius, 2.5 * Math.sqrt(i + 1) + rnd.nextDouble()));
-            double a = i * 2.399963 + rnd.nextDouble() * 0.3;
+            double r = ring + (n == 1 && spots.isEmpty() ? 0 : Math.min(radius, SPREAD * Math.sqrt(i + 0.5) + rnd.nextDouble() * 3.0 - 1.5));
+            double a = i * 2.399963 + rnd.nextDouble() * 0.5;
             int x = target.getX() + (int) Math.round(Math.cos(a) * r);
             int z = target.getZ() + (int) Math.round(Math.sin(a) * r);
             boolean ok = true;
             for (BlockPos o : spots) {
-                if (o.distToCenterSqr(x, o.getY(), z) < 36) {
+                if (o.distToCenterSqr(x, o.getY(), z) < 49) {
                     ok = false;
                     break;
                 }
@@ -144,7 +151,10 @@ public final class PortalDrop {
                 }
                 // (in a cave they stay under its ceiling)
                 int high = Math.min((int) PearlDrop.freeAbove(level, new Vec3(x + 0.5, y, z + 0.5), y + MAP_HEIGHT + 6.0) - 6, level.getMaxY() - 8);
-                spots.add(new BlockPos(x, far ? Math.max(y, high) : y, z));
+                // hovering, each at its own height (under a roof whoever comes out needs the floor)
+                int up = PearlDrop.underRoof(level, target.getY() + 1) ? 0 : 1 + rnd.nextInt(HOVER);
+                int at = far ? Math.max(y, high - rnd.nextInt(HOVER + 4)) : Math.max(y, Math.min(y + up, high));
+                spots.add(new BlockPos(x, at, z));
             }
         }
         if (spots.isEmpty()) {
@@ -152,8 +162,9 @@ public final class PortalDrop {
         }
         // every portal opens at once, swirls for a moment, then everyone comes out together
         // (about 2 seconds after using the rod)
+        Axis facing = rnd.nextBoolean() ? Axis.X : Axis.Z;
         for (BlockPos spot : spots) {
-            run.plans.add(new Plan(spot, rnd.nextBoolean() ? Axis.X : Axis.Z, 0));
+            run.plans.add(new Plan(spot, facing, 0));
         }
         for (int i = 0; i < total; i++) {
             run.plans.get(i % run.plans.size()).queue.add(i);
@@ -254,6 +265,7 @@ public final class PortalDrop {
                     run.open(plan);
                 }
             }
+            run.flush();
             for (Portal p : run.portals) {
                 while (!p.queue.isEmpty()) {
                     run.spit(p, p.queue.poll());
@@ -334,13 +346,15 @@ public final class PortalDrop {
                     run.open(plan);
                 }
             }
+            run.flush();
+            int swirl = Math.max(3, Math.min(25, 500 / Math.max(1, run.portals.size()))); // (fewer each in a big swarm)
             for (Portal p : run.portals) {
                 if (p.queue.isEmpty()) {
                     continue;
                 }
                 busy = true;
                 if (p.wait % 4 == 0) { // swirling before anyone comes out
-                    run.level.sendParticles(ParticleTypes.PORTAL, p.center.x, p.center.y, p.center.z, 25, 0.6, 1.2, 0.6, 0.8);
+                    run.level.sendParticles(ParticleTypes.PORTAL, p.center.x, p.center.y, p.center.z, swirl, 0.6, 1.2, 0.6, 0.8);
                 }
                 if (--p.wait <= 0) {
                     while (!p.queue.isEmpty()) {
@@ -421,6 +435,8 @@ public final class PortalDrop {
         final Map<BlockPos, BlockState> before = new LinkedHashMap<>();
         /** Ground blocks under the frames (grass turns to dirt under obsidian: put it back). */
         final Map<BlockPos, BlockState> ground = new LinkedHashMap<>();
+        /** Portals that are planned in but not in the world yet: they all go in together (see {@link #flush}). */
+        private final Map<BlockPos, BlockState> pending = new LinkedHashMap<>();
         final List<UUID> launched = new ArrayList<>();
         int idle;
         /** Where what's replaced is written down, in case of a crash. */
@@ -479,22 +495,38 @@ public final class PortalDrop {
         private void opened(Portal p, Plan plan) {
             p.queue.addAll(plan.queue);
             this.portals.add(p);
-            this.level.sendParticles(ParticleTypes.REVERSE_PORTAL, p.center.x, p.center.y, p.center.z, 60, 0.8, 1.4, 0.8, 0.1);
+            this.level.sendParticles(ParticleTypes.REVERSE_PORTAL, p.center.x, p.center.y, p.center.z, 20, 0.8, 1.4, 0.8, 0.1);
         }
 
         private Portal buildEither(BlockPos spot, Axis axis) {
-            Portal p = this.build(spot, axis);
-            return p != null ? p : this.build(spot, axis == Axis.X ? Axis.Z : Axis.X);
+            Portal p = this.plan(spot, axis);
+            return p != null ? p : this.plan(spot, axis == Axis.X ? Axis.Z : Axis.X);
         }
 
-        /** A 4x5 obsidian frame standing on the ground at s, or null if something there can't be replaced. */
+        /** A portal at s, in the world right away, or null if something there can't be replaced. */
         Portal build(BlockPos s, Axis axis) {
-            BlockPos base = s; // the bottom obsidian row replaces the block just above the ground
+            Portal p = this.plan(s, axis);
+            this.flush();
+            return p;
+        }
+
+        /** Writes down what the new portals replace and then puts them in the world: once for all of them, not once each. */
+        void flush() {
+            if (this.pending.isEmpty()) {
+                return;
+            }
+            PortalBlocks.save(this.file, this.level, this.before, this.ground); // on disk before anything changes
+            this.pending.forEach((q, state) -> this.level.setBlock(q, state, 18));
+            this.pending.clear();
+        }
+
+        /** A 4x5 obsidian frame with its bottom at s, or null if something there can't be replaced. */
+        private Portal plan(BlockPos s, Axis axis) {
+            BlockPos base = s; // on the ground, the bottom obsidian row replaces the block just above it
             if (base.getY() + 5 > this.level.getMaxY()) {
                 return null;
             }
             Direction along = axis == Axis.X ? Direction.EAST : Direction.SOUTH;
-            Direction side = along.getClockWise();
             List<BlockPos> frame = new ArrayList<>();
             List<BlockPos> inside = new ArrayList<>();
             for (int w = 0; w < 4; w++) {
@@ -502,10 +534,6 @@ public final class PortalDrop {
                     BlockPos q = base.relative(along, w).above(h);
                     (w == 0 || w == 3 || h == 0 || h == 4 ? frame : inside).add(q);
                 }
-            }
-            for (int w = 1; w <= 2; w++) { // feet so it doesn't look like it floats
-                frame.add(base.relative(along, w).relative(side, 1));
-                frame.add(base.relative(along, w).relative(side, -1));
             }
             for (BlockPos q : frame) {
                 if (!replaceable(q)) {
@@ -527,9 +555,8 @@ public final class PortalDrop {
             }
             frame.forEach(q -> this.before.put(q.immutable(), this.level.getBlockState(q)));
             inside.forEach(q -> this.before.put(q.immutable(), this.level.getBlockState(q)));
-            PortalBlocks.save(this.file, this.level, this.before, this.ground); // on disk before anything changes
-            frame.forEach(q -> this.level.setBlock(q, obsidian, 18));
-            inside.forEach(q -> this.level.setBlock(q, portal, 18));
+            frame.forEach(q -> this.pending.put(q.immutable(), obsidian));
+            inside.forEach(q -> this.pending.put(q.immutable(), portal));
             Vec3 center = axis == Axis.X
                 ? new Vec3(base.getX() + 2.0, base.getY() + 2.5, base.getZ() + 0.5)
                 : new Vec3(base.getX() + 0.5, base.getY() + 2.5, base.getZ() + 2.0);
@@ -763,6 +790,11 @@ public final class PortalDrop {
                 SAFE.merge(id, safeUntil, Math::max);
             }
         }
+    }
+
+    /** How many portals a drop of this many opens. */
+    static int portalsFor(int total) {
+        return Math.min(MAX_PORTALS, Math.max(Math.max(1, Math.min(total, SWARM)), (total + PER_PORTAL - 1) / PER_PORTAL));
     }
 
     /** How long a flight of that many blocks takes (ticks), so far ones arc higher instead of shooting flat. */

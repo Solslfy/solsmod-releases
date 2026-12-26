@@ -217,6 +217,11 @@ final class PearlDropTest {
             d.portal = true;
             d.noNether();
         });
+        tests.put("portal drop: a swarm of portals hovering over the area, all facing one way", t -> {
+            Drop d = new Drop(t, MAIN);
+            d.portal = true;
+            d.swarm();
+        });
         tests.put("portal drop: a crash leaves no portals behind", t -> {
             Drop d = new Drop(t, MAIN);
             d.portal = true;
@@ -794,6 +799,46 @@ final class PearlDropTest {
                     }
                 });
                 this.t.command("execute in " + this.dim + " run tp PearlB 8.5 " + this.ground + " 14.5");
+            }
+        }
+
+        void swarm() {
+            BlockPos block = new BlockPos(8, this.ground, 14);
+            BlockPos power = block.below();
+            int people = 90;
+            try {
+                sleep(500);
+                this.t.onServer(() -> place(this.level, block, people, List.of()).setPortalDrop(true));
+                power(this.level, power, true);
+                this.t.waitFor("the portals to open", () -> portalBlocks() > 0);
+                // (each portal's six purple blocks, found by the middle of its bottom row)
+                record Seen(BlockPos at, net.minecraft.core.Direction.Axis axis) {}
+                List<Seen> seen = this.t.fromServer(() -> {
+                    List<Seen> found = new ArrayList<>();
+                    for (BlockPos at : BlockPos.betweenClosed(-64, this.ground, -58, 80, this.ground + 30, 86)) {
+                        BlockState state = this.level.getBlockState(at);
+                        if (state.is(Blocks.NETHER_PORTAL) && this.level.getBlockState(at.below()).is(Blocks.OBSIDIAN)) {
+                            found.add(new Seen(at.immutable(), state.getValue(net.minecraft.world.level.block.NetherPortalBlock.AXIS)));
+                        }
+                    }
+                    return found;
+                });
+                int portals = seen.size() / 2;
+                check(portals >= 27, people + " people should get a swarm of about 30 portals, not " + portals);
+                check(seen.stream().map(Seen::axis).distinct().count() == 1, "they should all face the same way");
+                long hovering = seen.stream().filter(s -> s.at.getY() > this.ground + 1).count();
+                check(hovering > seen.size() / 2, "most should hover, but only " + hovering / 2 + " of " + portals + " do");
+                check(seen.stream().map(s -> s.at.getY()).distinct().count() > 2, "at different heights");
+                check(seen.stream().anyMatch(s -> Math.hypot(s.at.getX() - 8, s.at.getZ() - 14) > 18), "spread wide over the area");
+                this.t.waitFor("the portals to vanish", () -> portalBlocks() == 0);
+                this.t.waitFor("all " + people + " to come down", () -> all(Mannequin.class).size() == people
+                    && all(Mannequin.class).stream().noneMatch(e -> e.entityTags().contains(PortalDrop.FLYING)));
+            } finally {
+                power(this.level, power, false);
+                this.t.onServer(() -> {
+                    all(Mannequin.class).forEach(Entity::discard);
+                    this.level.setBlockAndUpdate(block, Blocks.AIR.defaultBlockState());
+                });
             }
         }
 
