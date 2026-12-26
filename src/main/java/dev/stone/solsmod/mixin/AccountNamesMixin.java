@@ -20,7 +20,7 @@ public abstract class AccountNamesMixin {
         Collection<NameAndId> accounts = original.call(c, argument);
         for (NameAndId account : accounts) {
             if (Disguise.isOnlyDisguise(c.getSource().getServer(), account.name())) {
-                throw Disguise.ONLY_DISGUISE.create(account.name());
+                throw Disguise.ONLY_DISGUISE.create(Disguise.disguiseSpelling(c.getSource().getServer(), account.name()));
             }
         }
         return accounts;

@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** The buttons of the code agent's windows and chat messages. The game itself does nothing with these clicks. */
+/** The buttons of the code agent's windows. The game itself does nothing with these clicks. */
 @Mixin(ServerCommonPacketListenerImpl.class)
 public class CodeAgentClickMixin {
     @Inject(
