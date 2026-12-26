@@ -1,5 +1,6 @@
 package com.zack858.orbitalstrikewemmbu;
 
+import dev.stone.solsmod.pearl.PearlDrop;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -306,6 +307,12 @@ public class OrbitalStrikeLogic {
             double cx = target.getX() + 0.5;
             double cz = target.getZ() + 0.5;
             Vec3 start = new Vec3(cx, Math.min(target.getY() + 1 + MOB_DROP_HEIGHT, world.getMaxY() - 3.0), cz);
+            // under a roof (the nether) they come from below it, and land on the floor there, not on top of it
+            boolean roofed = aimed && PearlDrop.underRoof(world, target.getY() + 1);
+            if (roofed) {
+                start = new Vec3(cx, PearlDrop.freeAbove(world, new Vec3(cx, target.getY() + 1, cz), start.y), cz);
+            }
+
             double radius = MOB_SPACING * Math.sqrt(amount);
             if (aimed) {
                 WitherCannon.keepLoaded(world, target.getX(), target.getZ(), radius + 8.0, 300);
@@ -342,7 +349,25 @@ public class OrbitalStrikeLogic {
                     double launchY = start.y - Math.min(depth, Math.max(0.0, start.y - target.getY() - 3.0));
                     double launchX = cx + dx / 2.5;
                     double launchZ = cz + dz / 2.5;
-                    int ground = world.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(tx), (int)Math.floor(tz));
+                    double ground;
+                    if (roofed) {
+                        Vec3 floor = PearlDrop.spot(world, tx, tz, cx, cz, target.getY() + 1);
+                        if (floor != null) {
+                            tx = floor.x;
+                            tz = floor.z;
+                        }
+
+                        ground = floor == null ? target.getY() + 1.0 : floor.y;
+                        if (!world.noCollision(e.getType().getSpawnAABB(launchX, launchY, launchZ))) {
+                            launchX = cx; // a wall there: straight down the middle is open
+                            launchZ = cz;
+                        }
+                    } else {
+                        ground = world.getHeight(Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(tx), (int)Math.floor(tz));
+                        // a hill as high as the drop: start above it, or it would be shot sideways into it
+                        launchY = Math.min(world.getMaxY() - 3.0, Math.max(launchY, ground + 20.0));
+                    }
+
                     double fall = Math.max(1.0, launchY - ground);
                     double vy = -1.0;
                     double y = 0.0;
