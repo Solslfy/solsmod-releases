@@ -204,6 +204,13 @@ final class StandInLookTest {
         return all.size() == 1 && Math.abs(all.getFirst().scale().z() - pixels / 16 - 0.02) < 0.001 ? null : all.toString();
     }
 
+    /** With the pack: the real look of a panel that copies nothing, and no display of another block. */
+    private static String emptyPanel(TestClient c, BlockPos pos, double pixels) {
+        var all = c.itemDisplays(pos);
+        return c.displays(pos).isEmpty() && all.size() == 1 && Math.abs(all.getFirst().scale().z() - pixels / 16 - 0.02) < 0.001
+            && "solsmod:copycat/empty".equals(String.valueOf(all.getFirst().item().get(DataComponents.ITEM_MODEL))) ? null : all + " and " + c.displays(pos);
+    }
+
     /** One block on top of a repeater, so many pixels from its middle to the side where the repeater's other torch is. */
     private static String bar(TestClient c, BlockPos pos, String block, Direction facing, double pixels) {
         var all = c.displays(pos);
@@ -240,7 +247,7 @@ final class StandInLookTest {
             boolean sorter = e.getKey().startsWith("sorter ");
             eventually(t, e.getKey() + " " + when, () -> {
                 if (e.getKey().equals("panel")) {
-                    return panel(c, pos, CopycatPanelBlock.T);
+                    return emptyPanel(c, pos, CopycatPanelBlock.T);
                 }
                 if (!c.displaysAround(pos).isEmpty()) {
                     return "it still has what's for players without the pack: " + c.displaysAround(pos);
