@@ -4,6 +4,7 @@ import static dev.stone.solsmod.servertest.ServerTests.check;
 
 import dev.stone.solsmod.sub.Disguise;
 import dev.stone.solsmod.sub.Ranks;
+import dev.stone.solsmod.sub.SubServers;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
@@ -267,12 +268,119 @@ final class RankTest {
             t.command("solsmod-rank delete modes");
         });
 
+        tests.put("ranks: add and remove several modes without replacing the others", t -> {
+            TestClient c = t.join("RankChanges");
+            t.command("solsmod-rank create changes gold");
+            t.command("solsmod-rank RankChanges changes");
+            String edit = "solsmod-rank edit changes gamemodes ";
+            check(console(t, edit + "add survival").contains("only switch to survival"), "add didn't start from no permissions");
+            t.command(edit + "add Survival, spectator creative");
+            check(offered(t, c).equals(List.of("creative", "spectator", "survival")), "add offered " + offered(t, c));
+            check(console(t, edit + "remove creative flying").contains("No game mode called flying"), "bad mode accepted");
+            check(console(t, edit + "remove").contains("remove <modes>"), "missing modes accepted");
+            reload(t);
+            check(offered(t, c).equals(List.of("creative", "spectator", "survival")), "bad edit changed the saved modes");
+            t.command(edit + "remove spectator, creative");
+            check(offered(t, c).equals(List.of("survival")), "remove also took survival");
+            t.command(edit + "remove survival");
+            check(!canUse(t, c), "removing the last mode left /gamemode on");
+            t.command(edit + "remove spectator");
+            check(!canUse(t, c), "removing a mode turned /gamemode back on");
+            t.command(edit + "add adventure");
+            check(offered(t, c).equals(List.of("adventure")), "add restored old modes");
+            check(console(t, edit + "add all").contains("every game mode"), "add all refused");
+            check(offered(t, c).equals(List.of("adventure", "creative", "spectator", "survival")), "add all offered " + offered(t, c));
+            check(console(t, edit + "add flying").contains("gamemodes add survival creative"), "the example would replace the list");
+            t.command(edit + "remove all");
+            check(!canUse(t, c), "remove all left /gamemode on");
+            t.command("solsmod-rank delete changes");
+        });
+
+        tests.put("ranks: pick multiple game modes in the permissions menu", t -> {
+            TestClient editor = t.join("ModeEditor");
+            TestClient c = t.join("ModeMember");
+            t.command("solsmod-rank ModeEditor owner");
+            t.command("solsmod-rank create picksui green");
+            t.command("solsmod-rank ModeMember picksui");
+            editor.command("solsmod-rank perms picksui");
+            t.waitFor("permissions menu", () -> editor.menuName(20).equals("Survival: off"));
+            editor.clickMenu(20);
+            t.waitFor("only survival", () -> c.knowsCommand("gamemode") && offered(t, c).equals(List.of("survival")));
+            editor.clickMenu(23);
+            t.waitFor("two modes", () -> offered(t, c).equals(List.of("spectator", "survival"))
+                && editor.menuName(20).equals("Survival: on") && editor.menuName(23).equals("Spectator: on")
+                && editor.menuName(21).equals("Creative: off") && editor.menuName(22).equals("Adventure: off"));
+            switches(t, c, GameType.SPECTATOR);
+            refused(t, c, GameType.CREATIVE, "only to survival, spectator");
+            switches(t, c, GameType.SURVIVAL);
+            t.command("solsmod-rank edit picksui gamemodes add creative");
+            t.waitFor("the open menu to show a change made elsewhere", () -> editor.menuName(21).equals("Creative: on"));
+            editor.clickMenu(21);
+            t.waitFor("creative removed again", () -> editor.menuName(21).equals("Creative: off"));
+            reload(t);
+            check(offered(t, c).equals(List.of("spectator", "survival")), "menu choices lost on reload");
+            editor.clickMenu(23);
+            t.waitFor("spectator removed", () -> offered(t, c).equals(List.of("survival")));
+            editor.clickMenu(20);
+            t.waitFor("no modes", () -> !c.knowsCommand("gamemode"));
+            t.command("solsmod-rank ModeMember builder");
+            t.command("solsmod-rank edit builder gamemodes none");
+            int menu = editor.menu();
+            editor.command("solsmod-rank perms builder");
+            t.waitFor("Builder's modes", () -> editor.menu() != 0 && editor.menu() != menu && editor.menuName(21).equals("Creative: off"));
+            check(editor.menuName(18).isEmpty(), "Builder shows all moderation");
+            editor.clickMenu(18); // all moderation stays unavailable for Builder
+            ServerTests.sleep(200);
+            editor.clickMenu(21);
+            t.waitFor("Builder gets creative", () -> offered(t, c).equals(List.of("creative")));
+            editor.clickMenu(22);
+            t.waitFor("Builder also gets adventure", () -> offered(t, c).equals(List.of("adventure", "creative")));
+            check(!c.knowsCommand("ban"), "Builder gained moderation");
+            t.command("solsmod-rank ModeEditor none");
+            editor.clickMenu(20);
+            t.waitFor("menu closed after losing access", () -> editor.menu() == 0);
+            check(offered(t, c).equals(List.of("adventure", "creative")), "unauthorized click changed Builder");
+            t.command("solsmod-rank edit builder gamemodes all");
+            t.command("solsmod-rank ModeMember none");
+            t.command("solsmod-rank delete picksui");
+        });
+
+        tests.put("ranks: added modes follow a player between worlds and after rejoining", t -> {
+            t.command("solsmod-sub create rankplay flat");
+            t.waitFor("rankplay", () -> SubServers.names().contains("rankplay"));
+            TestClient c = t.join("RankTravel");
+            t.command("solsmod-rank create travel");
+            t.command("solsmod-rank RankTravel travel");
+            t.command("solsmod-rank edit travel gamemodes survival");
+            check(t.fromServer(() -> SubServers.join(t.player(c), "rankplay")), "couldn't join rankplay");
+            t.command("solsmod-rank edit travel gamemodes add spectator");
+            switches(t, c, GameType.SPECTATOR);
+            t.command("execute in solsmod:sub_rankplay_nether run tp RankTravel 0 100 0");
+            t.waitFor("the nether", () -> t.player(c).level().dimension().identifier().toString().equals("solsmod:sub_rankplay_nether"));
+            refused(t, c, GameType.CREATIVE, "only to survival, spectator");
+            t.command("kill RankTravel");
+            t.waitFor("death", () -> t.player(c).isDeadOrDying());
+            c.respawn();
+            t.waitFor("respawn", () -> t.player(c).isAlive());
+            List<String> both = List.of("spectator", "survival");
+            check(offered(t, c).equals(both), "lost modes on respawn");
+            t.onServer(() -> SubServers.toLobby(t.player(c)));
+            check(offered(t, c).equals(both), "lost modes in the lobby");
+            t.leave(c);
+            TestClient back = t.join("RankTravel");
+            check(offered(t, back).equals(both), "lost modes on rejoining");
+            t.command("solsmod-rank delete travel");
+        });
+
         tests.put("ranks: the game modes suggested while picking them", t -> {
             t.command("solsmod-rank create picks gold");
             String edit = "solsmod-rank edit picks gamemodes ";
-            check(suggestions(t, t.server.createCommandSourceStack(), edit).equals(List.of("adventure", "all", "creative", "none", "spectator", "survival")), "the first word");
+            check(suggestions(t, t.server.createCommandSourceStack(), edit).equals(List.of("add", "adventure", "all", "creative", "none", "remove", "spectator", "survival")), "the first word");
             check(suggestions(t, t.server.createCommandSourceStack(), edit + "survival cr").equals(List.of("creative")), "the second word");
             check(suggestions(t, t.server.createCommandSourceStack(), edit + "survival,creative ").equals(List.of("adventure", "spectator")), "the third word");
+            check(suggestions(t, t.server.createCommandSourceStack(), edit + "add ").equals(List.of("adventure", "all", "creative", "spectator", "survival")), "right after add");
+            check(suggestions(t, t.server.createCommandSourceStack(), edit + "add survival,cr").equals(List.of("creative")), "after add");
+            check(suggestions(t, t.server.createCommandSourceStack(), edit + "remove spectator ").equals(List.of("adventure", "creative", "survival")), "after remove");
             check(suggestions(t, t.server.createCommandSourceStack(), edit + "all ").isEmpty(), "after all");
             t.command("solsmod-rank delete picks");
         });
