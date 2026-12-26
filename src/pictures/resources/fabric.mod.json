@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "solsmod-pictures",
+  "version": "1.0.0",
+  "name": "Solsmod pictures",
+  "environment": "*",
+  "entrypoints": {
+    "server": ["dev.stone.solsmod.pictures.SceneServer"],
+    "fabric-client-gametest": ["dev.stone.solsmod.pictures.ClientPictures"]
+  }
+}

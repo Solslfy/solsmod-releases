@@ -221,7 +221,7 @@ final class StandInLook implements BlockWithElementHolder {
      * An item display only for players with the resource pack, or only for those without. (Not with a visibility
      * predicate: that also hides removing it, so someone who gets the pack while playing would keep seeing what they had.)
      */
-    private static final class PackItem extends ItemDisplayElement {
+    static final class PackItem extends ItemDisplayElement {
         private final boolean pack;
 
         PackItem(ItemStack item, boolean pack) {

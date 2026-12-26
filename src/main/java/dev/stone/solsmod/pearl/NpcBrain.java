@@ -1073,7 +1073,8 @@ public final class NpcBrain {
             for (Entry<Long, List<LivingEntity>> cell : grid.entrySet()) {
                 for (LivingEntity nx : cell.getValue()) {
                     NpcBrain.State st = NOW.get(nx);
-                    if (wide && (st.job != null || st.build != null || nx.isFallFlying() || PortalDrop.stillFlying(nx) || leaping(nx, st))) {
+                    // (whoever flies out of a portal was thrown to where there's a floor: a push takes them off it)
+                    if (PortalDrop.stillFlying(nx) || wide && (st.job != null || st.build != null || nx.isFallFlying() || leaping(nx, st))) {
                         unstickFromBlocks(level, nx);
                         continue;
                     }
@@ -1094,14 +1095,15 @@ public final class NpcBrain {
                                             double oz = nx.getZ() - o.getZ();
                                             double d2 = ox * ox + oz * oz;
                                             if (!(d2 > gap * gap) && !(Math.abs(nx.getY() - o.getY()) > 1.5)) {
-                                                if (d2 < 1.0E-4) {
+                                                double apart = Math.sqrt(d2);
+                                                if (d2 < 1.0E-4) { // on the same spot: any way will do
                                                     ox = nx.getId() % 7 - 3;
                                                     oz = nx.getId() % 5 - 2;
                                                     d2 = ox * ox + oz * oz + 0.001;
                                                 }
 
                                                 double d = Math.sqrt(d2);
-                                                double push = (gap - Math.min(gap, d)) / gap;
+                                                double push = (gap - Math.min(gap, apart)) / gap;
                                                 px += ox / d * push;
                                                 pz += oz / d * push;
                                             }

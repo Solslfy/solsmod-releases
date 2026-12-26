@@ -639,7 +639,7 @@ public final class PortalDrop {
 
         /**
          * Where this throw comes down, worked out as it will really fly, or null when that isn't on a floor (or, with room, when
-         * there's lava or a hole right beside it).
+         * there's lava or a hole right beside it, or it bumps into a portal: that can be gone by the time they get there).
          */
         private Vec3 comesDown(Portal p, Launch launch, boolean room) {
             Vec3 at = launch.pos;
@@ -648,6 +648,9 @@ public final class PortalDrop {
             AABB box = EntityTypes.PLAYER.getDimensions().makeBoundingBox(at);
             for (int t = 0; t < LONGEST; t++) {
                 Vec3 step = Entity.collideBoundingBox((Entity) null, speed, box, this.level, List.of());
+                if (step.distanceToSqr(speed) > 1.0E-10 && this.touchesPortal(box.expandTowards(speed))) {
+                    return null;
+                }
                 box = box.move(step);
                 at = at.add(step);
                 if (!this.level.getFluidState(BlockPos.containing(at)).isEmpty() || at.y < p.center.y - 3.0 - UNDER_ROOF) {
@@ -661,6 +664,10 @@ public final class PortalDrop {
                 }
             }
             return null;
+        }
+
+        private boolean touchesPortal(AABB box) {
+            return BlockPos.betweenClosedStream(box).anyMatch(at -> isPortal(this.level, at) && this.solid(at));
         }
 
         /** Whether somebody who came down here stays there. A portal's own blocks don't count: they vanish, and there can be lava under them. */

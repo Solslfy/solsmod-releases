@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -34,10 +35,31 @@ final class CopycatPanelTest {
     private static final double DRAWN = 0.1 / 16.0;
 
     static void register(Map<String, ServerTests.Test> tests) {
+        tests.put("copycat panel: a carpet in its colour under one you can look through", CopycatPanelTest::carpet);
         for (boolean pack : List.of(true, false)) {
             String who = pack ? " with the resource pack" : " without the resource pack";
             tests.put("copycat panel: thin on every side" + who, t -> thin(t, pack));
             tests.put("copycat panel: walking in a panelled corner" + who, t -> walk(t, pack));
+        }
+    }
+
+    /** Grey moss showed through glass and leaves. */
+    private static void carpet(ServerTests t) {
+        TestClient c = join(t, true);
+        ServerLevel level = t.fromServer(() -> t.player(c).level());
+        BlockPos pos = t.fromServer(() -> t.player(c).blockPosition().offset(2, 6, 2));
+        try {
+            for (var e : Map.of(Blocks.GLASS, "white_carpet", Blocks.OAK_LEAVES, "moss_carpet", Blocks.STONE_BRICKS, "pale_moss_carpet").entrySet()) {
+                t.onServer(() -> {
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    place(level, pos, panel(Direction.DOWN));
+                    ((CopycatPanelBlockEntity)level.getBlockEntity(pos)).setCopied(Direction.DOWN, e.getKey().defaultBlockState());
+                });
+                t.waitFor("a " + e.getValue() + " under " + e.getKey(), () -> c.block(pos) != null
+                    && BuiltInRegistries.BLOCK.getKey(c.block(pos).getBlock()).getPath().equals(e.getValue()));
+            }
+        } finally {
+            t.onServer(() -> level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS));
         }
     }
 

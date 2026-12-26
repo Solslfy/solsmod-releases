@@ -26,6 +26,7 @@ import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.HashedStack;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.ClickEvent;
@@ -60,6 +61,8 @@ import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundDisguisedChatPacket;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
@@ -108,15 +111,19 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dialog.Dialog;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -149,6 +156,9 @@ public final class TestClient {
     private final Map<Integer, String> entities = new HashMap<>();
     private final Map<Integer, Byte> flags = new HashMap<>();
     private final Map<BlockPos, BlockState> changedBlocks = new HashMap<>();
+    /** The chunks as they came, and what changed in them since. */
+    private final Map<ChunkPos, ClientboundLevelChunkPacketData> chunks = new HashMap<>();
+    private final Map<BlockPos, BlockState> changedSince = new HashMap<>();
     private final Map<Integer, BlockDisplay> blockDisplays = new HashMap<>();
     private final Map<Integer, ItemDisplay> itemDisplays = new HashMap<>();
     /** Where each display is, the ones that glow with their colour, and what the text ones say. */
@@ -294,9 +304,29 @@ public final class TestClient {
         return (this.flags.getOrDefault(entity, (byte)0) & 2) != 0;
     }
 
+    private void changed(BlockPos pos, BlockState state) {
+        this.changedBlocks.put(pos.immutable(), state);
+        this.changedSince.put(pos.immutable(), state);
+    }
+
     /** What a block that changed while the player was near it looks like to them, or null if they weren't told of any change. */
     public synchronized BlockState block(BlockPos pos) {
         return this.changedBlocks.get(pos);
+    }
+
+    /** What this block looks like to them, also when it came with its chunk. Null when they don't have the chunk. */
+    public synchronized BlockState blockInWorld(BlockPos pos, ServerLevel level) {
+        BlockState changed = this.changedSince.get(pos);
+        ClientboundLevelChunkPacketData chunk = this.chunks.get(ChunkPos.containing(pos));
+        if (changed != null || chunk == null) {
+            return changed;
+        }
+        FriendlyByteBuf in = chunk.getReadBuffer();
+        LevelChunkSection section = new LevelChunkSection(PalettedContainerFactory.create(level.registryAccess()));
+        for (int i = level.getSectionIndex(pos.getY()); i >= 0; i--) {
+            section.read(in);
+        }
+        return section.getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
     }
 
     /** A block display in view: where it is, the block it shows and how that block is moved, stretched and turned. */
@@ -745,6 +775,8 @@ public final class TestClient {
                 this.droppedItems.clear();
                 this.entities.clear();
                 this.changedBlocks.clear();
+                this.changedSince.clear();
+                this.chunks.clear();
                 this.blockDisplays.clear();
                 this.displayAt.clear();
                 this.glowColors.clear();
@@ -805,8 +837,13 @@ public final class TestClient {
                 }
             }
             case ClientboundSetPlayerInventoryPacket s when s.slot() >= 0 && s.slot() < 9 -> this.hotbar[s.slot()] = s.contents().copy();
-            case ClientboundBlockUpdatePacket b -> this.changedBlocks.put(b.getPos().immutable(), b.getBlockState());
-            case ClientboundSectionBlocksUpdatePacket s -> s.runUpdates((pos, state) -> this.changedBlocks.put(pos.immutable(), state));
+            case ClientboundLevelChunkWithLightPacket l -> {
+                ChunkPos at = new ChunkPos(l.getX(), l.getZ());
+                this.chunks.put(at, l.getChunkData());
+                this.changedSince.keySet().removeIf(pos -> ChunkPos.containing(pos).equals(at));
+            }
+            case ClientboundBlockUpdatePacket b -> this.changed(b.getPos(), b.getBlockState());
+            case ClientboundSectionBlocksUpdatePacket s -> s.runUpdates(this::changed);
             case ClientboundAddEntityPacket a -> {
                 String type = BuiltInRegistries.ENTITY_TYPE.getKey(a.getType()).getPath();
                 this.entities.put(a.getId(), type);

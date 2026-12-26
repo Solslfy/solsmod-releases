@@ -122,6 +122,33 @@ final class PearlDropTest {
             d.portal = true;
             d.portalsOnClock();
         });
+        tests.put("portal drop: NPCs that fly out together don't push each other off their way", t -> {
+            Drop d = new Drop(t, MAIN); // (loads the place)
+            List<Mannequin> npcs = new ArrayList<>();
+            t.command("solsmod-setting npc-behavior walk");
+            t.onServer(() -> {
+                for (int i = 0; i < 6; i++) {
+                    Mannequin m = new Mannequin(net.minecraft.world.entity.EntityTypes.MANNEQUIN, d.level);
+                    m.snapTo(0.5, d.ground + 3, 0.5 + i / 2 * 0.1, 0.0F, 0.0F); // (two on each spot)
+                    m.addTag(PearlDrop.NPC_TAG);
+                    m.addTag(PortalDrop.FLYING);
+                    m.setDeltaMovement(0.4, 0.7, 0.0);
+                    d.level.addFreshEntity(m);
+                    npcs.add(m);
+                }
+            });
+            try {
+                t.waitFor("the NPCs to fly", () -> npcs.getFirst().tickCount >= 12);
+                List<Vec3> at = t.fromServer(() -> npcs.stream().map(Entity::position).toList());
+                check(at.getFirst().x > 2 && at.getFirst().y > d.ground + 1, "they should still be flying, not at " + at);
+                check(java.util.stream.IntStream.range(0, 6).allMatch(i -> at.get(i).distanceTo(at.getFirst().add(0, 0, i / 2 * 0.1)) < 0.01), "they should all fly the same way, not to " + at);
+                t.waitFor("the NPCs to make room for each other once they've landed", () -> npcs.stream().allMatch(m -> npcs.stream().allMatch(o -> o == m || o.distanceTo(m) > 0.4)));
+            } finally {
+                t.command("solsmod-setting npc-behavior idle");
+                t.onServer(() -> npcs.forEach(Entity::discard));
+            }
+        });
+        tests.put("portal drop: nobody counts on a portal that's gone when they get there", PearlDropTest::pastPortal);
         tests.put("pearl drop with redstone in the nether lands under the roof", t -> {
             Drop d = new Drop(t, MAIN);
             d.redstoneInNether();
@@ -202,6 +229,68 @@ final class PearlDropTest {
     /** The signal this Pearl Drop would save, or nothing when it hasn't looked for one yet. */
     private static java.util.Optional<Boolean> powered(ServerLevel level, BlockPos at) {
         return level.getBlockEntity(at).saveWithoutMetadata(level.registryAccess()).getBoolean("powered");
+    }
+
+    /**
+     * Under a roof, whoever comes out of a portal only gets thrown to where there's a floor. Here another portal stands behind
+     * lava: it's gone before they'd bump into it. Every throw that counts as safe is flown for real.
+     */
+    private static void pastPortal(ServerTests t) {
+        ServerLevel nether = t.server.getLevel(net.minecraft.world.level.Level.NETHER);
+        String in = "execute in minecraft:the_nether run ";
+        t.command(in + "forceload add 100 100 140 140");
+        t.waitFor("the nether's chunks", () -> BlockPos.betweenClosedStream(7, 60, 7, 8, 60, 8).allMatch(c -> nether.isPositionEntityTicking(c.multiply(16).atY(60))));
+        t.command(in + "fill 100 58 100 140 58 140 minecraft:stone");
+        t.command(in + "fill 100 59 100 140 59 140 minecraft:stone");
+        t.command(in + "fill 100 65 100 140 65 140 minecraft:stone");
+        t.command(in + "fill 100 60 100 140 64 140 minecraft:air");
+        t.command(in + "fill 111 59 104 112 59 112 minecraft:lava");
+        List<Mannequin> npcs = new ArrayList<>();
+        try {
+            t.onServer(() -> {
+                try {
+                    Class<?> runs = Class.forName(PortalDrop.class.getName() + "$Run");
+                    Class<?> launches = Class.forName(PortalDrop.class.getName() + "$Launch");
+                    var make = runs.getDeclaredConstructors()[0];
+                    make.setAccessible(true);
+                    Object run = make.newInstance(nether, "none", "none", false, 0L, List.of(), null);
+                    var field = PortalDrop.class.getDeclaredField("RUNS");
+                    field.setAccessible(true);
+                    @SuppressWarnings("unchecked") List<Object> all = (List<Object>)field.get(null);
+                    all.add(run); // (without anyone in it, it closes its portals by itself, as soon as after the last one came out)
+                    var build = runs.getDeclaredMethod("build", BlockPos.class, net.minecraft.core.Direction.Axis.class);
+                    build.setAccessible(true);
+                    Object from = build.invoke(run, new BlockPos(104, 60, 110), net.minecraft.core.Direction.Axis.Z);
+                    check(from != null && build.invoke(run, new BlockPos(110, 60, 113), net.minecraft.core.Direction.Axis.X) != null, "both portals should fit");
+                    var comesDown = java.util.Arrays.stream(runs.getDeclaredMethods()).filter(m -> m.getName().equals("comesDown")).findFirst().orElseThrow();
+                    comesDown.setAccessible(true);
+                    var launch = launches.getDeclaredConstructors()[0];
+                    launch.setAccessible(true);
+                    for (int i = 0; i < 400; i++) {
+                        Vec3 pos = new Vec3(105.8, 62.5, 111.4 + i % 5 * 0.3);
+                        Vec3 speed = new Vec3(0.55 + i / 5 % 16 * 0.025, 0.7, -0.2 + i / 80 * 0.1);
+                        if (comesDown.invoke(run, from, launch.newInstance(pos, speed), true) != null) {
+                            Mannequin m = new Mannequin(net.minecraft.world.entity.EntityTypes.MANNEQUIN, nether);
+                            m.snapTo(pos.x, pos.y, pos.z, 0.0F, 0.0F);
+                            m.addTag(PearlDrop.NPC_TAG);
+                            m.addTag(PortalDrop.FLYING);
+                            m.setDeltaMovement(speed);
+                            nether.addFreshEntity(m);
+                            npcs.add(m);
+                        }
+                    }
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            check(npcs.size() > 9, "only " + npcs.size() + " of 400 throws are safe");
+            t.waitFor("the NPCs to land", () -> npcs.stream().allMatch(m -> m.isRemoved() || m.tickCount > 40));
+            List<Vec3> burned = t.fromServer(() -> npcs.stream().filter(m -> !m.isAlive() || m.isInLava()).map(Entity::position).toList());
+            check(burned.isEmpty(), burned.size() + " of " + npcs.size() + " came down in lava, at " + burned);
+        } finally {
+            t.onServer(() -> npcs.forEach(Entity::discard));
+            t.command(in + "forceload remove all");
+        }
     }
 
     private static final class Drop {

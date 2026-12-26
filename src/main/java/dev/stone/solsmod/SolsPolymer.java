@@ -54,6 +54,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.MossyCarpetBlock;
 import net.minecraft.world.level.block.MultifaceBlock;
@@ -103,6 +104,7 @@ public final class SolsPolymer {
         net.fabricmc.fabric.api.item.v1.DefaultItemComponentEvents.MODIFY.register(items -> items.modify(
             item -> ours(BuiltInRegistries.ITEM.getKey(item)), (components, item) -> components.set(DataComponents.ITEM_NAME, named(item.getDescriptionId()))));
         PolymerResourcePackUtils.addModAssets("solsmod");
+        CopycatModels.init(SolsMod.COPYCAT_STAIRS, SolsMod.COPYCAT_TRAPDOOR);
 
         for (BlockEntityType<?> type : BuiltInRegistries.BLOCK_ENTITY_TYPE) {
             if (ours(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(type))) {
@@ -338,6 +340,8 @@ public final class SolsPolymer {
         } else if (block instanceof CopycatPanelBlock) {
             textured = hiddenPanels(block);
             HIDDEN_PANELS.putAll(textured);
+        } else if (block instanceof CopycatStairsBlock || block instanceof CopycatTrapdoorBlock) {
+            textured = CopycatModels.invisible(); // only stays when it should be, see Shown.onPolymerBlockSend
         }
         PolymerBlock.registerOverlay(block, new Shown(textured, fallback));
         if (path.startsWith("copycat_")) {
@@ -566,25 +570,65 @@ public final class SolsPolymer {
         /**
          * Right after a block was sent to a player, alone or in its chunk. Copycat stairs with a material that has stairs
          * of its own become those in their world, without any display. Other copycats keep a stand-in under the display of
-         * what they copy, which can flicker through and is all you see from far away: the vanilla block that's closest in colour.
+         * what they copy. With the resource pack it's invisible where it would show: under a trapdoor, and under stairs you
+         * can look through. Otherwise it's the vanilla block that's closest in colour: it can flicker through, and it's all
+         * you see from far away.
          */
         @Override
         public void onPolymerBlockSend(BlockState state, BlockPos.MutableBlockPos pos, net.minecraft.server.level.ServerPlayer player) {
-            boolean isStairs = state.getBlock() instanceof CopycatStairsBlock;
-            if (!isStairs && !(state.getBlock() instanceof CopycatTrapdoorBlock) || hasSolsmod(player.connection)) {
+            boolean isPanel = state.getBlock() instanceof CopycatPanelBlock;
+            if (!isPanel && !(state.getBlock() instanceof CopycatStairsBlock) && !(state.getBlock() instanceof CopycatTrapdoorBlock)
+                || hasSolsmod(player.connection)) {
                 return;
             }
             var chunk = player.level().getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+            BlockState show = null;
             if (chunk != null && chunk.getBlockEntity(pos) instanceof CopycatTrapdoorBlockEntity be) {
-                BlockState look = look(be);
-                BlockState show = isStairs ? stairsOf(look, state) : null;
-                player.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(pos.immutable(),
-                    show != null ? show : closest(look, state)));
+                show = under(be.getCopied(), state, PolymerResourcePackUtils.hasMainPack(player.connection));
+            } else if (isPanel && chunk != null && chunk.getBlockEntity(pos) instanceof CopycatPanelBlockEntity be) {
+                show = carpet(state, be.getCopied(Direction.DOWN));
+            }
+            if (show != null) {
+                player.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(pos.immutable(), show));
             }
         }
     }
 
     // ---------------------------------------------------------------- copycats
+
+    /**
+     * The block in the world of someone without Solsmod for copycat stairs or a copycat trapdoor that copies this (null for
+     * nothing), or null when it has to stay the invisible one that players with the pack are sent first. (That one can't be
+     * sent like this: Polymer takes it for the real block, and shows waxed copper or so.)
+     */
+    private static BlockState under(BlockState copied, BlockState copycat, boolean pack) {
+        boolean stairs = copycat.getBlock() instanceof CopycatStairsBlock;
+        BlockState look = Objects.requireNonNullElse(copied, EMPTY_COPYCAT);
+        BlockState own = stairs ? stairsOf(look, copycat) : null;
+        if (own != null) {
+            return own;
+        }
+        return pack && hides(copied, copycat) ? null : closest(look, copycat);
+    }
+
+    /**
+     * Is what's under this copycat invisible for players with the resource pack? Not under stairs you can't look through:
+     * stairs hide the sides of the blocks around them, also when they're invisible themselves ({@link CopycatHolder#behind}).
+     */
+    private static boolean hides(BlockState copied, BlockState copycat) {
+        return (!(copycat.getBlock() instanceof CopycatStairsBlock) || CopycatModels.seeThrough(copied))
+            && CopycatModels.invisible(copycat) != null && CopycatModels.has(copied, copycat);
+    }
+
+    /** Under a floor panel you can look through: a plain carpet in its colour, as thin as the moss one. Null for all other panels. */
+    private static BlockState carpet(BlockState panel, BlockState copied) {
+        if (!CopycatModels.seeThrough(copied) || !CopycatPanelBlock.has(panel, Direction.DOWN) || CopycatPanelBlock.count(panel) != 1) {
+            return null;
+        } else if (copied.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock) {
+            return Blocks.MOSS_CARPET.defaultBlockState(); // by its colour on a map it would be black
+        }
+        return closest(CLOSEST_CARPET, copied, Blocks.PALE_MOSS_CARPET, b -> b instanceof CarpetBlock && !(b instanceof MossyCarpetBlock)).defaultBlockState();
+    }
 
     /** Draws a copycat block as display entities of the block it copies, in the copycat's shape. */
     private static final class CopycatLook implements BlockWithElementHolder {
@@ -637,6 +681,9 @@ public final class SolsPolymer {
                 }
             } else if (this.level.getBlockEntity(this.pos) instanceof CopycatTrapdoorBlockEntity be) {
                 k.add(be.getCopied());
+                if (st.getBlock() instanceof CopycatStairsBlock && hides(be.getCopied(), st)) {
+                    k.add(this.behind(st));
+                }
             }
             return k;
         }
@@ -651,14 +698,14 @@ public final class SolsPolymer {
             if (this.level.getBlockEntity(this.pos) instanceof CopycatPanelBlockEntity be) {
                 for (Direction d : Direction.values()) {
                     if (st.hasProperty(CopycatPanelBlock.SIDE.get(d)) && CopycatPanelBlock.has(st, d)) {
-                        BlockState show = Objects.requireNonNullElse(be.getCopied(d), EMPTY_COPYCAT);
+                        BlockState copied = be.getCopied(d);
                         double thick = panelThickness(st, d);
                         if (thick == CopycatPanelBlock.T || !HIDDEN_PANELS.containsKey(st)) {
-                            this.box(new BlockDisplayElement(show), sideBox(d, thick), 0.01);
+                            this.block(copied, sideBox(d, thick), 0.01);
                         } else {
                             // as thin as it really is, unless there's a visible trapdoor to cover
-                            this.box(new PackDisplay(show, true), sideBox(d, CopycatPanelBlock.T), 0.01);
-                            this.box(new PackDisplay(show, false), sideBox(d, thick), 0.01);
+                            this.packBlock(copied, sideBox(d, CopycatPanelBlock.T), 0.01);
+                            this.box(new PackDisplay(Objects.requireNonNullElse(copied, EMPTY_COPYCAT), false), sideBox(d, thick), 0.01);
                         }
                     }
                 }
@@ -667,19 +714,78 @@ public final class SolsPolymer {
                     // when only the material changed, nothing sent the block that goes with it yet (Shown.onPolymerBlockSend)
                     this.level.getChunkSource().blockChanged(this.pos);
                 }
-                BlockState look = look(be);
+                BlockState copied = be.getCopied();
+                BlockState look = Objects.requireNonNullElse(copied, EMPTY_COPYCAT);
+                boolean model = CopycatModels.has(copied, st);
+                if (model) {
+                    StandInLook.PackItem e = new StandInLook.PackItem(CopycatModels.item(copied, st, this.level, this.pos), true);
+                    // an item display shows its model turned around
+                    e.setLeftRotation(new org.joml.Quaternionf().rotationY((float) (Math.PI - CopycatModels.Shape.of(st).turns() * Math.PI / 2)));
+                    e.setViewRange(3);
+                    this.addElement(e);
+                    if (hides(copied, st) && st.getBlock() instanceof CopycatStairsBlock) {
+                        this.behind(st).forEach((side, block) -> this.packBlock(block,
+                            new AABB(0, 0, 0, 1, 1, 1).move(side.getStepX(), side.getStepY(), side.getStepZ()), -0.002));
+                    }
+                }
                 if (!(st.getBlock() instanceof CopycatStairsBlock) || stairsOf(look, st) == null) {
                     for (AABB b : st.getShape(this.level, this.pos).toAabbs()) {
-                        this.box(new BlockDisplayElement(look), b, 0.015);
+                        this.box(model ? new PackDisplay(look, false) : new BlockDisplayElement(look), b, 0.015);
                     }
                 }
             }
         }
 
+        /**
+         * The blocks around invisible stairs whose side the game doesn't draw because of them. You'd look into the ground
+         * through glass stairs, so those get a display of themselves, a tiny bit smaller: only the missing side of it shows.
+         */
+        private Map<Direction, BlockState> behind(BlockState st) {
+            Map<Direction, BlockState> out = new java.util.EnumMap<>(Direction.class);
+            BlockState stairs = CopycatModels.invisible(st);
+            for (Direction d : Direction.values()) {
+                BlockPos at = this.pos.relative(d);
+                var chunk = this.level.getChunkSource().getChunkNow(at.getX() >> 4, at.getZ() >> 4);
+                BlockState next = chunk == null ? Blocks.AIR.defaultBlockState() : chunk.getBlockState(at);
+                if (next.getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL && next.canOcclude()
+                    && !Block.shouldRenderFace(next, stairs, d.getOpposite())) {
+                    out.put(d, next);
+                }
+            }
+            return out;
+        }
+
         /** One display of a block, stretched to fill box (block-local 0..1), grown a tiny bit to cover the base. */
         private void box(BlockDisplayElement e, AABB b, double grow) {
             b = b.inflate(grow);
-            e.setTranslation(new Vector3f((float) (b.minX - 0.5), (float) (b.minY - 0.5), (float) (b.minZ - 0.5)));
+            this.stretch(e, b, new Vector3f((float) (b.minX - 0.5), (float) (b.minY - 0.5), (float) (b.minZ - 0.5)));
+        }
+
+        /** Like box, for everyone. */
+        private void block(BlockState copied, AABB b, double grow) {
+            if (CopycatModels.cube(copied, this.level, this.pos) == null) {
+                this.box(new BlockDisplayElement(copied), b, grow);
+            } else {
+                this.box(new PackDisplay(Objects.requireNonNullElse(copied, EMPTY_COPYCAT), false), b, grow);
+                this.packBlock(copied, b, grow);
+            }
+        }
+
+        /** Like box, for players with the resource pack, which has a few blocks that a block display can't show right. */
+        private void packBlock(BlockState copied, AABB b, double grow) {
+            ItemStack cube = CopycatModels.cube(copied, this.level, this.pos);
+            if (cube == null) {
+                this.box(new PackDisplay(copied, true), b, grow);
+                return;
+            }
+            StandInLook.PackItem e = new StandInLook.PackItem(cube, true);
+            // an item display starts in its middle, and shows its model turned around
+            e.setRightRotation(new org.joml.Quaternionf().rotationY((float) Math.PI));
+            this.stretch(e, b.inflate(grow), b.getCenter().subtract(0.5, 0.5, 0.5).toVector3f());
+        }
+
+        private void stretch(eu.pb4.polymer.virtualentity.api.elements.DisplayElement e, AABB b, Vector3f start) {
+            e.setTranslation(start);
             e.setViewRange(3); // 192 blocks: at the normal 64 the displays disappeared and left only the stand-in
             e.setScale(new Vector3f((float) b.getXsize(), (float) b.getYsize(), (float) b.getZsize()));
             this.addElement(e);
@@ -739,25 +845,27 @@ public final class SolsPolymer {
     /** What a copycat that doesn't copy anything yet looks like: about the colour of the real one, and it has its own stairs. */
     private static final BlockState EMPTY_COPYCAT = Blocks.POLISHED_DEEPSLATE.defaultBlockState();
 
-    private static BlockState look(CopycatTrapdoorBlockEntity be) {
-        return Objects.requireNonNullElse(be.getCopied(), EMPTY_COPYCAT);
-    }
-
     private static final Map<Block, Block> CLOSEST_STAIRS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<Block, Block> CLOSEST_TRAPDOOR = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Block, Block> CLOSEST_CARPET = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** The vanilla stairs or trapdoor (whichever the copycat is) that's closest in colour to this block, in the copycat's shape. */
     private static BlockState closest(BlockState look, BlockState copycat) {
-        boolean stairs = copycat.getBlock() instanceof CopycatStairsBlock;
-        return (stairs ? CLOSEST_STAIRS : CLOSEST_TRAPDOOR).computeIfAbsent(look.getBlock(), block -> {
+        // iron trapdoors can't be opened by hand, copycats can
+        return (copycat.getBlock() instanceof CopycatStairsBlock
+            ? closest(CLOSEST_STAIRS, look, Blocks.POLISHED_DEEPSLATE_STAIRS, b -> b instanceof StairBlock)
+            : closest(CLOSEST_TRAPDOOR, look, Blocks.DARK_OAK_TRAPDOOR, b -> b instanceof TrapDoorBlock && b != Blocks.IRON_TRAPDOOR)).withPropertiesOf(copycat);
+    }
+
+    /** The vanilla block of this kind that's closest in colour to look. */
+    private static Block closest(Map<Block, Block> known, BlockState look, Block otherwise, java.util.function.Predicate<Block> kind) {
+        return known.computeIfAbsent(look.getBlock(), block -> {
             // glass has no colour: a light one shows least through it
             int want = block.defaultMapColor() == net.minecraft.world.level.material.MapColor.NONE ? 0xFFFFFF : block.defaultMapColor().col;
-            Block best = stairs ? Blocks.POLISHED_DEEPSLATE_STAIRS : Blocks.DARK_OAK_TRAPDOOR;
+            Block best = otherwise;
             int bestOff = Integer.MAX_VALUE;
             for (Block b : BuiltInRegistries.BLOCK) {
-                // iron trapdoors can't be opened by hand, copycats can
-                if (!BuiltInRegistries.BLOCK.getKey(b).getNamespace().equals("minecraft") || b == Blocks.IRON_TRAPDOOR
-                    || !(stairs ? b instanceof StairBlock : b instanceof TrapDoorBlock)) {
+                if (!BuiltInRegistries.BLOCK.getKey(b).getNamespace().equals("minecraft") || !kind.test(b)) {
                     continue;
                 }
                 int has = b.defaultMapColor().col;
@@ -771,11 +879,11 @@ public final class SolsPolymer {
                 }
             }
             return best;
-        }).withPropertiesOf(copycat);
+        });
     }
 
     /** The vanilla stairs made of the copied block (stone_bricks -> stone_brick_stairs), if there is one. */
-    private static BlockState stairsOf(BlockState copied, BlockState shape) {
+    static BlockState stairsOf(BlockState copied, BlockState shape) {
         if (copied.is(Blocks.BAMBOO_BLOCK)) {
             return null; // bamboo stairs are made of bamboo planks, which look different
         }
