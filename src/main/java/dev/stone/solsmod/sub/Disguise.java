@@ -122,12 +122,21 @@ public final class Disguise {
             && s.getPlayerList().getWhiteList().get(account) == null;
     }
 
+    /**
+     * The disguise called this, spelled as it's shown. A command's own spelling can be anything, and the server lowercases
+     * an account's name when it can't look it up.
+     */
+    public static String disguiseSpelling(MinecraftServer s, String name) {
+        ServerPlayer p = disguisedAs(s, name);
+        return p == null ? name : nameOf(p);
+    }
+
     /** The same, and tells whoever typed the command. */
     public static boolean onlyDisguise(CommandSourceStack source, String name) {
         if (!isOnlyDisguise(source.getServer(), name)) {
             return false;
         }
-        source.sendFailure(ComponentUtils.fromMessage(ONLY_DISGUISE.create(name).getRawMessage()));
+        source.sendFailure(ComponentUtils.fromMessage(ONLY_DISGUISE.create(disguiseSpelling(source.getServer(), name)).getRawMessage()));
         return true;
     }
 
