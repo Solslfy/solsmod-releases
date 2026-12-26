@@ -172,7 +172,7 @@ public final class Moderation {
         }
         if (Disguise.allowed(s) || Disguise.onlyRealNames(s)) {
             if (Disguise.isOnlyDisguise(s.getServer(), typed)) {
-                throw Disguise.ONLY_DISGUISE.create(typed);
+                throw Disguise.ONLY_DISGUISE.create(Disguise.disguiseSpelling(s.getServer(), typed));
             }
             ServerPlayer p = Disguise.find(s, typed);
             if (p != null && !typed.equalsIgnoreCase(p.getGameProfile().name())) {

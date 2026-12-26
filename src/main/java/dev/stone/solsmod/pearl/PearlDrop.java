@@ -724,7 +724,7 @@ public final class PearlDrop {
     }
 
     /** Whether a drop that's aimed at this height is under a roof (the nether's), not on top of it. */
-    static boolean underRoof(ServerLevel level, int near) {
+    public static boolean underRoof(ServerLevel level, int near) {
         return level.dimensionType().hasCeiling() && near < level.getMinY() + level.dimensionType().logicalHeight();
     }
 
@@ -755,6 +755,11 @@ public final class PearlDrop {
         return null;
     }
 
+    /** spot() for what's dropped from outside this package (Orbital Strike's mobs), aimed at (cx, near, cz). */
+    public static Vec3 spot(ServerLevel level, double x, double z, double cx, double cz, int near) {
+        return spot(level, x, z, new BigDrop.Middle(cx, cz, near));
+    }
+
     /** Whether there's something to stand on under this block, and room to stand in it. */
     private static boolean isFloor(ServerLevel level, int x, int y, int z) {
         BlockPos at = new BlockPos(x, y, z);
@@ -763,7 +768,7 @@ public final class PearlDrop {
     }
 
     /** How far up it's free above this place, at most to this height. */
-    static double freeAbove(ServerLevel level, Vec3 from, double most) {
+    public static double freeAbove(ServerLevel level, Vec3 from, double most) {
         HitResult hit = clip(level, from.add(0.0, 0.1, 0.0), new Vec3(from.x, most, from.z));
         return hit.getType() == Type.MISS ? most : Math.max(from.y + 0.5, hit.getLocation().y - 0.5);
     }

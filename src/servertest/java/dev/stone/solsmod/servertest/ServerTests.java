@@ -33,6 +33,7 @@ public final class ServerTests implements ModInitializer {
     static {
         // add new tests here
         TESTS.put("Solsmod updater backups", dev.stone.solsmod.UpdaterTest::run);
+        OrbitalMobTest.register(TESTS);
         DropTest.register(TESTS);
         SpawnMapTest.register(TESTS);
         PearlDropLandTest.register(TESTS);
