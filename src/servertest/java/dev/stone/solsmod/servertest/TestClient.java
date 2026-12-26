@@ -194,7 +194,7 @@ public final class TestClient {
     private volatile Component kicked;
     private volatile int menu;
     private volatile int menuState;
-    private volatile List<ItemStack> menuItems = List.of();
+    private final Map<Integer, ItemStack> menuItems = new java.util.concurrent.ConcurrentHashMap<>();
     private final List<Component> chat = new CopyOnWriteArrayList<>();
     private volatile Dialog dialog;
     /** The name each player is listed under (above their head too). */
@@ -592,8 +592,8 @@ public final class TestClient {
 
     /** What's in a slot of the open menu, by the name it shows ("" for an empty one). */
     public String menuName(int slot) {
-        List<ItemStack> items = this.menuItems;
-        return slot >= items.size() || items.get(slot).isEmpty() ? "" : items.get(slot).getHoverName().getString();
+        ItemStack item = this.menuItems.get(slot);
+        return item == null || item.isEmpty() ? "" : item.getHoverName().getString();
     }
 
     /** Types in the open anvil screen's name field. */
@@ -815,14 +815,26 @@ public final class TestClient {
             });
             case ClientboundSoundPacket s -> this.sounds.add(new Vec3(s.getX(), s.getY(), s.getZ()));
             case ClientboundBlockEventPacket b -> this.opened.add(b.getPos().immutable());
-            case ClientboundOpenScreenPacket o -> this.menu = o.getContainerId();
-            case ClientboundContainerClosePacket c -> this.menu = 0;
-            case ClientboundContainerSetContentPacket c when c.containerId() != 0 -> {
+            case ClientboundOpenScreenPacket o -> {
+                this.menuItems.clear();
+                this.menu = o.getContainerId();
+            }
+            case ClientboundContainerClosePacket c -> {
+                this.menuItems.clear();
+                this.menu = 0;
+            }
+            case ClientboundContainerSetContentPacket c when c.containerId() != 0 && c.containerId() == this.menu -> {
                 this.menuState = c.stateId();
-                this.menuItems = c.items().stream().map(ItemStack::copy).toList();
-                for (int i = 0; i < 9; i++) { // every menu ends with their own inventory and hotbar
-                    this.hotbar[i] = this.menuItems.get(this.menuItems.size() - 9 + i).copy();
+                for (int i = 0; i < c.items().size(); i++) {
+                    this.menuItems.put(i, c.items().get(i).copy());
                 }
+                for (int i = 0; i < 9; i++) { // every menu ends with their own inventory and hotbar
+                    this.hotbar[i] = c.items().get(c.items().size() - 9 + i).copy();
+                }
+            }
+            case ClientboundContainerSetSlotPacket s when s.getContainerId() != 0 && s.getContainerId() == this.menu -> {
+                this.menuState = s.getStateId();
+                this.menuItems.put(s.getSlot(), s.getItem().copy());
             }
             case ClientboundContainerSetContentPacket c when c.containerId() == 0 -> {
                 this.stateId = c.stateId();

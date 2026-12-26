@@ -113,6 +113,21 @@ public final class Ranks {
         /** The game modes /gamemode gives them, when they have GAMEMODE. */
         final java.util.EnumSet<GameType> modes = java.util.EnumSet.allOf(GameType.class);
 
+        /** An edit starts from what players can use now, not the choices remembered by the on/off switch. */
+        EnumSet<GameType> activeModes() {
+            return this.perms.contains(Perm.GAMEMODE) ? this.modes.clone() : EnumSet.noneOf(GameType.class);
+        }
+
+        void setModes(EnumSet<GameType> selected) {
+            if (selected.isEmpty()) {
+                this.perms.remove(Perm.GAMEMODE);
+                return;
+            }
+            this.modes.clear();
+            this.modes.addAll(selected);
+            this.perms.add(Perm.GAMEMODE);
+        }
+
         /** Where the rank sits in the tab list: higher layers are listed first. */
         int layer = 10;
 
@@ -589,6 +604,7 @@ public final class Ranks {
         save();
         SHOWN.clear();
         refresh();
+        RankMenu.redraw(server);
     }
 
     /** Names of the players who have this rank (OP: everyone opped). */
@@ -670,6 +686,7 @@ public final class Ranks {
         save();
         SHOWN.clear(); // re-send everyone's tag, color and tab order
         refresh();
+        RankMenu.redraw(server);
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GREEN), true);
         return 1;
     }
@@ -695,6 +712,10 @@ public final class Ranks {
 
     static boolean builtin(Custom r) {
         return BUILTIN.containsValue(r);
+    }
+
+    static boolean editableModes(Custom r) {
+        return !builtin(r) || r == BUILTIN.get(Rank.BUILDER);
     }
 
     static String describe(Custom r) {
@@ -749,18 +770,21 @@ public final class Ranks {
                 return 1;
             }))
             .then(Commands.literal("perms")
-                .then(Commands.argument("rank", StringArgumentType.word()).suggests(CUSTOM_IDS).executes(c -> {
+                .then(Commands.argument("rank", StringArgumentType.word()).suggests((c, b) ->
+                    SharedSuggestionProvider.suggest(ordered().stream().filter(Ranks::editableModes).map(r -> r.id), b)).executes(c -> {
                     Custom r = customArg(c);
                     if (r == null) {
                         return 0;
                     }
-                    if (builtin(r)) {
+                    if (!editableModes(r)) {
                         c.getSource().sendFailure(Component.literal(FIXED));
                         return 0;
                     }
                     ServerPlayer p = c.getSource().getPlayer();
                     if (p == null) {
-                        c.getSource().sendSuccess(() -> Component.literal(describe(r) + ". Change it with /solsmod-rank edit " + r.id + " perm").withStyle(ChatFormatting.GRAY), false);
+                        c.getSource().sendSuccess(() -> Component.literal(builtin(r)
+                            ? modesText(r) + ". Change it with /solsmod-rank edit builder gamemodes"
+                            : describe(r) + ". Change it with /solsmod-rank edit " + r.id + " perm").withStyle(ChatFormatting.GRAY), false);
                         return 1;
                     }
                     RankMenu.PermMenu.open(p, r.id);
@@ -1017,7 +1041,7 @@ public final class Ranks {
         return ok(c, describe(r));
     }
 
-    /** Suggests the game modes that aren't typed yet, one after the other, and all or none as the first word. */
+    /** Suggests the game modes that aren't typed yet, one after the other, and editing options as the first word. */
     private static final SuggestionProvider<CommandSourceStack> MODES = (c, b) -> {
         String typed = b.getRemaining();
         int word = Math.max(typed.lastIndexOf(' '), typed.lastIndexOf(',')) + 1;
@@ -1029,17 +1053,21 @@ public final class Ranks {
             }
         }
         if (word == 0) {
+            left.add("add");
+            left.add("remove");
             left.add("all");
             left.add("none");
         } else if (before.contains("all") || before.contains("none")) {
             left.clear();
+        } else if (before.equals(List.of("add")) || before.equals(List.of("remove"))) {
+            left.add("all");
         }
         return SharedSuggestionProvider.suggest(left, b.createOffset(b.getStart() + word));
     };
 
     private static String modesText(Custom r) {
         String who = "[" + r.tag + "] " + r.id;
-        if (r == BUILTIN.get(Rank.OWNER) || r == BUILTIN.get(Rank.OP)) {
+        if (!editableModes(r)) {
             return who + " can switch to every game mode";
         }
         if (!r.perms.contains(Perm.GAMEMODE)) {
@@ -1052,30 +1080,34 @@ public final class Ranks {
             + (r.modes.contains(GameType.SURVIVAL) ? "" : " (not back to survival: add survival if they should)");
     }
 
-    /** /solsmod-rank edit <rank> gamemodes all|none|<modes>: which game modes /gamemode gives the rank. */
+    /** /solsmod-rank edit <rank> gamemodes all|none|[add|remove] <modes>: which game modes /gamemode gives the rank. */
     private static int gamemodes(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c) {
         Custom r = customArg(c);
         if (r == null) {
             return 0;
         }
-        if (r == BUILTIN.get(Rank.OWNER) || r == BUILTIN.get(Rank.OP)) {
+        if (!editableModes(r)) {
             c.getSource().sendFailure(Component.literal("Owner and OP can always switch to every game mode"));
             return 0;
         }
         String typed = StringArgumentType.getString(c, "modes").trim().toLowerCase(java.util.Locale.ROOT);
-        if (typed.equals("none")) {
-            r.perms.remove(Perm.GAMEMODE);
-            return ok(c, modesText(r));
-        }
         EnumSet<GameType> modes = EnumSet.noneOf(GameType.class);
         if (typed.equals("all")) {
             modes = EnumSet.allOf(GameType.class);
-        } else {
-            for (String word : typed.split("[ ,]+")) {
+        } else if (!typed.equals("none")) {
+            String[] words = typed.split("[ ,]+");
+            boolean add = words.length > 0 && words[0].equals("add");
+            boolean remove = words.length > 0 && words[0].equals("remove");
+            for (int i = add || remove ? 1 : 0; i < words.length; i++) {
+                String word = words[i];
+                if (word.equals("all") && (add || remove)) {
+                    modes.addAll(EnumSet.allOf(GameType.class));
+                    continue;
+                }
                 GameType m = GameType.byName(word, null);
                 if (m == null && !word.isEmpty()) {
-                    c.getSource().sendFailure(Component.literal("No game mode called " + word + ". Use all, none or any of: "
-                        + names(EnumSet.allOf(GameType.class)) + ", e.g. /solsmod-rank edit " + r.id + " gamemodes survival creative"));
+                    c.getSource().sendFailure(Component.literal("No game mode called " + word + (add || remove ? ". Use all or any of: " : ". Use all, none or any of: ")
+                        + names(EnumSet.allOf(GameType.class)) + ", e.g. /solsmod-rank edit " + r.id + " gamemodes " + (add ? "add " : remove ? "remove " : "") + "survival creative"));
                     return 0;
                 }
                 if (m != null) {
@@ -1083,13 +1115,19 @@ public final class Ranks {
                 }
             }
             if (modes.isEmpty()) {
-                c.getSource().sendFailure(Component.literal("Use all, none or any of: " + names(EnumSet.allOf(GameType.class))));
+                c.getSource().sendFailure(Component.literal("Use all, none or any of: " + names(EnumSet.allOf(GameType.class))
+                    + ". To change just some, use add <modes> or remove <modes>."));
                 return 0;
             }
+            if (add) {
+                modes.addAll(r.activeModes());
+            } else if (remove) {
+                EnumSet<GameType> remaining = r.activeModes();
+                remaining.removeAll(modes);
+                modes = remaining;
+            }
         }
-        r.modes.clear();
-        r.modes.addAll(modes);
-        r.perms.add(Perm.GAMEMODE);
+        r.setModes(modes);
         return ok(c, modesText(r));
     }
 
