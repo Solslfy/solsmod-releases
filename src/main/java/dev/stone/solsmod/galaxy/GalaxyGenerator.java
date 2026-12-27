@@ -124,11 +124,12 @@ final class GalaxyGenerator extends ChunkGenerator {
         Heightmap surface = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE_WG);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         PlanetShape shape = p == null ? null : p.shape();
+        boolean rubble = p != null && p.rubble(cp.x(), cp.z());
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
                 for (int y = LOW; y <= HIGH; y++) {
                     BlockState s = p == null ? station(relX + x, y, relZ + z) : shape.at(relX + x, y, relZ + z);
-                    if (s != null && p != null && p.destroyed) {
+                    if (s != null && rubble) {
                         s = PlanetShape.debris(p.seed, relX + x, y, relZ + z);
                     }
                     if (s != null) {
@@ -137,7 +138,7 @@ final class GalaxyGenerator extends ChunkGenerator {
                         surface.update(x, y, z, s);
                         if (s.hasBlockEntity()) {
                             // the furnace and chest in the starter house; "DUMMY" is vanilla's own word for an empty one
-                            CompoundTag t = shape == null || p.destroyed ? null : shape.inside(new BlockPos(relX + x, y - Planet.CENTER_Y, relZ + z));
+                            CompoundTag t = shape == null || rubble ? null : shape.inside(new BlockPos(relX + x, y - Planet.CENTER_Y, relZ + z));
                             if (t == null) {
                                 t = new CompoundTag();
                                 t.putString("id", "DUMMY");

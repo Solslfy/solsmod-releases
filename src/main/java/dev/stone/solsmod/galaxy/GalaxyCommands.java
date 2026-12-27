@@ -47,6 +47,7 @@ public final class GalaxyCommands {
             .then(Commands.literal("helper").then(Commands.argument("player", StringArgumentType.word())
                 .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
                 .executes(c -> here(c, (p, g, civ) -> helper(p, g, civ, find(p, g, StringArgumentType.getString(c, "player")))))))
+            .then(Commands.literal("salvage").executes(c -> here(c, GalaxyCommands::salvage)))
             .then(Commands.literal("friends").executes(c -> here(c, GalaxyCommands::friends)))
             .then(Commands.literal("friend").then(Commands.argument("player", StringArgumentType.word())
                 .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
@@ -108,6 +109,13 @@ public final class GalaxyCommands {
             return 0;
         }
         return what.run(p, g, civ);
+    }
+
+    /** What they collected without a ship to keep it in: with a Planet Cracker of before they were ships, or one that's gone. */
+    private static int salvage(ServerPlayer p, Galaxy g, Civ civ) {
+        java.util.function.Supplier<List<Haul>> mine = () -> g.hauls.stream().filter(h -> h.ship < 0 && h.owner.equals(civ.id)).toList();
+        HoldMenu.open(p, g, mine, () -> Galaxy.of(p.level()) == g ? null : "You left the galaxy");
+        return 1;
     }
 
     private static int friends(ServerPlayer p, Galaxy g, Civ civ) {

@@ -78,6 +78,9 @@ public final class Galaxy {
     final SolarSystem space;
     /** Of every ship that went to another world: how often it did. A copy with fewer trips is from before a crash. */
     private final Map<String, Integer> trips = new java.util.HashMap<>();
+    /** What was collected from the planets that were destroyed. */
+    final List<Haul> hauls = new ArrayList<>();
+    private int nextHaul = 1;
     /** Who broke or hurt something on someone else's planet, and until when (server ticks) every turret shoots at them for it. */
     final Map<UUID, Integer> hostile = new java.util.HashMap<>();
     private static final int ANGRY = 20 * 60 * 5;
@@ -203,6 +206,13 @@ public final class Galaxy {
             for (long cell : t.getLongArray("spoiled").orElse(new long[0])) {
                 this.spoiled.add(cell);
             }
+            this.nextHaul = t.getIntOr("next_haul", 1);
+            for (var e : t.getListOrEmpty("hauls")) {
+                Haul h = e instanceof CompoundTag tag ? Haul.load(tag, this.server.registryAccess()) : null;
+                if (h != null) {
+                    this.hauls.add(h);
+                }
+            }
             for (var e : t.getListOrEmpty("invasions")) {
                 Invasion i = e instanceof CompoundTag tag ? Invasion.load(this, tag) : null;
                 if (i != null) {
@@ -216,6 +226,7 @@ public final class Galaxy {
             this.cells.clear();
             this.civs.clear();
             this.invasions.clear();
+            this.hauls.clear();
             try {
                 Files.move(f, f.resolveSibling(FILE + ".broken"), StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException ignored) {
@@ -247,6 +258,10 @@ public final class Galaxy {
         CompoundTag went = new CompoundTag();
         this.trips.forEach(went::putInt);
         t.put("trips", went);
+        t.putInt("next_haul", this.nextHaul);
+        ListTag hauls = new ListTag();
+        this.hauls.forEach(h -> hauls.add(h.save(this.server.registryAccess())));
+        t.put("hauls", hauls);
         Path f = this.file();
         Path part = f.resolveSibling(FILE + ".part");
         try {
@@ -872,6 +887,11 @@ public final class Galaxy {
 
     /** Blows the planet up with everyone and everything on it. */
     void destroy(Planet planet, UUID by, String byName) {
+        this.destroy(planet, by, byName, -1);
+    }
+
+    /** `ship` is the Planet Cracker that did it, whose hold gets what's left of worth, or -1. */
+    void destroy(Planet planet, UUID by, String byName, int ship) {
         ServerLevel level = this.level();
         List<ServerPlayer> there = this.playersOn(planet).stream().filter(p -> !p.isCreative() && !p.isSpectator() && p.isAlive()).toList();
         String loser = this.ownerName(planet);
@@ -879,14 +899,23 @@ public final class Galaxy {
         planet.destroyed = true;
         planet.blown = 0;
         planet.blownSaved = 0;
-        this.changed();
-        this.save(true);
+        planet.counted = 0;
+        Haul haul = null;
+        if (by != null) { // (nobody collects anything when no one did it)
+            haul = new Haul(this.nextHaul++, by, ship, planet.id, planet.name);
+            this.hauls.add(haul);
+        }
         this.announce(byName + " destroyed " + planet.name + ", the planet of " + loser + "!", ChatFormatting.DARK_RED);
         for (Rig rig : Rig.all()) {
             if (rig.root.level() == level && rig.position().distanceTo(planet.center()) <= planet.skyRadius()) {
+                if (haul != null && rig.invasion == null) {
+                    haul.addRig(rig.state().getStringOr("ship", ""), Salvage.packed(rig.type, rig.state()), level.registryAccess());
+                }
                 rig.blowUp();
             }
         }
+        this.changed();
+        this.save(true);
         for (ServerPlayer p : there) {
             p.stopRiding();
             p.kill(level);
@@ -1250,19 +1279,56 @@ public final class Galaxy {
         }
     }
 
-    /** Clears one more chunk of a planet that was destroyed, down to the rubble that stays. */
+    /** What's collected from this planet, or null when it isn't (any more). */
+    Haul haulOf(Planet planet) {
+        return this.hauls.stream().filter(h -> h.planet == planet.id).findFirst().orElse(null);
+    }
+
+    /** A ship or machine turned up that was on this planet when it was blown up. */
+    void wreckedWith(Planet planet, RigType type, CompoundTag state) {
+        Haul haul = this.haulOf(planet);
+        if (haul != null && haul.addRig(state.getStringOr("ship", ""), Salvage.packed(type, state), this.level().registryAccess())) {
+            this.changed();
+            this.save(true);
+        }
+    }
+
+    /** Clears one more chunk of a planet that was destroyed, down to the rubble that stays, after collecting what's of worth in it. */
     private void blowUpMore(Planet planet) {
         ServerLevel level = this.level();
-        int around = (planet.skyRadius() + 15) / 16;
+        int around = planet.blownAround();
         int wide = around * 2 + 1;
+        Haul haul = this.haulOf(planet);
         if (planet.blown >= wide * wide) {
             planet.blown = Integer.MAX_VALUE;
+            planet.counted = Integer.MAX_VALUE;
             this.changed();
+            if (haul != null) {
+                haul.done = true;
+                this.save(true);
+                this.collected(planet, haul);
+            }
             return;
         }
         int cx = (planet.x() >> 4) - around + planet.blown % wide;
         int cz = (planet.z() >> 4) - around + planet.blown / wide;
+        if (haul != null && planet.blown >= planet.counted) {
+            if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
+                // its machines, chest minecarts and what lies around: they load a moment later than the blocks
+                for (int ahead = 0; ahead < 4; ahead++) {
+                    int next = Math.min(planet.blown + ahead, wide * wide - 1);
+                    level.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, new ChunkPos((planet.x() >> 4) - around + next % wide, (planet.z() >> 4) - around + next / wide), 0);
+                }
+                return;
+            }
+        }
         LevelChunk chunk = level.getChunk(cx, cz);
+        if (planet.blown >= planet.counted) {
+            if (haul != null) {
+                Salvage.collect(level, planet, chunk, haul);
+            }
+            planet.counted = planet.blown + 1;
+        }
         LevelChunkSection[] sections = chunk.getSections();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int i = 0; i < sections.length; i++) {
@@ -1290,6 +1356,18 @@ public final class Galaxy {
         }
         planet.blown++;
         this.changed();
+        if (haul != null) {
+            this.save(true); // in the same tick, so before this chunk can be saved: after a crash it's blown up again, but never counted again
+        }
+    }
+
+    /** All of it is collected: tells whoever destroyed it where it is. */
+    private void collected(Planet planet, Haul haul) {
+        ServerPlayer p = this.server.getPlayerList().getPlayer(haul.owner);
+        int boxes = haul.boxes().size();
+        if (p != null && boxes > 0) {
+            say(p, "Everything of worth from " + planet.name + " is collected: " + boxes + (boxes == 1 ? " box" : " boxes") + ". Take " + (boxes == 1 ? "it" : "them") + " out with /galaxy salvage", ChatFormatting.GOLD);
+        }
     }
 
     // ------------------------------------------------------------------ every tick

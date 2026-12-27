@@ -53,11 +53,13 @@ final class Planet {
     String name;
     /** Null = nobody's (destroyed, or it was given up). */
     UUID owner;
-    boolean destroyed;
+    volatile boolean destroyed;
     /** How many of a destroyed planet's chunks have been blown up so far (it goes on after a restart). */
-    int blown = Integer.MAX_VALUE;
+    volatile int blown = Integer.MAX_VALUE;
     /** The same, but only counting what the world has saved too: after a crash the rest is blown up again. */
     int blownSaved = Integer.MAX_VALUE;
+    /** How many of those chunks were gone through for what's of worth in them (`Haul`). On the disk before the chunk itself is blown up there: after a crash nothing counts twice, and nothing is lost. */
+    int counted = Integer.MAX_VALUE;
     /** Its owner gave up: how far making it like new again is, in chunks (each comes by twice), and the same counting only what the world has saved. */
     int reset = Integer.MAX_VALUE;
     int resetSaved = Integer.MAX_VALUE;
@@ -108,6 +110,20 @@ final class Planet {
 
     boolean resetting() {
         return this.reset != Integer.MAX_VALUE;
+    }
+
+    /** How many chunks around its middle are cleared away when it's destroyed. */
+    int blownAround() {
+        return (this.skyRadius() + 15) / 16;
+    }
+
+    /** It's destroyed, and only rubble is left in this chunk. Until its turn has come a chunk is still made whole: what's in it counts too. */
+    boolean rubble(int chunkX, int chunkZ) {
+        int around = this.blownAround();
+        int x = chunkX - (this.x() >> 4) + around;
+        int z = chunkZ - (this.z() >> 4) + around;
+        int wide = around * 2 + 1;
+        return this.destroyed && (x < 0 || z < 0 || x >= wide || z >= wide || z * wide + x < this.blown);
     }
 
     int x() {
@@ -208,6 +224,7 @@ final class Planet {
         }
         t.putBoolean("destroyed", this.destroyed);
         t.putInt("blown", this.blownSaved);
+        t.putInt("counted", this.counted);
         t.putInt("reset", this.resetSaved);
         return t;
     }
@@ -227,6 +244,7 @@ final class Planet {
         p.destroyed = t.getBooleanOr("destroyed", false);
         p.blown = t.getIntOr("blown", Integer.MAX_VALUE);
         p.blownSaved = p.blown;
+        p.counted = t.getIntOr("counted", Integer.MAX_VALUE); // saved without it: blown up by an older Solsmod, which kept nothing
         p.reset = t.getIntOr("reset", Integer.MAX_VALUE);
         p.resetSaved = p.reset;
         return p;

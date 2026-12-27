@@ -223,6 +223,9 @@ final class Rig {
         }
         if (g != null && (on != null && on.destroyed || g.shipStored(rig.ship) || g.outdated(rig.ship, rig.trips) || twin != null)) {
             // its planet was blown up while it wasn't loaded, or it's an old copy from before a crash
+            if (on != null && on.destroyed && !g.shipStored(rig.ship)) {
+                g.wreckedWith(on, type, t);
+            }
             List.copyOf(root.getPassengers()).forEach(e -> {
                 if (!(e instanceof ServerPlayer)) {
                     e.discard();
@@ -910,7 +913,7 @@ final class Rig {
 
     private static final Set<net.minecraft.world.level.block.Block> ORES = new HashSet<>();
 
-    private static boolean isOre(BlockState s) {
+    static boolean isOre(BlockState s) {
         if (ORES.isEmpty()) {
             net.minecraft.core.registries.BuiltInRegistries.BLOCK.forEach(b -> {
                 if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).getPath().endsWith("_ore")) {
