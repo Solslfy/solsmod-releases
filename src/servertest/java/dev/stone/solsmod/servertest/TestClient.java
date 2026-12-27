@@ -207,6 +207,12 @@ public final class TestClient {
     private final List<Vec3> sounds = new CopyOnWriteArrayList<>();
     private final List<Vec3> particles = new CopyOnWriteArrayList<>();
     private final Set<BlockPos> opened = ConcurrentHashMap.newKeySet();
+    private volatile String dimension = "";
+    private int ownId = -1;
+    private final Map<Integer, List<Integer>> passengers = new HashMap<>();
+    private final List<String> overlays = new CopyOnWriteArrayList<>();
+    /** How many packets of each kind they were sent, and how many bytes the ones about entities have. */
+    public final Map<String, Integer> packets = new ConcurrentHashMap<>();
 
     public TestClient(MinecraftServer server, String name, boolean takesPack) {
         this.server = server;
@@ -585,6 +591,36 @@ public final class TestClient {
         this.conn.send(new ServerboundAttackPacket(entity));
     }
 
+    /** The world they're in, like "solsmod:sub_x_end". */
+    public String dimension() {
+        return this.dimension;
+    }
+
+    /** The entity they sit in or on, or -1. */
+    public synchronized int vehicle() {
+        return this.passengers.entrySet().stream().filter(e -> e.getValue().contains(this.ownId)).map(Map.Entry::getKey).findFirst().orElse(-1);
+    }
+
+    /** What rides on them, on their screen: a planet in the sky, for one. */
+    public synchronized List<Integer> ridingOnMe() {
+        return List.copyOf(this.passengers.getOrDefault(this.ownId, List.of()));
+    }
+
+    /** A block display by its number, or null. */
+    public synchronized BlockDisplay blockDisplay(int id) {
+        return this.blockDisplays.get(id);
+    }
+
+    /** What a text display says, or null. */
+    public synchronized String displayText(int id) {
+        return this.displayTexts.get(id);
+    }
+
+    /** The short messages over the hotbar, oldest first. */
+    public List<String> overlays() {
+        return this.overlays;
+    }
+
     /** The menu the server opened last, or 0 when it has been closed. */
     public int menu() {
         return this.menu;
@@ -733,6 +769,7 @@ public final class TestClient {
     }
 
     private synchronized void onGame(Packet<?> packet) {
+        this.packets.merge(packet.getClass().getSimpleName(), 1, Integer::sum);
         if (packet instanceof ClientboundLevelParticlesPacket l) {
             this.particles.add(new Vec3(l.getX(), l.getY(), l.getZ()));
         }
@@ -761,12 +798,16 @@ public final class TestClient {
             case ClientboundGameEventPacket e when e.getEvent() == ClientboundGameEventPacket.CHANGE_GAME_MODE ->
                 this.creative = GameType.byId((int)e.getParam()) == GameType.CREATIVE;
             case ClientboundLoginPacket l -> {
+                this.ownId = l.playerId();
+                this.dimension = l.commonPlayerSpawnInfo().dimension().identifier().toString();
                 this.creative = l.commonPlayerSpawnInfo().gameType() == GameType.CREATIVE;
                 this.conn.send(new ServerboundPlayerLoadedPacket());
                 this.inGame = true;
             }
             case ClientboundRespawnPacket r -> {
                 this.creative = r.commonPlayerSpawnInfo().gameType() == GameType.CREATIVE;
+                this.dimension = r.commonPlayerSpawnInfo().dimension().identifier().toString();
+                this.passengers.clear();
                 // the real client makes a new player here: empty, with the first slot selected
                 Arrays.fill(this.hotbar, ItemStack.EMPTY);
                 this.slot = 0;
@@ -790,6 +831,9 @@ public final class TestClient {
                 this.waitingForSlot = false;
             }
             case ClientboundSystemChatPacket m when !m.overlay() -> this.chat.add(m.content());
+            case ClientboundSystemChatPacket m -> this.overlays.add(m.content().getString());
+            case net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket m -> this.overlays.add(m.text().getString());
+            case net.minecraft.network.protocol.game.ClientboundSetPassengersPacket m -> this.passengers.put(m.getVehicle(), java.util.Arrays.stream(m.getPassengers()).boxed().toList());
             case ClientboundPlayerChatPacket m -> this.chat.add(m.unsignedContent() != null ? m.unsignedContent() : Component.literal(m.body().content()));
             case ClientboundCommandsPacket c -> this.commands = commandNames(c);
             case ClientboundDisguisedChatPacket m -> this.chat.add(m.message());
@@ -903,6 +947,7 @@ public final class TestClient {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);
                 this.entities.remove(id);
+                this.passengers.remove(id);
                 this.flags.remove(id);
                 this.blockDisplays.remove(id);
                 this.itemDisplays.remove(id);
