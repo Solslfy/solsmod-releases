@@ -49,10 +49,36 @@ enum Land {
     CHERRIES("cherry grove", Biomes.CHERRY_GROVE, "grass_block", "grass_block", "dirt", 3, 3, 7, 40, Cave.BARE,
         kinds(Growth.CHERRY), "pink_petals", "pink_petals", "short_grass"),
     SHROOMS("mushroom land", Biomes.MUSHROOM_FIELDS, "mycelium", "mycelium", "dirt", 1, 4, 7, 10, Cave.SHROOMS,
-        kinds(Growth.RED_SHROOM, Growth.BROWN_SHROOM), "red_mushroom", "brown_mushroom");
+        kinds(Growth.RED_SHROOM, Growth.BROWN_SHROOM), "red_mushroom", "brown_mushroom"),
+
+    // the lands of the aliens' planets (People), each in its own colours (data/solsmod/worldgen/biome)
+    SPORE_VALE("glowcap vale", alien("spore_world"), "grass_block", "warped_nylium", "dirt", 0, 3, 7, 46, Cave.SHROOMS,
+        kinds(Growth.GLOWCAP, Growth.SMALL_GLOWCAP, Growth.SMALL_GLOWCAP, Growth.SPORE_TREE), "short_grass", "short_grass", "warped_roots", "nether_sprouts", "warped_fungus", "fern"),
+    SPORE_PEAKS("fungal mountains", alien("spore_world"), "warped_nylium", "mycelium", "stone", 6, 22, 5, 20, Cave.SHROOMS,
+        kinds(Growth.SMALL_GLOWCAP, Growth.SPORE_TREE), "warped_roots", "nether_sprouts", "warped_fungus"),
+    SPORE_WOODS("glowcap woods", alien("spore_world"), "warped_nylium", "moss_block", "dirt", 1, 4, 15, 40, Cave.LUSH,
+        kinds(Growth.GLOWCAP, Growth.GLOWCAP, Growth.SMALL_GLOWCAP, Growth.SPORE_TREE), "warped_roots", "warped_roots", "nether_sprouts", "warped_fungus", "fern"),
+    SPORE_MARSH("spore marsh", alien("spore_world"), "grass_block", "mud", "dirt", -3, 1, 6, 50, Cave.LUSH,
+        kinds(Growth.SPORE_TREE, Growth.SMALL_GLOWCAP, Growth.BROWN_SHROOM), "short_grass", "tall_grass", "firefly_bush", "warped_roots", "fern"),
+    CRYSTAL_MEADOW("crystal meadows", alien("crystal_world"), "grass_block", "grass_block", "dirt", 0, 3, 5, 48, Cave.CRYSTAL,
+        kinds(Growth.PRISM_TREE, Growth.PRISM_TREE, Growth.CRYSTAL), "short_grass", "short_grass", "allium", "pink_petals", "tall_grass", "azure_bluet"),
+    CRYSTAL_PEAKS("crystal mountains", alien("crystal_world"), "calcite", "grass_block", "calcite", 6, 26, 6, 8, Cave.CRYSTAL,
+        kinds(Growth.CRYSTAL, Growth.CRYSTAL, Growth.PRISM_TREE), "short_grass", "allium"),
+    CRYSTAL_GROVE("prism grove", alien("crystal_world"), "grass_block", "moss_block", "dirt", 2, 4, 13, 44, Cave.CRYSTAL,
+        kinds(Growth.PRISM_TREE, Growth.PRISM_TREE, Growth.CHERRY, Growth.CRYSTAL), "short_grass", "pink_petals", "pink_petals", "lilac", "allium"),
+    CRYSTAL_FIELDS("crystal fields", alien("crystal_world"), "calcite", "smooth_basalt", "calcite", -1, 3, 11, 0, Cave.CRYSTAL,
+        kinds(Growth.CRYSTAL)),
+    EMBER_PLAIN("ember plains", alien("ember_world"), "grass_block", "coarse_dirt", "terracotta", 0, 3, 6, 36, Cave.EMBER,
+        kinds(Growth.EMBER_TREE, Growth.EMBER_TREE, Growth.BASALT), "short_grass", "short_grass", "short_dry_grass", "tall_dry_grass", "torchflower"),
+    EMBER_PEAKS("cinder mountains", alien("ember_world"), "blackstone", "red_sand", "blackstone", 6, 24, 4, 5, Cave.EMBER,
+        kinds(Growth.BASALT, Growth.BASALT, Growth.EMBER_TREE), "short_dry_grass"),
+    EMBER_WOODS("flame woods", alien("ember_world"), "grass_block", "podzol", "dirt", 1, 4, 14, 38, Cave.EMBER,
+        kinds(Growth.EMBER_TREE, Growth.EMBER_TREE, Growth.EMBER_TREE, Growth.BASALT), "short_grass", "fern", "leaf_litter", "torchflower", "firefly_bush"),
+    EMBER_BADLANDS("ember badlands", alien("ember_world"), "red_sand", "orange_terracotta", "terracotta", 2, 10, 4, 6, Cave.EMBER,
+        kinds(Growth.HOODOO, Growth.CACTUS, Growth.BASALT), "dead_bush", "short_dry_grass");
 
     /** What its caves look like. */
-    enum Cave { BARE, LUSH, DRIPSTONE, FROZEN, SHROOMS }
+    enum Cave { BARE, LUSH, DRIPSTONE, FROZEN, SHROOMS, CRYSTAL, EMBER }
 
     final String title;
     final ResourceKey<Biome> biome;
@@ -86,6 +112,10 @@ enum Land {
         this.plants = plants;
     }
 
+    private static ResourceKey<Biome> alien(String name) {
+        return ResourceKey.create(net.minecraft.core.registries.Registries.BIOME, net.minecraft.resources.Identifier.fromNamespaceAndPath("solsmod", name));
+    }
+
     private static Growth[] kinds(Growth... all) {
         return all;
     }
@@ -96,7 +126,28 @@ enum Land {
     }
 
     boolean mountains() {
-        return this == PEAKS || this == CRAGS;
+        return this == PEAKS || this == CRAGS || this == SPORE_PEAKS || this == CRYSTAL_PEAKS || this == EMBER_PEAKS;
+    }
+
+    /** What its steep sides are made of, and what's in patches there. */
+    String cliff(boolean patch) {
+        return switch (this) {
+            case CRAGS -> patch ? "andesite" : "granite";
+            case SPORE_PEAKS -> patch ? "prismarine" : "dark_prismarine";
+            case CRYSTAL_PEAKS -> patch ? "amethyst_block" : "diorite";
+            case EMBER_PEAKS -> patch ? "magma_block" : "smooth_basalt";
+            default -> patch ? "andesite" : "stone";
+        };
+    }
+
+    /** Its lakes are muddy pools. */
+    boolean wet() {
+        return this == SWAMP || this == SPORE_MARSH;
+    }
+
+    /** Hills with steps, of clay in bands. */
+    boolean banded() {
+        return this == MESA || this == EMBER_BADLANDS;
     }
 
     boolean dry() {

@@ -221,12 +221,18 @@ abstract class HomeShape extends PlanetShape {
         }
     }
 
-    /** The starter things in the chest. */
-    private void fill(int f, PlanetType type) {
+    /** What's in the chest that stands here. */
+    final void chest(BlockPos at, Object... things) {
         CompoundTag chest = new CompoundTag();
         chest.putString("id", "minecraft:chest");
-        chest.put("Items", items("bread", 16, "apple", 8, "carrot", 6, "potato", 6, type.wood + "_sapling", 6, "bone_meal", 16, "torch", 32, "bucket", 1, "sand", 32, "leather", 8, "stone_sword", 1));
-        this.chests.put(new BlockPos(this.houseX + 2, f + 1, 2), chest);
+        chest.put("Items", items(things));
+        this.chests.put(at, chest);
+    }
+
+    /** The starter things in the chest. */
+    private void fill(int f, PlanetType type) {
+        this.chest(new BlockPos(this.houseX + 2, f + 1, 2),
+            "bread", 16, "apple", 8, "carrot", 6, "potato", 6, type.wood + "_sapling", 6, "bone_meal", 16, "torch", 32, "bucket", 1, "sand", 32, "leather", 8, "stone_sword", 1);
     }
 
     private void home(int x, int y, int z, BlockState s) {

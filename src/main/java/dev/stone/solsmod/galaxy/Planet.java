@@ -36,6 +36,8 @@ final class Planet {
     int house = 1;
     /** What land it has: 0 one kind everywhere, as before 1.100.0, 1 several (`LandShape`). Saved, so land that's there is never changed. */
     int land;
+    /** Whose planet it was made for, or null for one like the players': their land and their village (`Village`). Saved, and never changed. */
+    People aliens;
     /** How big it was before it was made bigger, and how many of its chunks have the new land so far (it goes on after a restart). */
     int from;
     int grown = Integer.MAX_VALUE;
@@ -169,7 +171,7 @@ final class Planet {
 
     /** The kinds of land it has, the one in the middle first, or nothing when it's all the same. */
     List<Land> lands() {
-        return this.land == 1 ? this.type.lands(this.seed) : List.of();
+        return this.land != 1 ? List.of() : this.aliens != null ? this.aliens.lands(this.seed).subList(0, 4) : this.type.lands(this.seed);
     }
 
     /** It was made bigger with an older Solsmod, and its new land isn't all there yet. */
@@ -193,6 +195,9 @@ final class Planet {
         t.putInt("old", this.old);
         t.putInt("house", this.house);
         t.putInt("land", this.land);
+        if (this.aliens != null) {
+            t.putString("aliens", this.aliens.name());
+        }
         t.putInt("from", this.from);
         t.putInt("grown", this.grownSaved);
         if (this.generator != null) {
@@ -214,6 +219,7 @@ final class Planet {
             PlanetType.byName(t.getStringOr("type", "")), radius, t.getIntOr("old", radius), t.getStringOr("name", "?")); // saved without "old": from before 1.92.0
         p.house = t.getIntOr("house", 0); // saved without it: the plain house is what's built there
         p.land = t.getIntOr("land", 0); // saved without it: one kind of land is what's there
+        p.aliens = People.byName(t.getStringOr("aliens", ""));
         p.from = t.getIntOr("from", radius);
         p.grown = t.getIntOr("grown", Integer.MAX_VALUE);
         p.grownSaved = p.grown;

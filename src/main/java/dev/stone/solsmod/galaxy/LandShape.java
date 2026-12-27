@@ -40,6 +40,8 @@ final class LandShape extends HomeShape {
     private record Stands(int x, int z, int apart) {
     }
 
+    /** On the planet of an alien people there's a village instead of the starter house. */
+    final Village village;
     private final int radius;
     private final int wide;
     private final List<Land> lands;
@@ -62,7 +64,8 @@ final class LandShape extends HomeShape {
     LandShape(Planet planet, int radius) {
         this.radius = radius;
         this.wide = radius * 2 + 1;
-        this.lands = planet.type.lands(planet.seed);
+        this.village = planet.aliens == null ? null : new Village(planet.aliens, planet.seed);
+        this.lands = planet.aliens == null ? planet.type.lands(planet.seed) : planet.aliens.lands(planet.seed);
         this.under = this.lands.stream().map(l -> PlanetType.block(l.under)).toArray(BlockState[]::new);
         this.tops = new short[this.wide * this.wide];
         this.where = new byte[this.wide * this.wide];
@@ -87,12 +90,19 @@ final class LandShape extends HomeShape {
         this.heights();
         this.water(random);
         this.surface();
+        if (this.village != null) {
+            this.village.pave(this);
+        }
         this.geodes(random);
         this.veins(random);
         this.grow(random);
         this.plants(random);
         this.cutVines();
-        this.cottage(planet.type);
+        if (this.village != null) {
+            this.village.build();
+        } else {
+            this.cottage(planet.type);
+        }
     }
 
     private int index(int x, int z) {
@@ -168,6 +178,15 @@ final class LandShape extends HomeShape {
                 raw[this.index(x, z)] = dome(Math.hypot(x, z)) + h / all;
             }
         }
+        if (this.village != null) {
+            this.village.settle((x, z) -> raw[this.index(x, z)]);
+            for (int x = -this.radius; x <= this.radius; x++) {
+                for (int z = -this.radius; z <= this.radius; z++) {
+                    this.tops[this.index(x, z)] = (short) Math.round(this.village.level(x, z, raw[this.index(x, z)]));
+                }
+            }
+            return;
+        }
         this.houseY = (int) Math.round(raw[this.index(this.houseX - 6, 0)]);
         for (int x = -this.radius; x <= this.radius; x++) {
             for (int z = -this.radius; z <= this.radius; z++) {
@@ -181,12 +200,12 @@ final class LandShape extends HomeShape {
     private double relief(Land land, int x, int z) {
         double small = this.hills.getValue(x / 11.0, z / 11.0);
         return land.rise + switch (land) {
-            case PEAKS, CRAGS -> {
+            case PEAKS, CRAGS, SPORE_PEAKS, CRYSTAL_PEAKS, EMBER_PEAKS -> {
                 double ridge = 1 - Math.abs(this.hills.getValue(x / 30.0, z / 30.0));
                 double rim = Math.clamp((this.radius - Math.hypot(x, z)) / 14, 0.35, 1.0);
                 yield (ridge * ridge * land.hills - 4 + small * 2.5) * rim;
             }
-            case MESA -> {
+            case MESA, EMBER_BADLANDS -> {
                 double n = this.hills.getValue(x / 26.0, z / 26.0);
                 yield (Math.clamp((n + 0.15) * 7, 0.0, 1.0) + Math.clamp((n - 0.3) * 7, 0.0, 1.0)) * land.hills / 2 + small * 0.6;
             }
@@ -199,10 +218,14 @@ final class LandShape extends HomeShape {
 
     /** A lake close to where people start, one somewhere else, and the pools of the swamp and the oasis. */
     private void water(RandomSource random) {
-        this.lake(random, 9 + random.nextInt(2), 28, 46, false, null);
+        if (this.village != null) {
+            this.lake(random, 7 + random.nextInt(3), 30, this.radius, true, null);
+        } else {
+            this.lake(random, 9 + random.nextInt(2), 28, 46, false, null);
+        }
         this.lake(random, 7 + random.nextInt(3), 40, this.radius, true, null);
         for (Land land : this.lands) {
-            for (int i = 0; i < (land == Land.SWAMP ? 5 : land == Land.OASIS ? 1 : 0); i++) {
+            for (int i = 0; i < (land == Land.SWAMP ? 5 : land == Land.SPORE_MARSH ? 3 : land == Land.OASIS ? 1 : 0); i++) {
                 this.lake(random, land == Land.OASIS ? 7 : 3 + random.nextInt(3), 0, this.radius, true, land);
             }
         }
@@ -216,12 +239,12 @@ final class LandShape extends HomeShape {
             int z = (int) Math.round(Math.sin(angle) * d);
             int room = r + SHORE + 3;
             // not where people land, not at the house and its path, not off the planet, not into another lake
-            if (d + room > this.radius || d < room || Math.max(Math.abs(x - this.houseX), Math.abs(z)) < room + 6
+            if (d + room > this.radius || d < room || (this.village != null ? this.village.keeps(x, z, r + SHORE) : Math.max(Math.abs(x - this.houseX), Math.abs(z)) < room + 6)
                 || this.lakes.stream().anyMatch(l -> Math.hypot(x - l.x, z - l.z) < l.r + r + SHORE + 2)) {
                 continue;
             }
             Land land = this.land(x, z);
-            if (only != null ? land != only : tries < 200 && (land.mountains() || land.snowy() || land == Land.MESA)) {
+            if (only != null ? land != only : tries < 200 && (land.mountains() || land.snowy() || land.banded())) {
                 continue;
             }
             this.dig(new Lake(x, z, r), random);
@@ -255,17 +278,17 @@ final class LandShape extends HomeShape {
                     double t = out / SHORE;
                     this.tops[i] = (short) Math.round(Mth.lerp(t * t * (3 - 2 * t), water, this.tops[i]));
                     if (out < 1.7) {
-                        this.skin[i] = land == Land.SWAMP || land == Land.JUNGLE ? null : PlanetType.block(land.snowy() ? "gravel" : "sand");
+                        this.skin[i] = land.wet() || land == Land.JUNGLE ? null : PlanetType.block(this.village != null ? this.village.people.beach : land.snowy() ? "gravel" : "sand");
                     }
                 } else {
                     int depth = 1 + (int) Math.round(Math.min(1, -out / 6) * (lake.r > 6 ? 4 : 1));
                     this.tops[i] = (short) (water - depth);
-                    this.skin[i] = PlanetType.block(random.nextInt(4) == 0 ? "clay" : land == Land.SWAMP ? "mud" : land.snowy() ? "gravel" : "sand");
+                    this.skin[i] = PlanetType.block(random.nextInt(4) == 0 ? "clay" : land.wet() ? "mud" : land.snowy() ? "gravel" : "sand");
                     for (int y = 0; y < depth; y++) {
                         boolean weed = y == depth - 1 && depth > 1 && random.nextInt(5) == 0 && !land.snowy();
                         this.put(x, water - y, z, (y == 0 && land.snowy() ? Blocks.ICE : weed ? Blocks.SEAGRASS : Blocks.WATER).defaultBlockState());
                     }
-                    if ((land == Land.SWAMP || land == Land.JUNGLE || land == Land.OASIS) && random.nextInt(9) == 0) {
+                    if ((land.wet() || land == Land.JUNGLE || land == Land.OASIS) && random.nextInt(9) == 0) {
                         this.put(x, water + 1, z, Blocks.LILY_PAD.defaultBlockState());
                     }
                 }
@@ -315,7 +338,7 @@ final class LandShape extends HomeShape {
                 if (land.mountains()) {
                     int steep = this.steep(x, z);
                     if (steep > 2 || steep == 2 && patch > -0.2) {
-                        id = patch > 0.3 ? "andesite" : land == Land.CRAGS ? "granite" : "stone";
+                        id = land.cliff(patch > 0.3);
                     } else if (land == Land.PEAKS && this.tops[i] > 37 + patch * 3) {
                         id = "snow_block";
                     }
@@ -327,7 +350,12 @@ final class LandShape extends HomeShape {
 
     private boolean soil(int x, int z) {
         BlockState s = this.skin[this.index(x, z)];
-        return s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.PODZOL) || s.is(Blocks.MYCELIUM) || s.is(Blocks.COARSE_DIRT) || s.is(Blocks.MOSS_BLOCK);
+        return s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.PODZOL) || s.is(Blocks.MYCELIUM) || s.is(Blocks.COARSE_DIRT) || s.is(Blocks.MOSS_BLOCK) || s.is(Blocks.WARPED_NYLIUM);
+    }
+
+    /** The top of the ground here from now on. */
+    void pave(int x, int z, BlockState s) {
+        this.skin[this.index(x, z)] = s;
     }
 
     private boolean sandy(int x, int z) {
@@ -402,7 +430,7 @@ final class LandShape extends HomeShape {
     // ------------------------------------------------------------------ what grows there
 
     private boolean atHouse(int x, int z, int around) {
-        return Math.max(Math.abs(x - this.houseX), Math.abs(z)) <= around;
+        return this.village != null ? x * x + z * z <= Village.WIDE * Village.WIDE : Math.max(Math.abs(x - this.houseX), Math.abs(z)) <= around;
     }
 
     /** Trees, boulders and the like. */
@@ -416,7 +444,8 @@ final class LandShape extends HomeShape {
             Land land = this.land(x, z);
             Growth kind = land.kinds[random.nextInt(land.kinds.length)];
             if (random.nextInt(most) >= land.trees || Math.hypot(x, z) + kind.wide > this.radius - 1 || Math.hypot(x, z) < 6 + kind.wide
-                || this.atHouse(x, z, 8 + kind.wide) || z >= -kind.wide - 1 && z <= kind.wide + 1 && x > 0 && x < this.houseX || !this.fits(kind, x, z)
+                || (this.village != null ? this.village.keeps(x, z, 1 + kind.wide)
+                    : this.atHouse(x, z, 8 + kind.wide) || z >= -kind.wide - 1 && z <= kind.wide + 1 && x > 0 && x < this.houseX) || !this.fits(kind, x, z)
                 || stands.stream().anyMatch(s -> Math.hypot(s.x - x, s.z - z) < (s.apart + kind.apart) / 2.0)) {
                 continue;
             }
@@ -495,7 +524,7 @@ final class LandShape extends HomeShape {
                 }
                 return true;
             }
-            case BOULDER, MOSSY_BOULDER, ICE_SPIKE, HOODOO:
+            case BOULDER, MOSSY_BOULDER, ICE_SPIKE, HOODOO, CRYSTAL, BASALT:
                 return this.steep(x, z) <= 2;
             default:
                 return this.steep(x, z) <= 2 && (this.soil(x, z) || this.sandy(x, z) || this.skin[this.index(x, z)].is(Blocks.MUD));
@@ -533,7 +562,7 @@ final class LandShape extends HomeShape {
                 Land land = this.land(x, z);
                 int y = this.topOf(x, z) + 1;
                 // the starter house's path comes here later and only clears the bottom block: nothing tall may grow
-                boolean path = z == 0 && x >= this.houseX - 10 && x <= this.houseX - 6;
+                boolean path = this.village != null ? this.village.keeps(x, z, 0) : z == 0 && x >= this.houseX - 10 && x <= this.houseX - 6;
                 if (path || this.extras.containsKey(BlockPos.asLong(x, y, z)) || this.besideCactus(x, y, z)) {
                     continue;
                 }
@@ -547,7 +576,7 @@ final class LandShape extends HomeShape {
                     }
                     continue;
                 }
-                if (random.nextInt(100) >= land.green || Math.hypot(x, z) < 3 || this.atHouse(x, z, 5)) {
+                if (random.nextInt(100) >= land.green || Math.hypot(x, z) < 3 || this.village == null && this.atHouse(x, z, 5)) {
                     continue;
                 }
                 // flowers of one kind stand together
@@ -565,6 +594,10 @@ final class LandShape extends HomeShape {
         BlockState on = this.skin[this.index(x, z)];
         if (shade ? !on.is(Blocks.PODZOL) && !on.is(Blocks.MYCELIUM) : !this.soil(x, z) && !(dry && (this.sandy(x, z) || on.is(Blocks.TERRACOTTA)))) {
             return;
+        }
+        boolean nether = id.startsWith("warped_") || id.equals("nether_sprouts");
+        if (on.is(Blocks.WARPED_NYLIUM) && !nether) {
+            return; // only their own plants stay there
         }
         if (id.equals("melon") && random.nextInt(6) > 0) {
             return;
@@ -658,7 +691,7 @@ final class LandShape extends HomeShape {
         Land land = this.lands.get(this.where[i]);
         if (depth <= 3) {
             // the bottom of a lake and a beach go one deeper, then it's rock that holds them
-            return land == Land.MESA ? Growth.band(y) : depth == 1 && land == Land.DUNES ? this.skin[i] : this.under[this.where[i]];
+            return land.banded() ? Growth.band(y) : depth == 1 && land == Land.DUNES ? this.skin[i] : this.under[this.where[i]];
         }
         if (this.hollow(x, y, z, i, top, bottom)) {
             return this.dressed(land.cave, x, y, z, i, top, bottom);
@@ -673,7 +706,7 @@ final class LandShape extends HomeShape {
                 return s;
             }
         }
-        if (land == Land.MESA && depth <= 14) {
+        if (land.banded() && depth <= 14) {
             return Growth.band(y);
         }
         if (depth > DEEP) {
@@ -728,6 +761,7 @@ final class LandShape extends HomeShape {
             case LUSH -> floor ? this.mossy(x, y - 1, z) ? roll < 14 ? Blocks.MOSS_CARPET.defaultBlockState() : roll < 22 ? Blocks.SHORT_GRASS.defaultBlockState() : roll < 25 ? Blocks.AZALEA.defaultBlockState() : null : null
                 : roll < 9 ? Blocks.CAVE_VINES.defaultBlockState().setValue(BlockStateProperties.BERRIES, true).setValue(BlockStateProperties.AGE_25, 25) : null;
             case DRIPSTONE -> roll < 13 ? Blocks.POINTED_DRIPSTONE.defaultBlockState().setValue(BlockStateProperties.VERTICAL_DIRECTION, floor ? Direction.UP : Direction.DOWN) : null;
+            case CRYSTAL -> floor && this.mossy(x, y - 1, z) && roll < 12 ? Blocks.AMETHYST_CLUSTER.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.UP) : null;
             case SHROOMS -> floor && this.mossy(x, y - 1, z) && roll < 16 ? (roll < 8 ? Blocks.RED_MUSHROOM : Blocks.BROWN_MUSHROOM).defaultBlockState() : null;
             default -> null;
         };
@@ -742,10 +776,15 @@ final class LandShape extends HomeShape {
                 case DRIPSTONE -> soft ? Blocks.DRIPSTONE_BLOCK.defaultBlockState() : null;
                 case FROZEN -> soft ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.SNOW_BLOCK.defaultBlockState();
                 case SHROOMS -> soft ? Blocks.MYCELIUM.defaultBlockState() : null;
+                case CRYSTAL -> soft ? Blocks.CALCITE.defaultBlockState() : null;
+                case EMBER -> soft ? (roll(x, y, z) < 8 ? Blocks.MAGMA_BLOCK : Blocks.BLACKSTONE).defaultBlockState() : null;
                 default -> null;
             };
         }
-        if (cave == Land.Cave.SHROOMS && roll(x, y, z) < 5 && this.open(x, y - 1, z, i, top, bottom)) {
+        if (cave == Land.Cave.CRYSTAL && roll(x, y, z) < 25 && this.open(x, y - 1, z, i, top, bottom)) {
+            return (roll(x, y, z) < 3 ? Blocks.SEA_LANTERN : Blocks.AMETHYST_BLOCK).defaultBlockState();
+        }
+        if ((cave == Land.Cave.SHROOMS || cave == Land.Cave.EMBER) && roll(x, y, z) < 5 && this.open(x, y - 1, z, i, top, bottom)) {
             return Blocks.SHROOMLIGHT.defaultBlockState();
         }
         return cave == Land.Cave.FROZEN && this.mossy(x, y, z) && this.open(x, y - 1, z, i, top, bottom) ? Blocks.PACKED_ICE.defaultBlockState() : null;
