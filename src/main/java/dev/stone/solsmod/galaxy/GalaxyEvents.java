@@ -85,6 +85,7 @@ public final class GalaxyEvents {
             List<ServerPlayer> all = s.getPlayerList().getPlayers();
             all.stream().filter(p -> Rig.under(p) != null && Rig.under(p).pilot() != p).forEach(Galaxy::leaving);
             all.forEach(Galaxy::leaving);
+            Galaxy.all().forEach(g -> g.space.closing());
             Rig.storeAll();
             Galaxy.closeAll();
         });

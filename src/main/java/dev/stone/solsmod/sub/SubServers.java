@@ -414,9 +414,9 @@ public final class SubServers {
             default -> vanilla.overworld();
         };
         sub.over = open(sub, sub.name, "", BuiltinDimensionTypes.OVERWORLD, over, sub.seed);
-        boolean galaxy = sub.type.equals("galaxy"); // all of it is in one world: the other two stay empty
+        boolean galaxy = sub.type.equals("galaxy"); // its planets are in one world, the space around them is in its end, and its nether stays empty
         sub.nether = open(sub, sub.name, "_nether", BuiltinDimensionTypes.NETHER, galaxy ? new VoidChunkGenerator(server) : vanilla.get(LevelStem.NETHER).orElseThrow().generator(), sub.seed);
-        sub.end = open(sub, sub.name, "_end", BuiltinDimensionTypes.END, galaxy ? new VoidChunkGenerator(server) : vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
+        sub.end = open(sub, sub.name, "_end", galaxy ? Galaxy.SPACE_TYPE : BuiltinDimensionTypes.END, galaxy ? new VoidChunkGenerator(server, Galaxy.SPACE_BIOME) : vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
         spawnFlags(sub);
     }
 

@@ -943,6 +943,8 @@ public final class TestClient {
                 }
             });
             case ClientboundCustomPayloadPacket p when p.payload() instanceof SpawnMap.Tile t -> this.mapTiles.put(SpawnMap.pack(t.x0(), t.z0()), t.colors());
+            case net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket s when this.blockDisplays.containsKey(s.id()) ->
+                this.blockDisplays.computeIfPresent(s.id(), (id, d) -> new BlockDisplay(s.values().position(), d.block, d.move, d.scale, d.viewRange, d.turn));
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);

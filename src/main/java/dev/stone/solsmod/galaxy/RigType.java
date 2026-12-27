@@ -55,6 +55,16 @@ enum RigType {
         return this == TANK || this.flies;
     }
 
+    /** By the id of its gear, or null. */
+    static RigType byId(String id) {
+        for (RigType t : values()) {
+            if (t.gear.id().equals(id)) {
+                return t;
+            }
+        }
+        return null;
+    }
+
     static RigType of(Gear gear) {
         for (RigType t : values()) {
             if (t.gear == gear) {
