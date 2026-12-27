@@ -62,6 +62,17 @@ final class Arms {
         return exploding;
     }
 
+    /** Runs one of our own explosions that isn't one of the game's. */
+    static void whileExploding(Runnable what) {
+        boolean was = exploding;
+        exploding = true;
+        try {
+            what.run();
+        } finally {
+            exploding = was;
+        }
+    }
+
     /** Is this spot inside a new planet's shield, which this shooter can't hurt anything in? */
     private static boolean shielded(ServerLevel level, Entity by, Vec3 at) {
         Galaxy g = Galaxy.of(level);
@@ -402,11 +413,12 @@ final class Arms {
             galaxy.attacked(p, at);
         }
         LivingEntity who = by instanceof LivingEntity l ? l : null;
+        boolean was = exploding;
         exploding = true;
         try {
             level.explode(who, level.damageSources().explosion(who, who), null, at.x, at.y, at.z, power, false, breaks ? Level.ExplosionInteraction.TNT : Level.ExplosionInteraction.NONE);
         } finally {
-            exploding = false;
+            exploding = was;
         }
         double reach = power * 2;
         for (Rig rig : Rig.all()) {

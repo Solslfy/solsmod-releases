@@ -185,6 +185,13 @@ final class NuclearModels {
         return m;
     }
 
+    /** The missile that just left its pad. */
+    static List<Models.Part> rising() {
+        List<Models.Part> m = new ArrayList<>();
+        rocket(m, 0.42, true);
+        return m;
+    }
+
     private NuclearModels() {
     }
 }
