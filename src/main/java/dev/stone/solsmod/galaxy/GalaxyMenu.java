@@ -28,7 +28,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.ResolvableProfile;
 
-/** /galaxy: your civilization at the top, the ages below it, then what the workshop builds in the age you clicked (the one you're in at first). And the map, your visitors, and every planet for ops. */
+/** /galaxy: your civilization and the ways to the kits (`Kit`), visitors and map at the top, the ages below it, then what the workshop builds in the age you clicked (the one you're in at first). And the map, your visitors, and every planet for ops. */
 final class GalaxyMenu extends ChestMenu {
     enum Page {
         MAIN("Your civilization"), MAP("Galaxy map: click to set course"), VISITORS("Visitors: click to let them in"), MOD("Moderator: click to go there");
@@ -41,6 +41,7 @@ final class GalaxyMenu extends ChestMenu {
     }
 
     static final int MOD = 0;
+    static final int KITS = 2;
     private static final int CIV = 4;
     static final int VISITORS = 6;
     static final int MAP = 8;
@@ -126,6 +127,10 @@ final class GalaxyMenu extends ChestMenu {
         this.box.setItem(VISITORS, named(new ItemStack(Items.PLAYER_HEAD), "Visitors", ChatFormatting.GOLD, List.of(
             Gear.line(c.open ? "Everyone can visit your planets." : c.friends.isEmpty() ? "Nobody can visit your planets yet." : c.friends.size() + (c.friends.size() == 1 ? " player" : " players") + " can visit your planets.", ChatFormatting.GRAY),
             Gear.line("Click to choose who can", ChatFormatting.YELLOW)), false));
+        long ready = java.util.Arrays.stream(Kit.values()).filter(k -> k.owns(c) && k.left(c) == 0 && (this.player.isCreative() || k.age.ordinal() <= c.age.ordinal())).count();
+        this.box.setItem(KITS, named(new ItemStack(Items.CHEST), "Kits", ChatFormatting.GOLD, List.of(
+            Gear.line("Bought once with diamonds, then yours again and again.", ChatFormatting.GRAY),
+            Gear.line(ready > 0 ? ready + (ready == 1 ? " is" : " are") + " ready to take. Click to open" : "Click to open", ChatFormatting.YELLOW)), ready > 0));
         if (Galaxy.op(this.player)) {
             this.box.setItem(MOD, named(new ItemStack(Items.ENDER_EYE), "Moderator", ChatFormatting.LIGHT_PURPLE, List.of(
                 Gear.line("Go to any planet. Shields and turrets let ops through.", ChatFormatting.GRAY), Gear.line("Click to open (only ops see this)", ChatFormatting.YELLOW)), false));
@@ -346,6 +351,10 @@ final class GalaxyMenu extends ChestMenu {
         if (slot >= 0 && slot < 54 && (input == ContainerInput.PICKUP || input == ContainerInput.QUICK_MOVE)) {
             if (slot == CLOSE) {
                 this.player.closeContainer();
+                return;
+            }
+            if (this.show == Page.MAIN && slot == KITS) {
+                Kit.open(this.player, this.galaxy);
                 return;
             }
             if (this.show == Page.MAIN) {
