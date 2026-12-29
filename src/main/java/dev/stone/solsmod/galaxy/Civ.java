@@ -34,6 +34,8 @@ final class Civ {
     boolean open;
     /** The planet their ship points them to, or -1. */
     int course = -1;
+    /** They've been in space: from then on the workshop builds them ships that go anywhere. */
+    boolean program;
     /** The ship they were flying when they left (its type, fuel and health), or null. */
     CompoundTag flying;
     /** The Planet Cracker or wreck they're in (`Vessel.id`), or -1: after a restart they may stay there. */
@@ -68,6 +70,7 @@ final class Civ {
         t.putInt("course", this.course);
         t.putInt("aboard", this.aboard);
         t.putInt("seek", this.seek);
+        t.putBoolean("program", this.program);
         t.put("friends", list(this.friends));
         t.put("helpers", list(this.helpers));
         t.putBoolean("open", this.open);
@@ -93,6 +96,7 @@ final class Civ {
         c.course = t.getIntOr("course", -1);
         c.aboard = t.getIntOr("aboard", -1);
         c.seek = t.getIntOr("seek", -1);
+        c.program = t.getBooleanOr("program", c.age.ordinal() >= Age.SPACE.ordinal()); // before there was a way to space, that age was all it took
         read(t.getListOrEmpty("friends"), c.friends);
         read(t.getListOrEmpty("helpers"), c.helpers);
         c.open = t.getBooleanOr("open", false);

@@ -73,6 +73,13 @@ public final class Galaxy {
     private final Set<Long> spoiled = new HashSet<>();
     private volatile boolean spoiledUnsaved;
     private final Map<UUID, Civ> civs = new LinkedHashMap<>();
+    /** Ships that drifted off with nobody in them. */
+    final Hangar hangar = new Hangar(this);
+    /** How its space looks: black with stars, and no day or night. */
+    public static final net.minecraft.resources.ResourceKey<net.minecraft.world.level.dimension.DimensionType> SPACE_TYPE =
+        net.minecraft.resources.ResourceKey.create(Registries.DIMENSION_TYPE, net.minecraft.resources.Identifier.fromNamespaceAndPath("solsmod", "space"));
+    public static final net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome> SPACE_BIOME = GalaxyGenerator.SPACE;
+
     final List<Invasion> invasions = new ArrayList<>();
     /** The sun, and where every planet is around it. */
     final SolarSystem space;
@@ -228,6 +235,10 @@ public final class Galaxy {
                     this.invasions.add(i);
                 }
             }
+            this.hangar.load(t);
+            if (!t.contains("space_clock")) { // from when people flew between the planets right here
+                this.hangar.findOld(f.resolveSibling("entities"));
+            }
         } catch (IOException | RuntimeException e) {
             // the unreadable file is kept: starting without it is better than a server that can't start
             SolsMod.LOGGER.error("Couldn't read the galaxy of sub server {}. It's kept as {}.broken; restore a backup with /solsmod-backup restore", this.name, f, e);
@@ -265,6 +276,7 @@ public final class Galaxy {
         this.invasions.forEach(i -> attacks.add(i.save()));
         t.put("invasions", attacks);
         this.space.save(t);
+        this.hangar.save(t);
         CompoundTag went = new CompoundTag();
         this.trips.forEach(went::putInt);
         t.put("trips", went);
@@ -336,7 +348,7 @@ public final class Galaxy {
     }
 
     /** A new planet in the free square closest to the station. */
-    private synchronized Planet create() {
+    synchronized Planet create() {
         for (int ring = 1; ; ring++) {
             for (int x = -ring; x <= ring; x++) {
                 for (int z = -ring; z <= ring; z++) {
@@ -353,6 +365,13 @@ public final class Galaxy {
                 }
             }
         }
+    }
+
+    /** Takes a planet away that nobody has seen yet, as if it was never there (for the tests). */
+    synchronized void unmake(Planet p) {
+        this.planets.remove(p.id);
+        this.cells.remove(Planet.cellKey(p.cellX, p.cellZ));
+        this.changed();
     }
 
     List<Planet> ownedBy(UUID who) {
@@ -632,6 +651,7 @@ public final class Galaxy {
             wipe(p); // (what a friend gave them while they waited is theirs)
         }
         c.age = Age.BASIC;
+        c.program = false;
         Planet planet = this.settle(p, c);
         p.inventoryMenu.sendAllDataToRemote();
         title(p, "Start over", gaveUp ? planet.name + " is like new again" : "Your planet is gone. Rebuild on a new one", gaveUp ? ChatFormatting.GREEN : ChatFormatting.RED);
@@ -741,6 +761,7 @@ public final class Galaxy {
         if (rig != null && rig.pilot() == p && rig.players().size() == 1) {
             c.flying = rig.stored();
             g.trips.put(rig.ship(), rig.trips());
+            g.space.remember(p, c.flying);
             p.stopRiding();
             rig.remove();
             g.changed();
@@ -763,13 +784,11 @@ public final class Galaxy {
         }
         if (c.flying != null) {
             CompoundTag was = c.flying;
-            Gear gear = null;
-            for (Gear each : Gear.values()) {
-                gear = each.id().equals(was.getStringOr("type", "")) ? each : gear;
-            }
-            RigType type = RigType.of(gear);
+            RigType type = RigType.byId(was.getStringOr("type", ""));
             if (type != null) {
+                g.space.backTo(p, was);
                 Rig rig = Rig.place(p.level(), type, p.position().add(0, 0.2, 0), p.getYRot(), p.getUUID(), was);
+                rig.hold();
                 rig.outOfTheRock();
                 p.startRiding(rig.root, true, false);
                 // First their own file, which has the ship they sit in, then ours without it. A crash in between leaves both,
@@ -1496,15 +1515,23 @@ public final class Galaxy {
             }
             return;
         }
+        if (now % 20 == 0 && here != null && here.id == c.home) {
+            this.hangar.giveBack(p, here);
+        }
         // a planet pulls whoever falls off its edge back on
         if (!p.isPassenger() && !p.isCreative() && !p.isSpectator()) {
             Planet above = this.cellPlanet(at.x, at.z);
-            if (above != null && above.under(at) && at.y < Planet.CENTER_Y - above.radius * 0.8 - FALL) {
+            if (above != null && fallsOff(above, at)) {
                 SubServers.teleportTo(p, this.level(), this.standOn(above), p.getYRot(), 0.0F);
                 p.hurtServer(this.level(), p.damageSources().fall(), Math.clamp(p.getHealth() - 1.0F, 0.0F, 6.0F));
                 p.sendOverlayMessage(Component.literal(above.name + "'s gravity pulled you back").withStyle(ChatFormatting.YELLOW));
             }
         }
+    }
+
+    /** Is this so far under the planet that it's only falling? */
+    static boolean fallsOff(Planet planet, Vec3 at) {
+        return planet.under(at) && at.y < Planet.CENTER_Y - planet.radius * 0.8 - FALL;
     }
 
     /** Nobody gets through a new planet's shield, or onto one that's being reset. */

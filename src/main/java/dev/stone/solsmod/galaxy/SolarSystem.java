@@ -1,6 +1,7 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.sub.SubServers;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -11,10 +12,14 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -32,6 +37,8 @@ final class SolarSystem {
     private long clock;
     private final Map<Integer, Orbit> orbits = new HashMap<>();
     private final Orbit station;
+    /** What each player in space sees of all this. */
+    private final Map<UUID, SkyView> views = new HashMap<>();
     /** How many ticks someone has been out here without a ship. */
     private final Map<UUID, Integer> floating = new HashMap<>();
     /** How many of those they can take. */
@@ -140,13 +147,18 @@ final class SolarSystem {
         out = out.lengthSqr() < 0.01 ? new Vec3(0, 1, 0) : out.normalize();
         Vec3 ball = from == null ? this.station() : this.at(from);
         double size = from == null ? STATION_RADIUS : this.radius(from);
-        rig.travel(this.level(), ball.add(out.scale(size + 9 + rig.type.half)), out.scale(Math.max(0.5, Math.min(1.2, rig.velocity.length()))), rig.root.getYRot(), rig.root.getXRot());
+        rig.travel(this.level(), ball.add(out.scale(size + 9 + rig.type.half)), out.scale(0.5), rig.root.getYRot(), rig.root.getXRot());
         this.arrive(rig, "Space", from == null ? "The station is behind you" : from.name + " is behind you");
+        SpaceProgram.reached(this.galaxy, rig);
     }
 
     /** From space into that planet's sky, with everyone in it. */
     void land(Rig rig, Planet to) {
-        this.enter(rig, to.center(), to.skyRadius(), this.at(to));
+        if (rig.type == RigType.EXPLORER) {
+            SpaceProgram.comeBack(this.galaxy, rig, to);
+        } else {
+            this.enter(rig, to.center(), to.skyRadius(), this.at(to));
+        }
         this.arrive(rig, to.name, to.owner == null ? "Nobody's planet" : this.galaxy.ownerName(to) + "'s planet");
     }
 
@@ -181,6 +193,10 @@ final class SolarSystem {
         }
         if (this.galaxy.closed(to)) {
             return to.name + " is being reset: " + this.galaxy.ownerName(to) + " starts over";
+        }
+        String goesBack = SpaceProgram.refuse(this.galaxy, rig, to);
+        if (goesBack != null) {
+            return goesBack;
         }
         for (ServerPlayer p : rig.players()) {
             if (this.galaxy.shielded(to) && !this.galaxy.mayVisit(to, p)) {
@@ -218,30 +234,205 @@ final class SolarSystem {
 
     void tick() {
         this.clock++;
+        this.look(this.galaxy.server.getTickCount());
+    }
+
+    private static final net.minecraft.resources.Identifier WEIGHTLESS = net.minecraft.resources.Identifier.fromNamespaceAndPath("solsmod", "in_space");
+
+    /** Nothing falls out here (and the game doesn't kick anyone for floating). Not saved, so it can't stay on someone. */
+    private static void weightless(ServerPlayer p, boolean on) {
+        AttributeInstance gravity = p.getAttribute(Attributes.GRAVITY);
+        if (gravity != null && on != gravity.hasModifier(WEIGHTLESS)) {
+            if (on) {
+                gravity.addTransientModifier(new AttributeModifier(WEIGHTLESS, -1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+            } else {
+                gravity.removeModifier(WEIGHTLESS);
+            }
+        }
+    }
+
+    /** What every player who's in a galaxy's worlds, or just left them, sees and feels of its space. */
+    void look(int now) {
+        ServerLevel level = this.level();
+        this.views.entrySet().removeIf(e -> {
+            ServerPlayer p = this.galaxy.server.getPlayerList().getPlayer(e.getKey());
+            if (p != null && p.level() != level) {
+                weightless(p, false);
+            }
+            return p == null || p.level() != level;
+        });
+        for (ServerPlayer p : level.players()) {
+            SkyView view = this.views.get(p.getUUID());
+            if (view == null) {
+                this.views.put(p.getUUID(), view = new SkyView());
+                // the game's own sun and moon hide when it rains, and here it never does
+                p.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, 1.0F));
+            }
+            view.show(p, this.around(p, now), now);
+        }
+    }
+
+    SkyView view(ServerPlayer p) {
+        return this.views.get(p.getUUID());
+    }
+
+    /** Everything there is to see from where they are, the closest first. */
+    private List<SkyView.Thing> around(ServerPlayer p, int now) {
+        Vec3 eye = p.getEyePosition();
+        Civ c = this.galaxy.civ(p.getUUID());
+        List<SkyView.Thing> all = new ArrayList<>();
+        all.add(new SkyView.Thing("sun", BallLook.SUN, Orbit.SUN.subtract(eye), SUN_RADIUS, Orbit.SUN, "", ChatFormatting.GOLD, this.clock * 0.0005F));
+        Vec3 deck = this.station();
+        all.add(new SkyView.Thing("station", BallLook.STATION, deck.subtract(eye), STATION_RADIUS, deck, "The station", ChatFormatting.WHITE, 0));
+        for (Planet planet : this.galaxy.planets()) {
+            Vec3 at = this.at(planet);
+            boolean mine = p.getUUID().equals(planet.owner);
+            boolean course = c != null && c.course == planet.id;
+            boolean shielded = !planet.destroyed && this.galaxy.shielded(planet);
+            all.add(new SkyView.Thing(planet.id + (planet.destroyed ? "x" : shielded ? "s" : planet.generator != null ? "g" : ""), BallLook.of(planet, shielded), at.subtract(eye), this.radius(planet), at,
+                planet.destroyed ? "What's left of " + planet.name : planet.name, course ? ChatFormatting.YELLOW : mine ? ChatFormatting.GREEN : planet.destroyed ? ChatFormatting.DARK_GRAY : ChatFormatting.WHITE,
+                (float) ((this.clock * (0.0008 + planet.id % 5 * 0.0002)) % (Math.PI * 2))));
+        }
+        all.sort(java.util.Comparator.comparingDouble(t -> t.way().lengthSqr()));
+        return all;
     }
 
     /** Someone who's out here. On foot that goes well for a moment only. */
     void tick(ServerPlayer p, Civ c) {
         boolean walks = !p.isPassenger() && !p.isCreative() && !p.isSpectator() && p.isAlive();
+        weightless(p, walks);
         if (!walks) {
             this.floating.remove(p.getUUID());
             return;
         }
         int left = FLOAT - this.floating.merge(p.getUUID(), 1, Integer::sum);
+        if (p.position().distanceTo(Orbit.SUN) < HOT && left % 10 == 0) {
+            p.igniteForTicks(40);
+            p.hurtServer(p.level(), p.damageSources().inFire(), 3);
+        }
         if (left <= 0) {
             this.floating.remove(p.getUUID());
+            p.invulnerableTime = 0;
+            p.hurtServer(p.level(), p.damageSources().freeze(), Math.clamp(p.getHealth() - 1.0F, 0.0F, 8.0F)); // (before: nothing hurts who's changing worlds)
+            p.clearFire();
             this.galaxy.toHome(p, c);
-            p.hurtServer(p.level(), p.damageSources().freeze(), Math.clamp(p.getHealth() - 1.0F, 0.0F, 8.0F));
             Galaxy.say(p, "You can't live in space without a ship. You were brought home just in time", ChatFormatting.RED);
         } else if (left % 20 == 0) {
             p.sendOverlayMessage(Component.literal("You're floating in space! Right-click a ship to get in: " + left / 20 + "s").withStyle(ChatFormatting.RED));
         }
     }
 
+    /** Someone leaves the galaxy in their ship: out here, next to which planet that was. */
+    void remember(ServerPlayer p, CompoundTag flying) {
+        Planet near = p.level() == this.level() ? this.near(p.position(), 60) : null;
+        if (near != null) {
+            Vec3 off = p.position().subtract(this.at(near));
+            flying.putInt("near", near.id);
+            flying.putDouble("dx", off.x);
+            flying.putDouble("dy", off.y);
+            flying.putDouble("dz", off.z);
+        }
+    }
+
+    /** They're back: the planet they were next to has moved on, so they are next to it again. Never in a planet or the sun. */
+    void backTo(ServerPlayer p, CompoundTag flying) {
+        if (p.level() != this.level()) {
+            return;
+        }
+        Vec3 at = p.position();
+        Planet near = this.galaxy.planet(flying.getIntOr("near", -1));
+        if (near != null && !near.destroyed) {
+            at = this.at(near).add(flying.getDoubleOr("dx", 0), flying.getDoubleOr("dy", 0), flying.getDoubleOr("dz", 0));
+        }
+        Planet in = this.near(at, 12);
+        if (in != null) {
+            at = away(at, this.at(in), this.radius(in) + 16);
+        }
+        if (at.distanceTo(Orbit.SUN) < WARM) {
+            at = away(at, Orbit.SUN, WARM + 5);
+        }
+        if (at.distanceToSqr(p.position()) > 0.1) {
+            SubServers.teleportTo(p, this.level(), at, p.getYRot(), p.getXRot());
+        }
+    }
+
+    private static Vec3 away(Vec3 at, Vec3 from, double least) {
+        Vec3 out = at.subtract(from);
+        return from.add((out.lengthSqr() < 0.01 ? new Vec3(0, 1, 0) : out.normalize()).scale(least));
+    }
+
+    /** The server stops: ships with nobody in them are taken in, so they're at home after it. */
+    void closing() {
+        for (Rig rig : Rig.all()) {
+            if (rig.root.level() == this.level() && rig.players().isEmpty()) {
+                this.galaxy.hangar.take(rig);
+            }
+        }
+    }
+
+    /** How close to the sun's middle someone is told to turn around. */
+    static final double WARM = HOT + 18;
+    /** How long a ship drifts around with nobody in it or near it. */
+    private static final int ALONE = 600;
+    private static final double TOP = 246;
+    private static final double BOTTOM = 10;
+
+    /** The end of the known world: a good way past the last planet's orbit. */
+    private double edge() {
+        return this.galaxy.planets().stream().mapToDouble(p -> this.orbit(p).distance()).max().orElse(Orbit.FIRST) + 150;
+    }
+
+    /** Nobody in it: it waits a moment for someone to get back in, then it's taken in. False when it's gone. */
+    private boolean empty(Rig rig) {
+        this.galaxy.hangar.adrift(rig);
+        boolean someone = this.level().players().stream().anyMatch(p -> !p.isSpectator() && p.distanceToSqr(rig.position()) < 64 * 64);
+        rig.alone = someone ? 0 : rig.alone + 1;
+        if (rig.alone >= ALONE) {
+            this.galaxy.hangar.take(rig);
+            return false;
+        }
+        return true;
+    }
+
+    /** Too close to the sun: first a warning, then its hull melts. False when it did. */
+    private boolean burns(Rig rig, double far) {
+        int now = this.galaxy.server.getTickCount();
+        if (now % 20 == 0 && !rig.players().isEmpty()) {
+            rig.note(far < HOT ? "Your ship is melting! Fly away from the sun" : "It's getting hot: don't fly closer to the sun");
+            this.level().playSound(null, rig.root.getX(), rig.root.getY(), rig.root.getZ(), far < HOT ? SoundEvents.FIRE_EXTINGUISH : SoundEvents.NOTE_BLOCK_BIT.value(), SoundSource.PLAYERS, 1.0F, far < HOT ? 0.8F : 1.6F);
+        }
+        if (far < HOT) {
+            Vec3 at = rig.middle();
+            this.level().sendParticles(ParticleTypes.FLAME, true, false, at.x, at.y, at.z, 8, rig.type.half * 0.6, rig.height() * 0.4, rig.type.half * 0.6, 0.03);
+            if (now % 10 == 0) {
+                rig.hurt(3 + (float) ((HOT - far) / (HOT - SUN_RADIUS) * 9), null);
+                return !rig.root.isRemoved();
+            }
+        }
+        return true;
+    }
+
     /** What a ship meets out here: a planet or the station it can fly into. False when it's in another world now. */
     boolean tick(Rig rig) {
         Vec3 at = rig.middle();
         List<ServerPlayer> crew = rig.players();
+        if (crew.isEmpty()) {
+            if (!this.empty(rig)) {
+                return false;
+            }
+        } else {
+            rig.alone = 0;
+            this.galaxy.hangar.forget(rig);
+        }
+        double sun = at.distanceTo(Orbit.SUN);
+        if (sun < WARM && !this.burns(rig, sun)) {
+            return false;
+        }
+        if (rig.type == RigType.EXPLORER) {
+            SpaceProgram.leash(this.galaxy, rig);
+        } else if (!SpaceProgram.tickWarp(this.galaxy, rig)) {
+            return false;
+        }
         Planet near = this.near(at, 60);
         if (near != null && rig.holds() <= 0) {
             // close to a planet everything goes along with it
@@ -259,14 +450,24 @@ final class SolarSystem {
         }
         Vec3 deck = this.station();
         if (rig.holds() <= 0 && deck.distanceTo(at) < STATION_RADIUS + rig.type.half + 1) {
-            if (!crew.isEmpty()) {
+            if (!crew.isEmpty() && rig.type != RigType.EXPLORER) {
                 this.dock(rig);
                 return false;
             }
-            this.push(rig, deck, STATION_RADIUS, "");
+            this.push(rig, deck, STATION_RADIUS, crew.isEmpty() ? "" : "This rocket can't dock here: it only goes back to its planet");
         }
-        if (at.distanceTo(Orbit.SUN) < SUN_RADIUS + rig.type.half + 2) {
+        if (sun < SUN_RADIUS + rig.type.half + 2) {
             this.push(rig, Orbit.SUN, SUN_RADIUS + 2, "");
+        }
+        double edge = this.edge();
+        double out = at.horizontalDistance();
+        if (out > edge || at.y > TOP || at.y < BOTTOM) {
+            double in = Math.min(1, edge / Math.max(1, out));
+            rig.moveTo(new Vec3(at.x * in, Math.clamp(at.y, BOTTOM, TOP) - rig.height() / 2, at.z * in));
+            rig.velocity = rig.velocity.scale(0.5);
+            if (!crew.isEmpty()) {
+                rig.note(out > edge ? "There's nothing further out: turn around" : "The planets are all " + (at.y > TOP ? "below" : "above") + " you");
+            }
         }
         return true;
     }
@@ -275,10 +476,12 @@ final class SolarSystem {
     private void push(Rig rig, Vec3 ball, double size, String why) {
         Vec3 out = rig.middle().subtract(ball);
         out = out.lengthSqr() < 0.01 ? new Vec3(0, 1, 0) : out.normalize();
-        rig.moveTo(ball.add(out.scale(size + rig.type.half + 4)).subtract(0, rig.type.height / 2, 0));
+        rig.moveTo(ball.add(out.scale(size + rig.type.half + 4)).subtract(0, rig.height() / 2, 0));
         rig.velocity = out.scale(0.8);
+        if (!why.isEmpty()) {
+            rig.note(why);
+        }
         for (ServerPlayer p : why.isEmpty() ? List.<ServerPlayer>of() : rig.players()) {
-            p.sendOverlayMessage(Component.literal(why).withStyle(ChatFormatting.AQUA));
             p.level().playSound(null, p.blockPosition(), SoundEvents.BEACON_POWER_SELECT, SoundSource.PLAYERS, 1.0F, 1.6F);
         }
     }

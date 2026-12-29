@@ -85,6 +85,12 @@ final class Rig {
     private int trips;
     /** Ticks it still waits in the world it just came to: its players' games are loading that. */
     private int hold;
+    private String note = "";
+    private int noted;
+    /** Ticks it has been in space with nobody in it or near it. */
+    int alone;
+    /** What only some have, saved with it: better engines, and how far the Explorer Rocket's flight is. */
+    CompoundTag more = new CompoundTag();
     List<BlockPos> ores;
     long nextScan;
 
@@ -136,15 +142,24 @@ final class Rig {
 
     /** The middle of its ground side. */
     Vec3 position() {
-        return this.root.position().subtract(0, this.type.lift, 0);
+        return this.root.position().subtract(0, this.lift(), 0);
     }
 
     Vec3 middle() {
-        return this.position().add(0, this.type.height / 2, 0);
+        return this.position().add(0, this.height() / 2, 0);
+    }
+
+    /** How high the pilot sits above the ground side, and how high it is: the Explorer Rocket gets shorter on the way. */
+    private double lift() {
+        return SpaceProgram.capsule(this) ? SpaceProgram.LIFT : this.type.lift;
+    }
+
+    double height() {
+        return SpaceProgram.capsule(this) ? SpaceProgram.HEIGHT : this.type.height;
     }
 
     AABB bounds(Vec3 ground) {
-        return new AABB(ground.x - this.type.half, ground.y, ground.z - this.type.half, ground.x + this.type.half, ground.y + this.type.height, ground.z + this.type.half);
+        return new AABB(ground.x - this.type.half, ground.y, ground.z - this.type.half, ground.x + this.type.half, ground.y + this.height(), ground.z + this.type.half);
     }
 
     ServerLevel level() {
@@ -153,17 +168,17 @@ final class Rig {
 
     // ------------------------------------------------------------------ making and loading them
 
-    private static Display.ItemDisplay root(ServerLevel level, RigType type, Vec3 at, float yaw) {
+    private static Display.ItemDisplay root(ServerLevel level, double lift, Vec3 at, float yaw) {
         Display.ItemDisplay root = EntityTypes.ITEM_DISPLAY.create(level, EntitySpawnReason.COMMAND);
         root.addTag(TAG);
-        root.snapTo(at.x, at.y + type.lift, at.z, yaw, 0.0F);
+        root.snapTo(at.x, at.y + lift, at.z, yaw, 0.0F);
         root.setPosRotInterpolationDuration(GLIDE);
         return root;
     }
 
     /** Puts a new one with its ground side at `at`. `state` is a packed-up one's health and fuel, or null. */
     static Rig place(ServerLevel level, RigType type, Vec3 at, float yaw, UUID owner, CompoundTag state) {
-        Display.ItemDisplay root = root(level, type, at, yaw);
+        Display.ItemDisplay root = root(level, type.lift, at, yaw);
         Rig rig = new Rig(root, type);
         rig.owner = owner;
         rig.aim = yaw;
@@ -172,7 +187,9 @@ final class Rig {
             rig.fuel = Math.clamp(state.getFloatOr("fuel", 100.0F), 0.0F, 100.0F);
             rig.ship = state.getStringOr("ship", rig.ship);
             rig.trips = state.getIntOr("trips", 0);
+            rig.more = state.getCompoundOrEmpty("more").copy();
         }
+        rig.moveTo(at);
         rig.store();
         RIGS.put(root.getUUID(), rig);
         level.addFreshEntity(root);
@@ -197,11 +214,7 @@ final class Rig {
         }
         CustomData data = root.get(DataComponents.CUSTOM_DATA);
         CompoundTag t = data == null ? new CompoundTag() : data.copyTag();
-        Gear gear = null;
-        for (Gear g : Gear.values()) {
-            gear = g.id().equals(t.getStringOr("type", "")) ? g : gear;
-        }
-        RigType type = RigType.of(gear);
+        RigType type = RigType.byId(t.getStringOr("type", ""));
         if (type == null) {
             root.discard();
             return;
@@ -211,8 +224,9 @@ final class Rig {
         rig.health = Math.clamp(t.getFloatOr("hp", type.health), 1.0F, type.health);
         rig.fuel = Math.clamp(t.getFloatOr("fuel", 100.0F), 0.0F, 100.0F);
         rig.aim = root.getYRot();
-        rig.ship = t.getStringOr("ship", rig.ship);
+        rig.ship = t.getStringOr("ship", root.getUUID().toString());
         rig.trips = t.getIntOr("trips", 0);
+        rig.more = t.getCompoundOrEmpty("more").copy();
         Galaxy g = Galaxy.around(root.level());
         rig.on = t.getIntOr("on", -1);
         Planet on = g == null ? null : g.planet(rig.on);
@@ -260,6 +274,10 @@ final class Rig {
         BY_PART.remove(e.getUUID());
         Rig rig = RIGS.remove(e.getUUID());
         if (rig != null) {
+            Galaxy space = SolarSystem.of(e.level());
+            if (space != null) {
+                space.hangar.unloaded(rig);
+            }
             rig.store();
             // not right now: the game is going through this chunk's entities, and taking some out would crash it
             rig.level().getServer().schedule(new net.minecraft.server.TickTask(0, rig::clearLooks));
@@ -284,7 +302,8 @@ final class Rig {
         LIVE_TEMP.add(e.getUUID());
     }
 
-    private void build() {
+    /** Makes what's seen of it again. */
+    void build() {
         this.clearLooks();
         ServerLevel level = this.level();
         for (Entity e : List.copyOf(this.root.getPassengers())) {
@@ -292,7 +311,7 @@ final class Rig {
                 e.discard();
             }
         }
-        for (Models.Part p : this.type.model) {
+        for (Models.Part p : this.type == RigType.EXPLORER ? SpaceProgram.look(this) : this.type.model) {
             Display.BlockDisplay d = Models.display(level, p, this.type.lift, 4.0F);
             d.snapTo(this.root.getX(), this.root.getY(), this.root.getZ(), this.root.getYRot(), this.root.getXRot());
             d.setPosRotInterpolationDuration(GLIDE);
@@ -347,6 +366,9 @@ final class Rig {
         t.putFloat("fuel", this.fuel);
         t.putString("ship", this.ship);
         t.putInt("trips", this.trips);
+        if (!this.more.isEmpty()) {
+            t.put("more", this.more.copy());
+        }
         return t;
     }
 
@@ -389,6 +411,10 @@ final class Rig {
     }
 
     void remove() {
+        Galaxy space = SolarSystem.of(this.root.level());
+        if (space != null) {
+            space.hangar.forget(this);
+        }
         this.guard(false);
         this.clearLooks();
         RIGS.remove(this.root.getUUID());
@@ -396,8 +422,25 @@ final class Rig {
         this.root.discard();
     }
 
+    /** Something about it changed that's saved with it. */
+    void changed() {
+        this.stateChanged = true;
+    }
+
     int holds() {
         return this.hold;
+    }
+
+    /** It just came to this world: for a moment it only drifts on, nothing touches it and it lands nowhere. */
+    void hold() {
+        this.hold = HOLD;
+    }
+
+    /** What its pilot should know right now, instead of the fuel and speed. */
+    void note(String text) {
+        this.note = text;
+        this.noted = 50;
+        this.players().forEach(p -> p.sendOverlayMessage(Component.literal(text).withStyle(ChatFormatting.RED)));
     }
 
     /**
@@ -418,9 +461,9 @@ final class Rig {
         RIGS.remove(this.root.getUUID());
         this.root.discard();
         for (ServerPlayer p : crew) {
-            SubServers.teleportTo(p, to, ground.add(0, this.type.lift, 0), yaw, pitch);
+            SubServers.teleportTo(p, to, ground.add(0, this.lift(), 0), yaw, pitch);
         }
-        this.root = root(to, this.type, ground, yaw);
+        this.root = root(to, this.lift(), ground, yaw);
         this.root.setXRot(pitch);
         this.aim = yaw;
         this.velocity = speed;
@@ -447,7 +490,7 @@ final class Rig {
     }
 
     void moveTo(Vec3 ground) {
-        this.root.setPos(ground.x, ground.y + this.type.lift, ground.z);
+        this.root.setPos(ground.x, ground.y + this.lift(), ground.z);
         this.follow();
     }
 
@@ -546,6 +589,15 @@ final class Rig {
             p.sendOverlayMessage(Component.literal(this.type.gear.title + ": " + Math.round(this.health) + "/" + Math.round(this.type.health)).withStyle(ChatFormatting.GREEN));
             return InteractionResult.SUCCESS;
         }
+        Gear gear = Gear.of(held);
+        if (gear == Gear.ION_DRIVE || gear == Gear.WARP_DRIVE) {
+            SpaceProgram.install(p, this, held, mine);
+            return InteractionResult.SUCCESS;
+        }
+        if (gear == Gear.EXPLORER && this.type == RigType.PAD && Galaxy.of(this.root.level()) != null) {
+            SpaceProgram.put(p, held, this.position());
+            return InteractionResult.SUCCESS;
+        }
         if (this.type == RigType.REFINERY) {
             this.refine(p, held);
             return InteractionResult.SUCCESS;
@@ -613,7 +665,7 @@ final class Rig {
             p.startRiding(this.root, true, false);
             this.owner = p.getUUID();
             this.stateChanged = true;
-            Galaxy.say(p, this.type.flies
+            Galaxy.say(p, this.type == RigType.EXPLORER ? "Press Space to start the countdown. Sneak to get out." : this.type.flies
                 ? "W flies where you look, S brakes, A and D slide, Space " + (this.type == RigType.DROPSHIP ? "drops bombs" : "fires") + ", Sprint boosts. Land and sneak to get out."
                 : "W and S drive, look to steer" + (this.type == RigType.TANK ? ", Space fires" : "") + ". Sneak to get out.", ChatFormatting.GRAY);
             return;
@@ -644,15 +696,16 @@ final class Rig {
     /** Sneaking mustn't throw anyone out into space: a flying ship only lets you out close above the ground. */
     static boolean staysAboard(ServerPlayer p) {
         Rig rig = under(p);
-        if (rig == null || !rig.type.flies || rig.root.isRemoved() || rig.landed()) {
+        if (rig == null || !rig.type.flies || rig.root.isRemoved() || (rig.type == RigType.EXPLORER ? SpaceProgram.letsOut(rig) : rig.landed(2.5))) {
             return false;
         }
         p.sendOverlayMessage(Component.literal("Land first to get out").withStyle(ChatFormatting.RED));
         return true;
     }
 
-    private boolean landed() {
-        AABB below = this.bounds(this.position()).move(0, -2.5, 0);
+    /** Is there ground at most this far under it? */
+    boolean landed(double under) {
+        AABB below = this.bounds(this.position()).move(0, -under, 0);
         return !this.level().noCollision(this.root, below);
     }
 
@@ -699,6 +752,9 @@ final class Rig {
         if (this.hold > 0) {
             this.hold--;
         }
+        if (this.noted > 0) {
+            this.noted--;
+        }
         Galaxy space = SolarSystem.of(this.root.level());
         if (space != null && (!space.vessels.tick(this) || !space.space.tick(this))) {
             return;
@@ -707,7 +763,13 @@ final class Rig {
         Input in = pilot == null || this.hold > 0 ? Input.EMPTY : pilot.getLastClientInput(); // (their game is still loading the new world)
         Vec3 was = this.position();
         float power = this.fuel > 0 || pilot != null && pilot.isCreative() ? 1.0F : 0.25F; // empty: slow, but never stranded
-        if (this.type.flies) {
+        boolean rocket = this.type == RigType.EXPLORER && space == null; // it only goes up and down there
+        boolean ion = space != null && SpaceProgram.ion(this);
+        if (rocket) {
+            if (this.hold == 0) {
+                SpaceProgram.fly(this, pilot, in);
+            }
+        } else if (this.type.flies) {
             Vec3 want = Vec3.ZERO;
             if (this.hold > 0) {
                 want = this.velocity; // on in the same direction
@@ -715,7 +777,7 @@ final class Rig {
                 Vec3 look = pilot.getLookAngle();
                 Vec3 right = new Vec3(-look.z, 0, look.x);
                 right = right.lengthSqr() < 1.0E-4 ? Vec3.ZERO : right.normalize();
-                double speed = this.type.speed * power * (in.sprint() && this.fuel > 0 ? 1.6 : 1.0);
+                double speed = this.type.speed * power * (in.sprint() && this.fuel > 0 ? 1.6 : 1.0) * (ion ? 1.6 : 1.0);
                 want = want.add(look.scale((in.forward() ? speed : 0) - (in.backward() ? speed * 0.35 : 0)));
                 want = want.add(right.scale((in.right() ? 0.35 : 0) - (in.left() ? 0.35 : 0)));
                 this.turn(pilot.getYRot(), pilot.getXRot(), 9.0F);
@@ -743,27 +805,38 @@ final class Rig {
         this.move();
         Vec3 now = this.position();
         double moved = now.distanceTo(was);
-        if (pilot != null && moved > 0.05 && !pilot.isCreative() && this.fuel > 0) {
-            this.fuel = Math.max(0, this.fuel - (this.type.flies && in.sprint() ? 0.04F : 0.02F)); // a full tank is about 4 minutes, less with boost
+        if (pilot != null && moved > 0.05 && !pilot.isCreative() && this.fuel > 0 && !rocket) {
+            this.fuel = Math.max(0, this.fuel - (this.type.flies && in.sprint() ? 0.04F : 0.02F) * (ion ? 0.5F : 1.0F)); // a full tank is about 4 minutes, less with boost
             this.stateChanged = true;
         }
         if (pilot != null && in.jump() && this.reload == 0 && !Vessels.zone(this.level(), now)) { // (not in someone's hangar)
             this.fire(pilot);
         }
-        if (this.type.flies && moved > 0.3) {
+        if (this.type.flies && !rocket && moved > 0.3) {
             Vec3 back = now.add(0, 1, 0).subtract(Vec3.directionFromRotation(this.root.getXRot(), this.root.getYRot()).scale(3));
             this.level().sendParticles(ParticleTypes.SOUL_FIRE_FLAME, back.x, back.y, back.z, 2, 0.25, 0.15, 0.25, 0.01);
         }
         Galaxy g = Galaxy.of(this.root.level());
-        if (g != null && this.type.flies && pilot != null && this.hold == 0 && !g.inSky(this.middle())) {
-            g.space.launch(this);
+        if (g != null && this.hold == 0 && this.type.flies && !g.inSky(this.middle())) {
+            if (pilot != null) {
+                g.space.launch(this);
+            } else {
+                g.hangar.take(this); // nobody in it, and out here nobody would ever find it
+            }
+            return;
+        }
+        Planet above = g == null || this.type.flies ? null : g.cellPlanet(now.x, now.z);
+        if (above != null && !above.destroyed && Galaxy.fallsOff(above, now)) {
+            this.velocity = Vec3.ZERO;
+            this.moveTo(g.standOn(above));
+            this.note(above.name + "'s gravity pulled you back");
             return;
         }
         if (now.y < this.level().getMinY() - 40) {
             this.blowUp();
             return;
         }
-        if (pilot != null && this.age % 4 == 0) {
+        if (pilot != null && this.age % 4 == 0 && !rocket) {
             this.dashboard(pilot, moved);
         }
     }
@@ -840,6 +913,10 @@ final class Rig {
 
     /** Fuel, health and speed for the pilot, and the way to the planet they set course for. */
     private void dashboard(ServerPlayer pilot, double moved) {
+        if (this.noted > 0) {
+            pilot.sendOverlayMessage(Component.literal(this.note).withStyle(ChatFormatting.RED));
+            return;
+        }
         String text = "Fuel " + Math.round(this.fuel) + "%  Hull " + Math.round(this.health) + "  " + Math.round(moved * 20) + " b/s";
         Galaxy g = Galaxy.around(this.root.level());
         Civ c = g == null ? null : g.civ(pilot.getUUID());
@@ -848,6 +925,9 @@ final class Rig {
             if (to == null || to.destroyed) {
                 to = g.home(c);
             }
+            if (this.type == RigType.EXPLORER && SpaceProgram.from(g, this) != null) {
+                to = SpaceProgram.from(g, this);
+            }
             Planet here = g.on(this.root);
             String seeks = here == null ? g.vessels.course(pilot, c) : null;
             if (seeks != null) {
@@ -855,10 +935,11 @@ final class Rig {
             } else if (to != null && here == to) {
                 text += "  At " + to.name;
             } else if (to != null && g.level() == this.root.level()) {
-                text += "  Fly up into space, then to " + to.name;
+                text += "  Fly up into space, then on to " + to.name;
             } else if (to != null) {
                 Vec3 ball = g.space.at(to);
-                text += "  " + arrow(pilot, ball) + " " + to.name + " " + Math.round(Math.max(0, ball.distanceTo(this.position()) - g.space.radius(to))) + "m";
+                double up = Math.toDegrees(Math.atan2(ball.y - pilot.getEyeY(), Math.max(1, ball.subtract(pilot.getEyePosition()).horizontalDistance()))) + pilot.getXRot();
+                text += "  " + arrow(pilot, ball) + (up > 20 ? " higher" : up < -20 ? " lower" : "") + " " + to.name + " " + Math.round(Math.max(0, ball.distanceTo(this.position()) - g.space.radius(to))) + "m";
             }
         }
         pilot.sendOverlayMessage(Component.literal(text).withStyle(this.fuel < 15 ? ChatFormatting.RED : ChatFormatting.AQUA));

@@ -158,7 +158,7 @@ final class GalaxyMenu extends ChestMenu {
             g.about.forEach(l -> lore.add(Gear.line(l, ChatFormatting.GRAY)));
             lore.add(Component.empty());
             this.costs(lore, g.cost);
-            lore.add(!open ? Gear.line("Unlocks in the " + g.age.title, ChatFormatting.DARK_GRAY)
+            lore.add(!open ? Gear.line(g.age.ordinal() <= c.age.ordinal() ? "First: fly to space in the Explorer Rocket" : "Unlocks in the " + g.age.title, ChatFormatting.DARK_GRAY)
                 : !g.built() && !this.player.isCreative() ? Gear.line("The workshop can't build this", ChatFormatting.DARK_GRAY)
                 : Cost.canPay(this.player, g.cost) ? Gear.line("Click to build", ChatFormatting.YELLOW) : Gear.line("You still need the red ones", ChatFormatting.RED));
             ItemStack icon = open ? g.stack() : new ItemStack(Items.STRUCTURE_VOID);
@@ -174,7 +174,7 @@ final class GalaxyMenu extends ChestMenu {
     }
 
     private boolean unlocked(Civ c, Gear g) {
-        return this.player.isCreative() || g.age.ordinal() <= c.age.ordinal();
+        return this.player.isCreative() || g.age.ordinal() <= c.age.ordinal() && (c.program || !g.isShip() && g != Gear.STATION);
     }
 
     private void costs(List<Component> lore, List<Cost> costs) {

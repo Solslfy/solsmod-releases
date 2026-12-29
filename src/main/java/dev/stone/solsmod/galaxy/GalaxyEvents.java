@@ -79,6 +79,7 @@ public final class GalaxyEvents {
             Galaxy.tickAll();
             Rig.tickAll();
             Arms.tickAll();
+            SpaceProgram.tickAll();
             Invasion.tickCalled();
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(s -> {
@@ -86,12 +87,14 @@ public final class GalaxyEvents {
             List<ServerPlayer> all = s.getPlayerList().getPlayers();
             all.stream().filter(p -> Rig.under(p) != null && Rig.under(p).pilot() != p).forEach(Galaxy::leaving);
             all.forEach(Galaxy::leaving);
+            Galaxy.all().forEach(g -> g.space.closing());
             Rig.storeAll();
             Galaxy.closeAll();
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
             Rig.clearAll();
             Arms.clear();
+            SpaceProgram.clear();
             Invasion.clearAll();
             Cracker.clearAll();
             Guard.clearAll();
@@ -349,6 +352,8 @@ public final class GalaxyEvents {
             case AMMO, ROCKET -> tell(p, g == Gear.AMMO ? "Keep it in your inventory: your guns take it from there" : "Keep them in your inventory: the Rocket Launcher takes them from there");
             case DESIGNATOR -> bombard(p, galaxy, held);
             case INVASION -> invade(p, galaxy, held, hit);
+            case EXPLORER -> SpaceProgram.put(p, held, hit == null ? p.position() : hit.getLocation());
+            case ION_DRIVE, WARP_DRIVE -> tell(p, "Right-click your ship with it");
             default -> place(p, galaxy, g, held, hit);
         }
     }

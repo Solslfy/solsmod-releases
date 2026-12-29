@@ -481,6 +481,89 @@ final class Models {
         return m;
     }
 
+    /** How many of the Explorer Rocket's parts are its capsule: they come first, then the engine and tank it drops on the way up. */
+    static final int CAPSULE = 13;
+
+    /** The first rocket: a tank that's dropped halfway up, and a capsule on top. It stands up, and the pilot sits in the white part. */
+    static List<Part> explorer() {
+        List<Part> m = new ArrayList<>();
+        column(m, "white_concrete", 0, 4.6, 0, 1.42, 1.7);
+        column(m, "orange_concrete", 0, 3.72, 0, 1.46, 0.2);
+        column(m, "light_gray_concrete", 0, 5.65, 0, 1.0, 0.42);
+        m.add(box("orange_concrete", 0, 6.02, 0, 0.5, 0.36, 0.5));
+        m.add(turned("orange_concrete", 0, 6.02, 0, 0.5, 0.35, 0.5, 45, 0, 0));
+        m.add(box("light_gray_concrete", 0, 6.6, 0, 0.08, 0.85, 0.08));
+        m.add(box("black_concrete", 0, 3.52, 0, 0.7, 0.25, 0.7));
+        // the tank and the engine
+        column(m, "white_concrete", 0, 2.1, 0, 1.5, 2.7);
+        column(m, "black_concrete", 0, 2.95, 0, 1.54, 0.22);
+        column(m, "orange_concrete", 0, 1.1, 0, 1.54, 0.3);
+        column(m, "gray_concrete", 0, 0.62, 0, 1.0, 0.36);
+        for (int i = 0; i < 4; i++) {
+            double a = Math.PI / 2 * i;
+            m.add(turned("orange_concrete", Math.sin(a) * 1.0, 0.85, Math.cos(a) * 1.0, 0.12, 1.2, 0.7, i * 90, 0, 0));
+        }
+        m.add(box("shroomlight", 0, 0.42, 0, 0.5, 0.14, 0.5));
+        return m;
+    }
+
+    /** What the capsule hangs under on its way down. */
+    static List<Part> parachute() {
+        List<Part> m = new ArrayList<>();
+        m.add(box("orange_wool", 0, 11.2, 0, 3.2, 0.3, 3.2));
+        pair(m, turned("white_wool", 2.1, 10.75, 0, 1.5, 0.28, 3.2, 0, 0, -38));
+        m.add(turned("white_wool", 0, 10.75, 2.1, 3.2, 0.28, 1.5, 0, 38, 0));
+        m.add(turned("white_wool", 0, 10.75, -2.1, 3.2, 0.28, 1.5, 0, -38, 0));
+        for (int i = 0; i < 4; i++) {
+            double a = Math.PI / 2 * i + Math.PI / 4;
+            m.add(beam("light_gray_concrete", Math.sin(a) * 0.4, 5.9, Math.cos(a) * 0.4, Math.sin(a) * 2.7, 10.5, Math.cos(a) * 2.7, 0.06));
+        }
+        return m;
+    }
+
+    static List<Part> pad() {
+        List<Part> m = new ArrayList<>();
+        m.add(box("gray_concrete", 0, 0.13, 0, 4.4, 0.24, 4.4));
+        for (int side = -1; side <= 1; side += 2) {
+            m.add(box("yellow_concrete", 0, 0.15, side * 2.1, 4.5, 0.26, 0.26));
+            m.add(box("yellow_concrete", side * 2.1, 0.151, 0, 0.26, 0.26, 4.5));
+            for (int z = -1; z <= 1; z += 2) {
+                m.add(box("sea_lantern", side * 1.95, 0.3, z * 1.95, 0.24, 0.16, 0.24));
+            }
+        }
+        m.add(box("light_gray_concrete", 0, 0.24, 0, 2.2, 0.12, 2.2));
+        m.add(turned("light_gray_concrete", 0, 0.239, 0, 2.2, 0.12, 2.2, 45, 0, 0));
+        m.add(box("black_concrete", 0, 0.27, 0, 1.1, 0.1, 1.1));
+        // the tower next to the rocket, with an arm to its capsule
+        for (int x = -1; x <= 1; x += 2) {
+            for (int z = -1; z <= 1; z += 2) {
+                m.add(box("orange_concrete", -1.75 + x * 0.28, 2.9, z * 0.28, 0.1, 5.4, 0.1));
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            m.add(box("orange_concrete", -1.75, 1.2 + i * 1.3, 0, 0.66, 0.08, 0.66));
+        }
+        m.add(box("light_gray_concrete", -1.15, 4.0, 0, 0.9, 0.1, 0.3));
+        m.add(box("redstone_block", -1.75, 5.7, 0, 0.2, 0.2, 0.2));
+        return m;
+    }
+
+    /** Pushes a whole planet: a big engine that points at the sky. */
+    static List<Part> thruster() {
+        List<Part> m = new ArrayList<>();
+        column(m, "gray_concrete", 0, 0.25, 0, 1.85, 0.5);
+        column(m, "black_concrete", 0, 0.85, 0, 1.3, 0.8);
+        column(m, "copper_block", 0, 1.3, 0, 1.4, 0.16);
+        column(m, "light_gray_concrete", 0, 1.75, 0, 1.0, 0.8);
+        column(m, "gray_concrete", 0, 2.3, 0, 1.5, 0.4);
+        m.add(box("shroomlight", 0, 2.46, 0, 0.8, 0.14, 0.8));
+        for (int i = 0; i < 4; i++) {
+            double a = Math.PI / 2 * i + Math.PI / 4;
+            m.add(beam("light_gray_concrete", Math.sin(a) * 0.95, 0.3, Math.cos(a) * 0.95, Math.sin(a) * 0.6, 1.9, Math.cos(a) * 0.6, 0.12));
+        }
+        return m;
+    }
+
     /** A warship of the invasion fleet: a dark 48 block long blade with red light in its seams and a bridge on top. */
     static List<Part> cruiser() {
         List<Part> m = new ArrayList<>();
