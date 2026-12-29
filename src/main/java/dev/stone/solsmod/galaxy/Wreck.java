@@ -210,6 +210,13 @@ final class Wreck extends Vessel {
         return WreckRooms.LOOKS.get(this.kind.ordinal());
     }
 
+    private static final List<BallLook> FAR = java.util.Arrays.stream(WreckRooms.Kind.values()).map(k -> far(WreckRooms.LOOKS.get(k.ordinal()), k.size)).toList();
+
+    @Override
+    BallLook far() {
+        return FAR.get(this.kind.ordinal());
+    }
+
     @Override
     double size() {
         return this.kind.size;

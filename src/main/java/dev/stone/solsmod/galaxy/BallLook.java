@@ -10,9 +10,14 @@ import org.joml.Vector3f;
 
 /**
  * What something big in space looks like from outside: stretched vanilla blocks around one middle, in parts of its
- * radius, so vanilla players see it like everyone else. `full` is for close by, `far` for when it's small.
+ * radius, so vanilla players see it like everyone else. `full` is for close by, `far` for when it's small. A `ship` stands
+ * upright and turns with its bow (at +z), a ball leans a little and turns around itself.
  */
-record BallLook(List<Box> full, List<Box> far) {
+record BallLook(List<Box> full, List<Box> far, boolean ship) {
+    private BallLook(List<Box> full, List<Box> far) {
+        this(full, far, false);
+    }
+
     /** One stretched block: its middle and half its size, both in radiuses. */
     record Box(BlockState block, Vector3f middle, Vector3f half) {
     }

@@ -169,8 +169,8 @@ final class SkyView {
         }
     }
 
-    private static Quaternionf turned(float turn) {
-        return new Quaternionf().rotationZ(0.35F).rotateY(turn);
+    private static Quaternionf turned(Thing t) {
+        return t.look.ship() ? new Quaternionf().rotationY(t.turn) : new Quaternionf().rotationZ(0.35F).rotateY(t.turn);
     }
 
     /** Where its middle is, seen from the entity it's drawn with. */
@@ -271,7 +271,7 @@ final class SkyView {
 
     private static List<DataValue<?>> place(BallLook.Box b, Thing t, Vec3 middle, double scale) {
         float size = (float) (t.radius * scale);
-        Quaternionf q = turned(t.turn);
+        Quaternionf q = turned(t);
         Vector3f corner = q.transform(new Vector3f(b.middle()).sub(b.half()).mul(size)).add((float) middle.x, (float) middle.y, (float) middle.z);
         return List.of(DataValue.create(DisplayEntityData.TRANSLATION, corner), DataValue.create(DisplayEntityData.SCALE, new Vector3f(b.half()).mul(2 * size)), DataValue.create(DisplayEntityData.LEFT_ROTATION, q));
     }

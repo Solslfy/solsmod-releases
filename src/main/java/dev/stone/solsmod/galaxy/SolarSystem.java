@@ -210,8 +210,8 @@ final class SolarSystem {
     void boom(Vec3 at, double size) {
         ServerLevel level = this.level();
         for (ServerPlayer p : level.players()) {
-            Vec3 way = at.subtract(p.getEyePosition());
-            Vec3 there = way.length() < 90 ? at : p.getEyePosition().add(way.normalize().scale(90));
+            Vec3 way = Vessels.way(p, at);
+            Vec3 there = way.length() < 90 ? p.getEyePosition().add(way) : p.getEyePosition().add(way.normalize().scale(90));
             level.sendParticles(p, ParticleTypes.EXPLOSION_EMITTER, true, true, there.x, there.y, there.z, 6, size * 0.2, size * 0.2, size * 0.2, 0);
             p.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundPacket(SoundEvents.GENERIC_EXPLODE, SoundSource.AMBIENT, p.getX(), p.getY(), p.getZ(), 4.0F, 0.5F, 0L));
         }
@@ -278,9 +278,11 @@ final class SolarSystem {
 
     /** Everything there is to see from where they are, the closest first. */
     private List<SkyView.Thing> around(ServerPlayer p, int now) {
-        Vec3 eye = p.getEyePosition();
+        Vessel in = Vessels.aboard(p);
+        Vec3 eye = in == null ? p.getEyePosition() : in.pos; // from the windows of a ship you see what's around that
         Civ c = this.galaxy.civ(p.getUUID());
         List<SkyView.Thing> all = new ArrayList<>();
+        this.galaxy.vessels.sky(p, in, eye, all);
         all.add(new SkyView.Thing("sun", BallLook.SUN, Orbit.SUN.subtract(eye), SUN_RADIUS, Orbit.SUN, "", ChatFormatting.GOLD, this.clock * 0.0005F));
         Vec3 deck = this.station();
         all.add(new SkyView.Thing("station", BallLook.STATION, deck.subtract(eye), STATION_RADIUS, deck, "The station", ChatFormatting.WHITE, 0));
@@ -294,7 +296,7 @@ final class SolarSystem {
                 (float) ((this.clock * (0.0008 + planet.id % 5 * 0.0002)) % (Math.PI * 2))));
         }
         all.sort(java.util.Comparator.comparingDouble(t -> t.way().lengthSqr()));
-        return all;
+        return in == null ? all : in.seen(all);
     }
 
     /** Someone who's out here. On foot that goes well for a moment only. */
@@ -364,7 +366,7 @@ final class SolarSystem {
     /** The server stops: ships with nobody in them are taken in, so they're at home after it. */
     void closing() {
         for (Rig rig : Rig.all()) {
-            if (rig.root.level() == this.level() && rig.players().isEmpty()) {
+            if (rig.root.level() == this.level() && rig.players().isEmpty() && !Vessels.zone(this.level(), rig.position())) { // (in a hangar they stay)
                 this.galaxy.hangar.take(rig);
             }
         }

@@ -92,6 +92,26 @@ final class Vessels {
         this.all.values().forEach(Vessel::hide);
     }
 
+    // ------------------------------------------------------------------ seeing them from far away
+
+    /** At most this many are in someone's sky, next to the one they look for. */
+    private static final int SEEN = 4;
+
+    /** The way from this player's eyes to something out in space: from the windows of a ship that's not where they really are. */
+    static Vec3 way(ServerPlayer p, Vec3 at) {
+        Vessel in = aboard(p);
+        return in == null ? at.subtract(p.getEyePosition()) : in.local(at);
+    }
+
+    /** What else there's to see out there: the ships and wrecks that are too far away for the player's game to show the real ones. */
+    void sky(ServerPlayer p, Vessel in, Vec3 eye, List<SkyView.Thing> out) {
+        Civ c = this.galaxy.civ(p.getUUID());
+        int seeks = c == null ? -1 : c.seek;
+        double real = in != null ? 0 : Math.min(150, Math.min(p.requestedViewDistance(), this.galaxy.server.getPlayerList().getViewDistance()) * 16 * 0.9);
+        this.all.values().stream().filter(v -> v != in && !v.gone && v.pos.distanceTo(eye) > real).sorted(java.util.Comparator.comparingDouble(v -> v.id == seeks ? -1 : v.pos.distanceToSqr(eye))).limit(SEEN).forEach(v ->
+            out.add(new SkyView.Thing("ship" + v.id, v.far(), v.pos.subtract(eye), v.size(), null, v.title(), v.id == seeks ? ChatFormatting.YELLOW : v instanceof Cracker ? ChatFormatting.RED : ChatFormatting.GRAY, (float) Math.toRadians(-v.yaw))));
+    }
+
     // ------------------------------------------------------------------ finding them
 
     List<Vessel> all() {

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -60,6 +61,8 @@ abstract class Vessel {
     private List<Models.Part> shown;
     private final List<Display> labels = new ArrayList<>();
     int age;
+    /** Its hangar was looked at since it was loaded. */
+    private boolean counted;
     /** It's over: destroyed, or drifted away. */
     boolean gone;
 
@@ -84,6 +87,9 @@ abstract class Vessel {
 
     /** Why this player can't fly into it now, or null when they can. */
     abstract String refuse(ServerPlayer p);
+
+    /** What's seen of it from far away. */
+    abstract BallLook far();
 
     /** Where you fly into it. */
     abstract Vec3 mouth();
@@ -181,6 +187,23 @@ abstract class Vessel {
         Vec3 d = world.subtract(this.pos);
         Vector3f v = this.turn().conjugate().transform(new Vector3f((float) d.x, (float) d.y, (float) d.z));
         return new Vec3(v.x, v.y, v.z);
+    }
+
+    /** What's in the sky around it, as it's seen from its windows: its bow is always at +z in there. */
+    List<SkyView.Thing> seen(List<SkyView.Thing> all) {
+        Quaternionf back = this.turn().conjugate();
+        return all.stream().map(t -> {
+            Vector3f v = back.transform(new Vector3f((float) t.way().x, (float) t.way().y, (float) t.way().z));
+            return new SkyView.Thing(t.key(), t.look(), new Vec3(v.x, v.y, v.z), t.radius(), null, t.label(), t.color(), t.turn() + (float) Math.toRadians(this.yaw));
+        }).toList();
+    }
+
+    /** The biggest parts of a model that aren't turned, for a sky: they're made as much smaller as it's away. */
+    static BallLook far(List<Models.Part> parts, double size) {
+        float s = (float) size;
+        List<BallLook.Box> all = parts.stream().filter(x -> x.yaw() == 0 && x.pitch() == 0 && x.roll() == 0).sorted(java.util.Comparator.comparingDouble(x -> -x.w() * x.h() * x.d())).limit(9)
+            .map(x -> new BallLook.Box(PlanetType.block(x.block()), new Vector3f(x.x() / s, x.y() / s, x.z() / s), new Vector3f(x.w() / s / 2, x.h() / s / 2, x.d() / s / 2))).toList();
+        return new BallLook(all, all.subList(0, Math.min(5, all.size())), true);
     }
 
     // ------------------------------------------------------------------ making its rooms
@@ -307,6 +330,14 @@ abstract class Vessel {
 
     /** What's in the hangar now. Only right while someone is there: else its chunks may not be loaded. */
     void countRigs() {
+        if (!this.counted) {
+            List<BlockPos> bays = this.plan().spots("bay").stream().map(this::block).toList();
+            if (!bays.stream().allMatch(b -> this.level().areEntitiesLoaded(ChunkPos.pack(b)))) {
+                return;
+            }
+            this.counted = true;
+            this.missing(); // the world was saved before the ship flew in, and then the server crashed
+        }
         Map<String, CompoundTag> now = new LinkedHashMap<>();
         for (Rig r : this.rigs()) {
             now.put(r.ship(), packed(r));
@@ -316,6 +347,21 @@ abstract class Vessel {
         }
         this.docked.clear();
         this.docked.putAll(now);
+    }
+
+    private void missing() {
+        for (Map.Entry<String, CompoundTag> e : List.copyOf(this.docked.entrySet())) {
+            RigType type = RigType.byId(e.getValue().getStringOr("type", ""));
+            BlockPos bay = this.bay(type);
+            if (type != null && bay != null && this.rigs().stream().noneMatch(r -> r.ship().equals(e.getKey()))) {
+                Rig.place(this.level(), type, this.at(bay).add(0, 0.05, 0), 0, Galaxy.uuid(e.getValue().getStringOr("owner", "")), e.getValue());
+            }
+        }
+    }
+
+    /** A free place in its hangar, or null. */
+    private BlockPos bay(RigType type) {
+        return type == null ? null : this.plan().spots("bay").stream().filter(b -> this.rigs().stream().noneMatch(r -> r.position().distanceTo(this.at(b)) < 4.5 + type.half)).findFirst().orElse(null);
     }
 
     private static CompoundTag packed(Rig r) {
@@ -371,7 +417,7 @@ abstract class Vessel {
 
     /** Flies in, with everyone in it, onto a free place in the hangar. */
     void enter(Rig rig) {
-        BlockPos bay = this.plan().spots("bay").stream().filter(b -> this.rigs().stream().noneMatch(r -> r.position().distanceTo(this.at(b)) < 4.5 + rig.type.half)).findFirst().orElse(null);
+        BlockPos bay = this.bay(rig.type);
         List<ServerPlayer> crew = rig.players();
         if (bay == null) {
             crew.forEach(p -> p.sendOverlayMessage(Component.literal("Its hangar is full: a ship has to leave first").withStyle(ChatFormatting.RED)));
@@ -410,7 +456,7 @@ abstract class Vessel {
         Vec3 mouth = this.mouth();
         Vec3 out = mouth.subtract(this.pos).normalize();
         float to = (float) Math.toDegrees(Math.atan2(-out.x, out.z));
-        rig.travel(this.level(), mouth.add(out.scale(this.mouthSize() + rig.type.half + 4)).subtract(0, rig.type.height / 2, 0), out.scale(0.7), to, 0);
+        rig.travel(this.level(), mouth.add(out.scale(this.mouthSize() + rig.type.half + 4)).subtract(0, rig.height() / 2, 0), out.scale(0.7), to, 0);
         for (ServerPlayer p : crew) {
             Galaxy.title(p, "Space", this.title() + " is behind you", ChatFormatting.AQUA);
         }
@@ -464,7 +510,7 @@ abstract class Vessel {
         }
         List<ServerPlayer> crew = rig.players();
         if (!crew.isEmpty() && at.distanceTo(this.mouth()) < this.mouthSize() + rig.type.half * 0.5) {
-            String no = crew.stream().map(this::refuse).filter(x -> x != null).findFirst().orElse(null);
+            String no = rig.type == RigType.EXPLORER ? "This rocket can't dock here: it only goes back to its planet" : crew.stream().map(this::refuse).filter(x -> x != null).findFirst().orElse(null);
             if (no == null) {
                 this.enter(rig);
                 return false;
@@ -517,20 +563,24 @@ abstract class Vessel {
             this.out(p, why);
         }
         this.countIfLoaded();
-        Map<UUID, Haul> back = new LinkedHashMap<>();
+        Set<UUID> owners = new java.util.HashSet<>();
         for (CompoundTag t : this.docked.values()) {
-            this.giveBack(t, back);
+            UUID owner = Galaxy.uuid(t.getStringOr("owner", ""));
+            if (owner != null) {
+                this.galaxy.hangar.keep(t.getStringOr("ship", ""), t.copy(), this.title());
+                owners.add(owner);
+            }
         }
         this.docked.clear();
         this.rigs().forEach(Rig::remove);
         this.hide();
         this.galaxy.vessels.remove(this);
-        back.forEach((who, haul) -> {
+        for (UUID who : owners) {
             ServerPlayer p = this.galaxy.server.getPlayerList().getPlayer(who);
             if (p != null) {
-                Galaxy.say(p, "Your ship that was in " + this.title() + " is safe: take it out with /galaxy salvage", ChatFormatting.YELLOW);
+                Galaxy.say(p, "Your ship that was in " + this.title() + " is safe: it's next to your house as soon as you're home", ChatFormatting.YELLOW);
             }
-        });
+        }
         this.galaxy.changed();
         this.galaxy.save(true);
     }
@@ -553,21 +603,5 @@ abstract class Vessel {
         for (Rig r : this.rigs()) {
             this.docked.put(r.ship(), packed(r));
         }
-    }
-
-    private void giveBack(CompoundTag t, Map<UUID, Haul> back) {
-        UUID owner = Galaxy.uuid(t.getStringOr("owner", ""));
-        Gear gear = Gear.byId(t.getStringOr("type", ""));
-        if (owner == null || gear == null) {
-            return;
-        }
-        CompoundTag state = t.copy();
-        state.remove("owner");
-        state.remove("type");
-        state.putInt("trips", t.getIntOr("trips", 0) + 1); // the copy that may still be in the world is an old one now
-        this.galaxy.travelled(t.getStringOr("ship", ""), state.getIntOr("trips", 0));
-        Haul haul = back.computeIfAbsent(owner, o -> this.galaxy.newHaul(o, -1, -1, this.title()));
-        haul.addRig(t.getStringOr("ship", ""), gear.stack(state), this.galaxy.server.registryAccess());
-        haul.done = true;
     }
 }

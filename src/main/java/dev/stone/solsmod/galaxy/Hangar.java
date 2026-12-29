@@ -78,6 +78,13 @@ final class Hangar {
         this.galaxy.save(true);
     }
 
+    /** One that was in something that's gone now. */
+    void keep(String ship, CompoundTag t, String from) {
+        t.putString("from", from);
+        this.ships.put(ship, t);
+        this.takeIn(ship, t);
+    }
+
     private static CompoundTag tag(Rig rig) {
         CompoundTag t = rig.state();
         t.putString("type", rig.type.id());
@@ -111,7 +118,7 @@ final class Hangar {
                 SpaceProgram.ready(t.getCompoundOrEmpty("more"));
                 Vec3 at = this.parking(home, type);
                 Rig.place(this.galaxy.level(), type, at, p.getYRot(), p.getUUID(), t);
-                Galaxy.say(p, "Your " + type.gear.title + " drifted off with nobody in it. It's back: at " + Math.round(at.x) + ", " + Math.round(at.y) + ", " + Math.round(at.z), ChatFormatting.GREEN);
+                Galaxy.say(p, "Your " + type.gear.title + (t.contains("from") ? " was in " + t.getStringOr("from", "") : " drifted off with nobody in it") + ". It's back: at " + Math.round(at.x) + ", " + Math.round(at.y) + ", " + Math.round(at.z), ChatFormatting.GREEN);
             }
             this.galaxy.changed();
             this.galaxy.save(true);

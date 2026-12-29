@@ -241,6 +241,14 @@ final class Cracker extends Vessel {
         return CrackerHull.MODELS.get(this.stage);
     }
 
+    private static final BallLook LOOK = far(CrackerHull.FAR, 32);
+    private static final BallLook FRAME = far(CrackerHull.MODELS.getFirst(), 32);
+
+    @Override
+    BallLook far() {
+        return this.stage == 0 ? FRAME : LOOK;
+    }
+
     @Override
     double size() {
         return 32;
