@@ -780,7 +780,7 @@ final class Rig {
                 this.turn(pilot.getYRot(), pilot.getXRot(), 9.0F);
             } else {
                 Galaxy g = Galaxy.of(this.root.level());
-                if (g != null && !this.onGround) {
+                if (!this.onGround && (g != null || space != null && space.space.orbital(this.middle()) != null)) {
                     want = new Vec3(0, -0.25, 0); // nobody in it: it settles on the planet, and just drifts in space
                 }
                 this.turn(this.root.getYRot(), 0.0F, 3.0F);
@@ -918,6 +918,7 @@ final class Rig {
         Galaxy g = Galaxy.around(this.root.level());
         Civ c = g == null ? null : g.civ(pilot.getUUID());
         if (this.type.flies && c != null) {
+            Orbital station = c.course == Orbital.COURSE && g.level() != this.root.level() ? g.space.orbital(c.id) : null;
             Planet to = g.planet(c.course);
             if (to == null || to.destroyed) {
                 to = g.home(c);
@@ -926,17 +927,24 @@ final class Rig {
                 to = SpaceProgram.from(g, this);
             }
             Planet here = g.on(this.root);
-            if (to != null && here == to) {
+            if (station != null && this.type != RigType.EXPLORER) {
+                text += station.holds(this.middle()) ? "  At your station" : "  " + way(pilot, station.middle()) + " your station " + Math.round(station.middle().distanceTo(this.position())) + "m";
+            } else if (to != null && here == to) {
                 text += "  At " + to.name;
             } else if (to != null && g.level() == this.root.level()) {
                 text += "  Fly up into space, then on to " + to.name;
             } else if (to != null) {
                 Vec3 ball = g.space.at(to);
-                double up = Math.toDegrees(Math.atan2(ball.y - pilot.getEyeY(), Math.max(1, ball.subtract(pilot.getEyePosition()).horizontalDistance()))) + pilot.getXRot();
-                text += "  " + arrow(pilot, ball) + (up > 20 ? " higher" : up < -20 ? " lower" : "") + " " + to.name + " " + Math.round(Math.max(0, ball.distanceTo(this.position()) - g.space.radius(to))) + "m";
+                text += "  " + way(pilot, ball) + " " + to.name + " " + Math.round(Math.max(0, ball.distanceTo(this.position()) - g.space.radius(to))) + "m";
             }
         }
         pilot.sendOverlayMessage(Component.literal(text).withStyle(this.fuel < 15 ? ChatFormatting.RED : ChatFormatting.AQUA));
+    }
+
+    /** Which way to turn to look at a spot in space, and whether it's higher or lower. */
+    private static String way(ServerPlayer p, Vec3 to) {
+        double up = Math.toDegrees(Math.atan2(to.y - p.getEyeY(), Math.max(1, to.subtract(p.getEyePosition()).horizontalDistance()))) + p.getXRot();
+        return arrow(p, to) + (up > 20 ? " higher" : up < -20 ? " lower" : "");
     }
 
     /** Which way to turn to look at a spot. */

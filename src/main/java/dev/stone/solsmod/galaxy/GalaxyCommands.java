@@ -33,6 +33,7 @@ public final class GalaxyCommands {
                 GalaxyMenu.open(p, g, GalaxyMenu.Page.MAP);
                 return 1;
             })))
+            .then(Commands.literal("station").executes(c -> here(c, Orbital::course)))
             .then(Commands.literal("visitors").executes(c -> here(c, (p, g, civ) -> {
                 GalaxyMenu.open(p, g, GalaxyMenu.Page.VISITORS);
                 return 1;
@@ -83,14 +84,31 @@ public final class GalaxyCommands {
                 .then(Commands.literal("confirm").executes(c -> here(c, (p, g, civ) -> g.giveUp(p, civ) ? 1 : 0))))
             .then(Commands.literal("stuck")
                 .executes(c -> here(c, (p, g, civ) -> {
+                    if (onFootInSpace(p, g)) {
+                        return home(p, g, civ);
+                    }
                     Galaxy.say(p, "Stranded? This kills you, so you drop what you carry and wake up at home. Your planet stays as it is. Type /galaxy stuck confirm", ChatFormatting.YELLOW);
                     return 1;
                 }))
                 .then(Commands.literal("confirm").executes(c -> here(c, (p, g, civ) -> {
+                    if (onFootInSpace(p, g)) {
+                        return home(p, g, civ);
+                    }
                     p.stopRiding();
                     p.kill(p.level());
                     return 1;
                 }))))));
+    }
+
+    /** On a station without a ship: there's no other way off it, so that costs nothing. */
+    private static boolean onFootInSpace(ServerPlayer p, Galaxy g) {
+        return p.level() == g.space.level() && Rig.under(p) == null && g.space.orbital(p.position()) != null;
+    }
+
+    private static int home(ServerPlayer p, Galaxy g, Civ civ) {
+        g.toHome(p, civ);
+        Galaxy.say(p, "You're home again", ChatFormatting.GREEN);
+        return 1;
     }
 
     private static int here(CommandContext<CommandSourceStack> c, Does what) throws CommandSyntaxException {

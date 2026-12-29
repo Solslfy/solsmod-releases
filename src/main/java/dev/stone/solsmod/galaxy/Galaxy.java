@@ -471,7 +471,7 @@ public final class Galaxy {
     /** The same for any player in any world: false where there's no galaxy. */
     public static boolean shieldBlocks(Player player, Level level, BlockPos pos) {
         Galaxy g = of(level);
-        return g != null && player instanceof ServerPlayer p && g.keepsOut(p, pos);
+        return g != null && player instanceof ServerPlayer p && g.keepsOut(p, pos) || Orbital.keepsOut(player, level, pos);
     }
 
     Invasion invasionOf(Planet p) {
@@ -626,6 +626,7 @@ public final class Galaxy {
         }
         c.age = Age.BASIC;
         c.program = false;
+        this.space.forget(c.id);
         Planet planet = this.settle(p, c);
         p.inventoryMenu.sendAllDataToRemote();
         title(p, "Start over", gaveUp ? planet.name + " is like new again" : "Your planet is gone. Rebuild on a new one", gaveUp ? ChatFormatting.GREEN : ChatFormatting.RED);
@@ -777,7 +778,7 @@ public final class Galaxy {
         }
         Vec3 at = p.position();
         boolean stuck = p.level().getBlockState(BlockPos.containing(p.getEyePosition())).isSuffocating(p.level(), BlockPos.containing(p.getEyePosition())); // the planet grew there meanwhile
-        if ((g.on(p) == null && !onStation(p) || stuck) && !p.isCreative() && !p.isSpectator()) {
+        if ((g.on(p) == null && !onStation(p) && !(p.level() == g.space.level() && g.space.orbital(at) != null) || stuck) && !p.isCreative() && !p.isSpectator()) {
             g.toHome(p, c);
         }
     }
@@ -805,6 +806,9 @@ public final class Galaxy {
             if (there != null && c.id.equals(there.owner)) {
                 return null; // vanilla's choice is right
             }
+        }
+        if (bed != null && bed.newLevel() == g.space.level() && g.space.orbital(bed.position()) != null && Orbital.mayBuild(g, p, BlockPos.containing(bed.position()))) {
+            return null; // on their own station, or a friend's
         }
         return g.standOn(home);
     }
@@ -1249,6 +1253,11 @@ public final class Galaxy {
                 p.grownSaved = p.grown;
                 p.blownSaved = p.blown;
                 p.resetSaved = p.reset;
+                this.changed();
+            }
+        }
+        for (Orbital o : this.space.orbitals()) {
+            if (o.worldSaved()) {
                 this.changed();
             }
         }
