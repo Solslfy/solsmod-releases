@@ -468,6 +468,9 @@ final class Empires {
         if (now % 20 != 0) {
             return;
         }
+        if (now % 1200 == 0) {
+            this.galaxy.changed(); // how long everyone played for their tribute: a crash loses a minute at most
+        }
         for (Civ c : List.copyOf(this.galaxy.civs())) {
             ServerPlayer p = this.galaxy.online(c.id);
             boolean plays = p != null && !p.isSpectator() && !SubServers.waitsForLobby(p) && !c.startOver;
