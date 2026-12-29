@@ -15,6 +15,7 @@ enum RigType {
     TURRET(Gear.TURRET, Models.turret(), 120, 0.7, 1.9, 0, 0, false, new double[0][]),
     GENERATOR(Gear.GENERATOR, Models.generator(), 400, 0.95, 3.0, 0, 0, false, new double[0][]),
     FORGE(Gear.FORGE, Models.forge(), 160, 0.95, 2.3, 0, 0, false, new double[0][]),
+    CITADEL(Gear.CITADEL, Models.citadel(), 600, 2.2, 9.6, 0, 0, false, new double[0][]),
     BEACON(Gear.INVASION, Models.beacon(), 250, 1.1, 6.2, 0, 0, false, new double[0][]),
     CRACKER(Gear.CRACKER, Models.cracker(), 200, 4.6, 6.4, 0, 0, false, new double[0][]);
 

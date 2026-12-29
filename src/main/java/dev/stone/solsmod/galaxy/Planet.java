@@ -38,6 +38,8 @@ final class Planet {
     int land;
     /** Whose planet it was made for, or null for one like the players': their land and their village (`Village`). Saved, and never changed. */
     People aliens;
+    /** Their village, or null like `aliens`. */
+    Town town;
     /** How big it was before it was made bigger, and how many of its chunks have the new land so far (it goes on after a restart). */
     int from;
     int grown = Integer.MAX_VALUE;
@@ -50,6 +52,9 @@ final class Planet {
     BlockPos generator;
     /** How often in a row it wasn't where it should be. */
     int generatorMissing;
+    /** The finished Citadel on it, or null, and how often in a row that wasn't where it should be. */
+    BlockPos citadel;
+    int citadelMissing;
     String name;
     /** Null = nobody's (destroyed, or it was given up). */
     UUID owner;
@@ -90,6 +95,15 @@ final class Planet {
         return p;
     }
 
+    /** A planet of an alien people, with their village on it. */
+    static Planet alien(int id, int cellX, int cellZ, long seed, People people) {
+        Planet p = make(id, cellX, cellZ, seed);
+        p.name = p.name.substring(0, p.name.lastIndexOf('-'));
+        p.aliens = people;
+        p.town = new Town();
+        return p;
+    }
+
     /** The same planet as on its first day, for the owner it has now. Its chunks still have to be made like that (`Galaxy.resetMore`). */
     Planet again() {
         Planet p = varied(this.id, this.cellX, this.cellZ, this.seed, this.type, this.name);
@@ -103,6 +117,21 @@ final class Planet {
     boolean around(Vec3 at) {
         double reach = (Galaxy.RESET_AROUND + 1) * 16;
         return Math.abs(at.x - this.x()) <= reach && Math.abs(at.z - this.z()) <= reach;
+    }
+
+    /** Do aliens live here, on a planet of their own? One that was conquered belongs to its owner. */
+    boolean alien() {
+        return this.aliens != null && this.owner == null && !this.destroyed && !this.town.gone;
+    }
+
+    /** The village on an alien planet. */
+    Village village() {
+        return ((LandShape) this.shape()).village;
+    }
+
+    /** Is this block something the aliens built? */
+    boolean built(BlockPos pos) {
+        return this.aliens != null && this.village().built.contains(BlockPos.asLong(pos.getX() - this.x(), pos.getY() - CENTER_Y, pos.getZ() - this.z()));
     }
 
     boolean resetting() {
@@ -197,11 +226,15 @@ final class Planet {
         t.putInt("land", this.land);
         if (this.aliens != null) {
             t.putString("aliens", this.aliens.name());
+            t.put("town", this.town.save());
         }
         t.putInt("from", this.from);
         t.putInt("grown", this.grownSaved);
         if (this.generator != null) {
             t.putLong("generator", this.generator.asLong());
+        }
+        if (this.citadel != null) {
+            t.putLong("citadel", this.citadel.asLong());
         }
         t.putString("name", this.name);
         if (this.owner != null) {
@@ -220,10 +253,12 @@ final class Planet {
         p.house = t.getIntOr("house", 0); // saved without it: the plain house is what's built there
         p.land = t.getIntOr("land", 0); // saved without it: one kind of land is what's there
         p.aliens = People.byName(t.getStringOr("aliens", ""));
+        p.town = p.aliens == null ? null : Town.load(t.getCompoundOrEmpty("town"));
         p.from = t.getIntOr("from", radius);
         p.grown = t.getIntOr("grown", Integer.MAX_VALUE);
         p.grownSaved = p.grown;
         p.generator = t.getLong("generator").map(BlockPos::of).orElse(null);
+        p.citadel = t.getLong("citadel").map(BlockPos::of).orElse(null);
         p.owner = Galaxy.uuid(t.getStringOr("owner", ""));
         p.destroyed = t.getBooleanOr("destroyed", false);
         p.blown = t.getIntOr("blown", Integer.MAX_VALUE);

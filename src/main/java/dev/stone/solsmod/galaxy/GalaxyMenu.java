@@ -41,7 +41,9 @@ final class GalaxyMenu extends ChestMenu {
     }
 
     static final int MOD = 0;
+    static final int ALIENS = 3;
     private static final int CIV = 4;
+    static final int EMPIRE = 5;
     static final int VISITORS = 6;
     static final int MAP = 8;
     /** Two rows of ages at most. */
@@ -85,7 +87,7 @@ final class GalaxyMenu extends ChestMenu {
         this.draw();
     }
 
-    private static ItemStack named(ItemStack s, String name, ChatFormatting color, List<Component> lore, boolean glint) {
+    static ItemStack named(ItemStack s, String name, ChatFormatting color, List<Component> lore, boolean glint) {
         s.set(DataComponents.CUSTOM_NAME, Gear.line(name, color));
         s.set(DataComponents.LORE, new ItemLore(lore));
         if (glint) {
@@ -126,6 +128,13 @@ final class GalaxyMenu extends ChestMenu {
         this.box.setItem(VISITORS, named(new ItemStack(Items.PLAYER_HEAD), "Visitors", ChatFormatting.GOLD, List.of(
             Gear.line(c.open ? "Everyone can visit your planets." : c.friends.isEmpty() ? "Nobody can visit your planets yet." : c.friends.size() + (c.friends.size() == 1 ? " player" : " players") + " can visit your planets.", ChatFormatting.GRAY),
             Gear.line("Click to choose who can", ChatFormatting.YELLOW)), false));
+        this.box.setItem(ALIENS, named(new ItemStack(Items.WARPED_FUNGUS), "Aliens", ChatFormatting.GOLD, List.of(
+            Gear.line("Who lives out there, what they think of you,", ChatFormatting.GRAY), Gear.line("and how to trade or make peace with them.", ChatFormatting.GRAY), Gear.line("Click to open", ChatFormatting.YELLOW)), false));
+        this.box.setItem(EMPIRE, named(new ItemStack(Items.GOLDEN_HELMET), "Empire", ChatFormatting.GOLD, List.of(
+            c.empire != null ? Gear.line(c.empire.name + ": " + c.empire.soldiers + (c.empire.soldiers == 1 ? " soldier" : " soldiers"), ChatFormatting.GREEN)
+                : c.lord != null ? Gear.line("You're a vassal of " + (this.galaxy.empires.of(c.lord) == null ? "an empire" : this.galaxy.empires.of(c.lord).name), ChatFormatting.GREEN)
+                : Gear.line("Soldiers, vassals and tribute, from the " + Age.EMPIRE.title + " on.", ChatFormatting.GRAY),
+            Gear.line("Click to open", ChatFormatting.YELLOW)), false));
         if (Galaxy.op(this.player)) {
             this.box.setItem(MOD, named(new ItemStack(Items.ENDER_EYE), "Moderator", ChatFormatting.LIGHT_PURPLE, List.of(
                 Gear.line("Go to any planet. Shields and turrets let ops through.", ChatFormatting.GRAY), Gear.line("Click to open (only ops see this)", ChatFormatting.YELLOW)), false));
@@ -200,15 +209,27 @@ final class GalaxyMenu extends ChestMenu {
             boolean course = !mod && c.course == p.id;
             int empire = p.owner == null ? 0 : this.galaxy.ownedBy(p.owner).size();
             List<Component> lore = new ArrayList<>();
-            lore.add(Gear.line(p.type.title + ", " + p.radius * 2 + " blocks wide", ChatFormatting.GRAY));
+            boolean alien = p.alien();
+            lore.add(Gear.line((p.aliens != null ? p.aliens.kind.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + p.aliens.kind.substring(1) : p.type.title) + ", " + p.radius * 2 + " blocks wide", ChatFormatting.GRAY));
             List<Land> lands = p.destroyed ? List.of() : p.lands();
             for (int from = 0; from < lands.size(); from += 3) {
                 String line = lands.subList(from, from + 3).stream().map(l -> l.title).collect(java.util.stream.Collectors.joining(", "));
                 lore.add(Gear.line(from == 0 ? Character.toUpperCase(line.charAt(0)) + line.substring(1) + "," : line, ChatFormatting.DARK_GREEN));
             }
-            lore.add(Gear.line(mine ? c.home == p.id ? "Your home" : "Yours" : p.owner == null ? "Nobody lives here" : "Owner: " + this.galaxy.ownerName(p), mine ? ChatFormatting.GREEN : ChatFormatting.WHITE));
+            lore.add(Gear.line(mine ? c.home == p.id ? "Your home" : "Yours" : alien ? "Home of the " + p.aliens.title : p.owner == null ? "Nobody lives here" : "Owner: " + this.galaxy.ownerName(p), mine ? ChatFormatting.GREEN : alien ? p.aliens.color : ChatFormatting.WHITE));
+            if (alien) {
+                Standing.Mood mood = this.galaxy.aliens.mood(p, c.id);
+                lore.add(Gear.line(c.id.equals(p.town.lord) ? "Your vassals" : mood.title + (mood.price > 0 ? ": they trade with you" : ": they shoot at you"), mood.color));
+                if (p.town.lord != null && !c.id.equals(p.town.lord)) {
+                    lore.add(Gear.line("Vassals of " + this.galaxy.civ(p.town.lord).name(), ChatFormatting.LIGHT_PURPLE));
+                }
+            }
+            Civ owned = p.owner == null ? null : this.galaxy.civ(p.owner);
+            if (owned != null && (owned.empire != null || this.galaxy.empires.of(owned.lord) != null)) {
+                lore.add(Gear.line(owned.empire != null ? owned.empire.name : c.id.equals(owned.lord) ? "Your vassal" : "Vassal of " + this.galaxy.empires.of(owned.lord).name, ChatFormatting.LIGHT_PURPLE));
+            }
             if (empire > 1) {
-                lore.add(Gear.line("Empire of " + empire + " planets" + (empire == most ? ", the biggest here" : ""), ChatFormatting.LIGHT_PURPLE));
+                lore.add(Gear.line(empire + " planets" + (empire == most ? ", the biggest here" : ""), ChatFormatting.LIGHT_PURPLE));
             }
             if (p.owner != null && !mine && this.isOn(p.owner)) {
                 // they can own several planets, and be on none of them
@@ -224,8 +245,8 @@ final class GalaxyMenu extends ChestMenu {
             }
             lore.add(Gear.line(Math.round(p.center().distanceTo(this.player.position())) + " blocks away", ChatFormatting.GRAY));
             lore.add(mod ? Gear.line("Click to teleport there", ChatFormatting.YELLOW) : Gear.line(course ? "Your course: click to clear it" : "Click: your ship shows the way", ChatFormatting.YELLOW));
-            Item look = PlanetType.block(p.type.ground).getBlock().asItem();
-            this.box.setItem(i, named(mod && p.owner != null ? head(this.galaxy.civ(p.owner)) : new ItemStack(look == Items.AIR ? Items.STONE : look), mod && p.owner != null ? this.galaxy.ownerName(p) + ": " + p.name : p.name, mine ? ChatFormatting.GREEN : p.owner == null ? ChatFormatting.GRAY : ChatFormatting.RED, lore, course));
+            Item look = PlanetType.block(p.aliens != null ? p.aliens.trim : p.type.ground).getBlock().asItem();
+            this.box.setItem(i, named(mod && p.owner != null ? head(this.galaxy.civ(p.owner)) : new ItemStack(look == Items.AIR ? Items.STONE : look), mod && p.owner != null ? this.galaxy.ownerName(p) + ": " + p.name : p.name, mine ? ChatFormatting.GREEN : alien ? p.aliens.color : p.owner == null ? ChatFormatting.GRAY : ChatFormatting.RED, lore, course));
             this.shown.put(i, p);
         }
         this.buttons(pages);
@@ -351,6 +372,14 @@ final class GalaxyMenu extends ChestMenu {
                 Page to = slot == MAP ? Page.MAP : slot == VISITORS ? Page.VISITORS : slot == MOD && Galaxy.op(this.player) ? Page.MOD : null;
                 if (to != null) {
                     open(this.player, this.galaxy, to);
+                    return;
+                }
+                if (slot == ALIENS || slot == EMPIRE) {
+                    if (slot == ALIENS) {
+                        AliensMenu.open(this.player, this.galaxy, null);
+                    } else {
+                        EmpireMenu.open(this.player, this.galaxy);
+                    }
                     return;
                 }
                 this.mainClick(slot, button == 1);

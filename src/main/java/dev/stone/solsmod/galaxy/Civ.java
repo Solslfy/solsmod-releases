@@ -1,7 +1,9 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.sub.Disguise;
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
@@ -36,6 +38,15 @@ final class Civ {
     int course = -1;
     /** The ship they were flying when they left (its type, fuel and health), or null. */
     CompoundTag flying;
+    /** What each alien people they've met thinks of them. */
+    final Map<People, Standing> standings = new EnumMap<>(People.class);
+    /** The empire they founded, or null. */
+    Empire empire;
+    /** Whose vassal they are, or null, and how many ticks of playing they still have to stay after giving in to an invasion. */
+    UUID lord;
+    int sworn;
+    /** Ticks of playing since their lord's last tribute. */
+    int served;
     /** The planet they were on a moment ago, to say it when they get to another one. Not saved. */
     int seen = -1;
 
@@ -68,6 +79,17 @@ final class Civ {
         if (this.flying != null) {
             t.put("flying", this.flying);
         }
+        CompoundTag aliens = new CompoundTag();
+        this.standings.forEach((people, s) -> aliens.put(people.name(), s.save()));
+        t.put("aliens", aliens);
+        if (this.empire != null) {
+            t.put("empire", this.empire.save());
+        }
+        if (this.lord != null) {
+            t.putString("lord", this.lord.toString());
+        }
+        t.putInt("sworn", this.sworn);
+        t.putInt("served", this.served);
         return t;
     }
 
@@ -89,6 +111,14 @@ final class Civ {
         read(t.getListOrEmpty("helpers"), c.helpers);
         c.open = t.getBooleanOr("open", false);
         c.flying = t.getCompound("flying").orElse(null);
+        CompoundTag aliens = t.getCompoundOrEmpty("aliens");
+        for (People people : People.values()) {
+            aliens.getCompound(people.name()).ifPresent(s -> c.standings.put(people, Standing.load(s)));
+        }
+        c.empire = t.getCompound("empire").map(Empire::load).orElse(null);
+        c.lord = Galaxy.uuid(t.getStringOr("lord", ""));
+        c.sworn = t.getIntOr("sworn", 0);
+        c.served = t.getIntOr("served", 0);
         return c;
     }
 
