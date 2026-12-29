@@ -545,6 +545,9 @@ public final class Galaxy {
         c.age = Age.BASIC;
         Planet planet = this.settle(p, c);
         p.inventoryMenu.sendAllDataToRemote();
+        if (!c.kits.isEmpty()) {
+            say(p, "The kits you bought are still yours: /galaxy kits. Each unlocks again in its age", ChatFormatting.GREEN);
+        }
         title(p, "Start over", gaveUp ? planet.name + " is like new again" : "Your planet is gone. Rebuild on a new one", gaveUp ? ChatFormatting.GREEN : ChatFormatting.RED);
     }
 

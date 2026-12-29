@@ -232,6 +232,15 @@ public final class NuclearTest {
         sleep(150);
     }
 
+    /** Takes away what they carry, but not what they wear. */
+    private void nothing(TestClient c) {
+        this.t.onServer(() -> {
+            for (int i = 0; i < 36; i++) {
+                this.p(c).getInventory().setItem(i, ItemStack.EMPTY);
+            }
+        });
+    }
+
     private void wear(TestClient c, Gear suit) {
         this.t.onServer(() -> {
             List<ItemStack> pieces = suit.stacks(this.p(c).registryAccess());
@@ -361,9 +370,9 @@ public final class NuclearTest {
         this.in(Age.SPACE, this.a);
         BlockPos at = this.floor(this.a);
         Container chest = this.chest(at.offset(3, 0, 0));
-        Rig extractor = this.place(this.a, Gear.EXTRACTOR.stack(), at.offset(3, -1, 2));
-        Rig centrifuge = this.place(this.a, Gear.CENTRIFUGE.stack(), at.offset(3, -1, -2));
-        Rig fusion = this.place(this.a, Gear.FUSION.stack(), at.offset(5, -1, 0));
+        Rig extractor = this.place(this.a, Gear.EXTRACTOR.stack(), at.offset(1, -1, 1));
+        Rig centrifuge = this.place(this.a, Gear.CENTRIFUGE.stack(), at.offset(5, -1, 1));
+        Rig fusion = this.place(this.a, Gear.FUSION.stack(), at.offset(3, -1, -2));
         this.t.onServer(() -> {
             // only plain stone counts, and nothing is taken that isn't needed
             chest.setItem(0, new ItemStack(Items.COBBLESTONE, 64));
@@ -400,7 +409,7 @@ public final class NuclearTest {
             }
             return ItemStack.EMPTY;
         });
-        Rig again = this.place(this.a, packed, at.offset(-3, -1, 0));
+        Rig again = this.place(this.a, packed, at.offset(-4, -1, 0));
         check(this.t.fromServer(() -> again.more.getIntOr("in0", 0)) == 1 && this.t.fromServer(again::ship).equals(ship), "packing it up lost or doubled what was in it");
         // nothing works without the rest of what it needs
         sleep(1500);
@@ -512,7 +521,7 @@ public final class NuclearTest {
             check(this.keepsHealth(), "a full " + suit.title + " doesn't keep radiation out");
         }
         // out of power, or without the boots, it does
-        this.t.onServer(() -> this.p(this.a).getInventory().clearContent());
+        this.nothing(this.a);
         this.power(this.a, 0);
         sleep(300);
         check(!this.keepsHealth(), "power armor without power keeps radiation out");
@@ -693,7 +702,7 @@ public final class NuclearTest {
         this.power(this.a, 3);
         this.t.waitFor("a new Fuel Rod to be used", () -> Suit.power(this.p(this.a)) > Suit.BULWARK.full - 400);
         check(this.count(this.a, is(Gear.FUEL_ROD)) == 1, "it took more than one Fuel Rod");
-        this.t.onServer(() -> this.p(this.a).getInventory().clearContent());
+        this.nothing(this.a);
         this.power(this.a, 3);
         this.hears(this.a, 0, "Bulwark Power Armor is out of power");
         check(this.attribute(this.a, Attributes.ATTACK_DAMAGE) == plain && this.attribute(this.a, Attributes.ARMOR) >= 20, "without power it should be normal armor");
