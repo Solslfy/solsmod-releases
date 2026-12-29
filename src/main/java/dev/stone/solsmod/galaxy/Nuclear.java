@@ -452,6 +452,11 @@ final class Nuclear {
 
     // ------------------------------------------------------------------ the crater
 
+    /** Is a crater still being blown out? */
+    boolean digging() {
+        return !this.blasts.isEmpty();
+    }
+
     private static final Map<Integer, int[]> COLUMNS = new HashMap<>();
 
     /** Every column of a crater this wide with its rim, from the middle outward: x and z in one number. */
