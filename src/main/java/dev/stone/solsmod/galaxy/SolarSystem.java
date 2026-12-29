@@ -149,11 +149,16 @@ final class SolarSystem {
         double size = from == null ? STATION_RADIUS : this.radius(from);
         rig.travel(this.level(), ball.add(out.scale(size + 9 + rig.type.half)), out.scale(0.5), rig.root.getYRot(), rig.root.getXRot());
         this.arrive(rig, "Space", from == null ? "The station is behind you" : from.name + " is behind you");
+        SpaceProgram.reached(this.galaxy, rig);
     }
 
     /** From space into that planet's sky, with everyone in it. */
     void land(Rig rig, Planet to) {
-        this.enter(rig, to.center(), to.skyRadius(), this.at(to));
+        if (rig.type == RigType.EXPLORER) {
+            SpaceProgram.comeBack(this.galaxy, rig, to);
+        } else {
+            this.enter(rig, to.center(), to.skyRadius(), this.at(to));
+        }
         this.arrive(rig, to.name, to.owner == null ? "Nobody's planet" : this.galaxy.ownerName(to) + "'s planet");
     }
 
@@ -188,6 +193,10 @@ final class SolarSystem {
         }
         if (this.galaxy.closed(to)) {
             return to.name + " is being reset: " + this.galaxy.ownerName(to) + " starts over";
+        }
+        String goesBack = SpaceProgram.refuse(this.galaxy, rig, to);
+        if (goesBack != null) {
+            return goesBack;
         }
         for (ServerPlayer p : rig.players()) {
             if (this.galaxy.shielded(to) && !this.galaxy.mayVisit(to, p)) {
@@ -394,7 +403,7 @@ final class SolarSystem {
         }
         if (far < HOT) {
             Vec3 at = rig.middle();
-            this.level().sendParticles(ParticleTypes.FLAME, true, false, at.x, at.y, at.z, 8, rig.type.half * 0.6, rig.type.height * 0.4, rig.type.half * 0.6, 0.03);
+            this.level().sendParticles(ParticleTypes.FLAME, true, false, at.x, at.y, at.z, 8, rig.type.half * 0.6, rig.height() * 0.4, rig.type.half * 0.6, 0.03);
             if (now % 10 == 0) {
                 rig.hurt(3 + (float) ((HOT - far) / (HOT - SUN_RADIUS) * 9), null);
                 return !rig.root.isRemoved();
@@ -419,6 +428,11 @@ final class SolarSystem {
         if (sun < WARM && !this.burns(rig, sun)) {
             return false;
         }
+        if (rig.type == RigType.EXPLORER) {
+            SpaceProgram.leash(this.galaxy, rig);
+        } else if (!SpaceProgram.tickWarp(this.galaxy, rig)) {
+            return false;
+        }
         Planet near = this.near(at, 60);
         if (near != null && rig.holds() <= 0) {
             // close to a planet everything goes along with it
@@ -436,11 +450,11 @@ final class SolarSystem {
         }
         Vec3 deck = this.station();
         if (rig.holds() <= 0 && deck.distanceTo(at) < STATION_RADIUS + rig.type.half + 1) {
-            if (!crew.isEmpty()) {
+            if (!crew.isEmpty() && rig.type != RigType.EXPLORER) {
                 this.dock(rig);
                 return false;
             }
-            this.push(rig, deck, STATION_RADIUS, "");
+            this.push(rig, deck, STATION_RADIUS, crew.isEmpty() ? "" : "This rocket can't dock here: it only goes back to its planet");
         }
         if (sun < SUN_RADIUS + rig.type.half + 2) {
             this.push(rig, Orbit.SUN, SUN_RADIUS + 2, "");
@@ -449,7 +463,7 @@ final class SolarSystem {
         double out = at.horizontalDistance();
         if (out > edge || at.y > TOP || at.y < BOTTOM) {
             double in = Math.min(1, edge / Math.max(1, out));
-            rig.moveTo(new Vec3(at.x * in, Math.clamp(at.y, BOTTOM, TOP) - rig.type.height / 2, at.z * in));
+            rig.moveTo(new Vec3(at.x * in, Math.clamp(at.y, BOTTOM, TOP) - rig.height() / 2, at.z * in));
             rig.velocity = rig.velocity.scale(0.5);
             if (!crew.isEmpty()) {
                 rig.note(out > edge ? "There's nothing further out: turn around" : "The planets are all " + (at.y > TOP ? "below" : "above") + " you");
@@ -462,7 +476,7 @@ final class SolarSystem {
     private void push(Rig rig, Vec3 ball, double size, String why) {
         Vec3 out = rig.middle().subtract(ball);
         out = out.lengthSqr() < 0.01 ? new Vec3(0, 1, 0) : out.normalize();
-        rig.moveTo(ball.add(out.scale(size + rig.type.half + 4)).subtract(0, rig.type.height / 2, 0));
+        rig.moveTo(ball.add(out.scale(size + rig.type.half + 4)).subtract(0, rig.height() / 2, 0));
         rig.velocity = out.scale(0.8);
         if (!why.isEmpty()) {
             rig.note(why);

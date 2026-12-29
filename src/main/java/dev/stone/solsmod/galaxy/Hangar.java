@@ -108,6 +108,7 @@ final class Hangar {
             }
             this.ships.remove(e.getKey());
             if (type != null) {
+                SpaceProgram.ready(t.getCompoundOrEmpty("more"));
                 Vec3 at = this.parking(home, type);
                 Rig.place(this.galaxy.level(), type, at, p.getYRot(), p.getUUID(), t);
                 Galaxy.say(p, "Your " + type.gear.title + " drifted off with nobody in it. It's back: at " + Math.round(at.x) + ", " + Math.round(at.y) + ", " + Math.round(at.z), ChatFormatting.GREEN);

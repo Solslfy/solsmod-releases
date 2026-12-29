@@ -625,6 +625,7 @@ public final class Galaxy {
             wipe(p); // (what a friend gave them while they waited is theirs)
         }
         c.age = Age.BASIC;
+        c.program = false;
         Planet planet = this.settle(p, c);
         p.inventoryMenu.sendAllDataToRemote();
         title(p, "Start over", gaveUp ? planet.name + " is like new again" : "Your planet is gone. Rebuild on a new one", gaveUp ? ChatFormatting.GREEN : ChatFormatting.RED);

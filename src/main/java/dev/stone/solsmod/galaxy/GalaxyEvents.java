@@ -78,6 +78,7 @@ public final class GalaxyEvents {
             Galaxy.tickAll();
             Rig.tickAll();
             Arms.tickAll();
+            SpaceProgram.tickAll();
             Invasion.tickCalled();
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(s -> {
@@ -92,6 +93,7 @@ public final class GalaxyEvents {
         ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
             Rig.clearAll();
             Arms.clear();
+            SpaceProgram.clear();
             Invasion.clearAll();
             CLICKED.clear();
             ARRIVING.clear();
@@ -338,6 +340,8 @@ public final class GalaxyEvents {
             case DESIGNATOR -> bombard(p, galaxy, held);
             case CRACKER -> crack(p, galaxy, held);
             case INVASION -> invade(p, galaxy, held, hit);
+            case EXPLORER -> SpaceProgram.put(p, held, hit == null ? p.position() : hit.getLocation());
+            case ION_DRIVE, WARP_DRIVE -> tell(p, "Right-click your ship with it");
             default -> place(p, galaxy, g, held, hit);
         }
     }
