@@ -546,7 +546,7 @@ final class Rig {
             this.invasion.attackedBy(by);
         }
         if (by instanceof ServerPlayer p) {
-            p.sendOverlayMessage(Component.literal(this.type.gear.title + ": " + Math.max(0, Math.round(this.health)) + "/" + Math.round(this.type.health)).withStyle(ChatFormatting.RED));
+            p.sendOverlayMessage(Component.literal((this.type == RigType.CRACKER ? "The weapon's focus" : this.type.gear.title) + ": " + Math.max(0, Math.round(this.health)) + "/" + Math.round(this.type.health)).withStyle(ChatFormatting.RED));
         }
         if (this.health <= 0) {
             this.blowUp();

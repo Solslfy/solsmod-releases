@@ -179,6 +179,11 @@ final class Vessels {
         this.galaxy.changed();
     }
 
+    /** The next wreck turns up right away (for the tests). */
+    void soon() {
+        this.untilWreck = 0;
+    }
+
     int nextId() {
         return this.next++;
     }
@@ -304,7 +309,10 @@ final class Vessels {
                 return v.tickInside(rig);
             }
             if (rig.players().isEmpty()) {
-                rig.remove(); // what it was in is gone, and its owner has it back already
+                this.galaxy.hangar.take(rig); // what it was in is gone: it's at home when they are (once, also when it's in there already)
+                if (!rig.root.isRemoved()) {
+                    rig.remove(); // it's nobody's
+                }
                 return false;
             }
             return true;
@@ -325,6 +333,11 @@ final class Vessels {
         }
         if (this.inPod(p)) {
             this.landPod(p);
+        }
+        Rig rig = Rig.under(p);
+        Vessel in = aboard(p);
+        if (in != null && rig != null && rig.pilot() == p && rig.players().size() == 1) {
+            in.docked.remove(rig.ship()); // it goes with them
         }
     }
 

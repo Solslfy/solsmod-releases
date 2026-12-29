@@ -201,7 +201,7 @@ final class Cracker extends Vessel {
     private int calm = 10000;
     private final Map<UUID, Integer> hostile = new HashMap<>();
     private final Map<UUID, Integer> warned = new HashMap<>();
-    private int droids = 8;
+    int droids = 8;
     private ServerBossEvent bar;
     private Entity glow;
     private int glowSize = -1;
@@ -418,6 +418,11 @@ final class Cracker extends Vessel {
         return this.galaxy.players().stream().filter(p -> this.crewed(p.getUUID())).toList();
     }
 
+    /** How others read about them: nobody hears of a vanished player. */
+    private static String who(ServerPlayer p) {
+        return dev.stone.solsmod.sub.Vanish.is(p) ? "Someone" : Disguise.shownName(p);
+    }
+
     private void tellCrew(String text, ChatFormatting color) {
         this.crewHere().forEach(p -> Galaxy.say(p, text, color));
     }
@@ -437,7 +442,7 @@ final class Cracker extends Vessel {
     void entered(ServerPlayer p) {
         if (this.intruder(p)) {
             Galaxy.say(p, "You're inside. Find the reactor (orange) and blow it up, before the shield is back and the droids get you", ChatFormatting.GOLD);
-            this.tellCrew(Disguise.shownName(p) + " boarded " + this.title() + "!", ChatFormatting.RED);
+            this.tellCrew(who(p) + " boarded " + this.title() + "!", ChatFormatting.RED);
         } else if (!this.finished()) {
             Galaxy.say(p, "The " + STAGES.get(this.stage).title().toLowerCase(java.util.Locale.ROOT) + " comes next: /galaxy cracker", ChatFormatting.YELLOW);
         } else {
@@ -573,7 +578,7 @@ final class Cracker extends Vessel {
 
     void takeHelm(ServerPlayer p) {
         ServerPlayer there = this.steersman();
-        String no = !this.can(p, Role.PILOT) ? "The commander didn't make you a pilot" : there != null ? Disguise.shownName(there) + " is flying it" : null;
+        String no = !this.can(p, Role.PILOT) ? "The commander didn't make you a pilot" : there != null ? who(there) + " is flying it" : null;
         if (no != null) {
             p.sendOverlayMessage(Component.literal(no).withStyle(ChatFormatting.RED));
             return;
@@ -1181,7 +1186,7 @@ final class Cracker extends Vessel {
             if (this.lens <= 0) {
                 this.lens = MOST_LENS / 2;
                 this.particle(ParticleTypes.EXPLOSION_EMITTER, this.focus(), 8, 3);
-                this.callOff(Disguise.shownName(p) + " broke the weapon of " + this.title(), true);
+                this.callOff(who(p) + " broke the weapon of " + this.title(), true);
             }
             return;
         }
@@ -1243,7 +1248,7 @@ final class Cracker extends Vessel {
         this.energy = 0;
         this.burning = 0;
         this.saboteur = null;
-        this.galaxy.announce(Disguise.shownName(p) + " stopped the meltdown of " + this.title(), ChatFormatting.GREEN);
+        this.galaxy.announce(who(p) + " stopped the meltdown of " + this.title(), ChatFormatting.GREEN);
         this.saved(p);
         return null;
     }
@@ -1282,7 +1287,7 @@ final class Cracker extends Vessel {
         }
         this.end("You got out of " + title + " just in time");
         Vec3 at = this.pos;
-        this.galaxy.announce((w == null ? "Nobody stopped its meltdown: " : w.name() + " destroyed ") + title + "!", ChatFormatting.DARK_RED);
+        this.galaxy.announce((w == null ? "Nobody stopped its meltdown: " : (p != null ? who(p) : w.name()) + " destroyed ") + title + "!", ChatFormatting.DARK_RED);
         this.particle(ParticleTypes.EXPLOSION_EMITTER, at, 40, 12);
         this.galaxy.space.boom(at, 28);
         Wreck.leftOf(this.galaxy.vessels, at);

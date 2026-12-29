@@ -2,6 +2,7 @@ package dev.stone.solsmod.servertest;
 
 import dev.stone.solsmod.agent.CodeAgentTest;
 import dev.stone.solsmod.galaxy.GalaxyTest;
+import dev.stone.solsmod.galaxy.CrackerTest;
 import dev.stone.solsmod.galaxy.SalvageTest;
 import dev.stone.solsmod.galaxy.SpaceTest;
 import java.io.IOException;
@@ -56,6 +57,7 @@ public final class ServerTests implements ModInitializer {
         GalaxyTest.register(TESTS);
         SpaceTest.register(TESTS);
         SalvageTest.register(TESTS);
+        CrackerTest.register(TESTS);
         CodeAgentTest.register(TESTS);
         RankTest.register(TESTS);
         CommandNamesTest.register(TESTS);
