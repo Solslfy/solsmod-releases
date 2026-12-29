@@ -36,6 +36,10 @@ final class Civ {
     int course = -1;
     /** The ship they were flying when they left (its type, fuel and health), or null. */
     CompoundTag flying;
+    /** The Planet Cracker or wreck they're in (`Vessel.id`), or -1: after a restart they may stay there. */
+    int aboard = -1;
+    /** The wreck or Planet Cracker their ship points them to, or -1. */
+    int seek = -1;
     /** The planet they were on a moment ago, to say it when they get to another one. Not saved. */
     int seen = -1;
 
@@ -62,6 +66,8 @@ final class Civ {
         t.putBoolean("start_over", this.startOver);
         t.putInt("again", this.again);
         t.putInt("course", this.course);
+        t.putInt("aboard", this.aboard);
+        t.putInt("seek", this.seek);
         t.put("friends", list(this.friends));
         t.put("helpers", list(this.helpers));
         t.putBoolean("open", this.open);
@@ -85,6 +91,8 @@ final class Civ {
         c.startOver = t.getBooleanOr("start_over", false);
         c.again = t.getIntOr("again", -1);
         c.course = t.getIntOr("course", -1);
+        c.aboard = t.getIntOr("aboard", -1);
+        c.seek = t.getIntOr("seek", -1);
         read(t.getListOrEmpty("friends"), c.friends);
         read(t.getListOrEmpty("helpers"), c.helpers);
         c.open = t.getBooleanOr("open", false);

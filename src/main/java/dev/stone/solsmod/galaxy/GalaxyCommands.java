@@ -48,6 +48,13 @@ public final class GalaxyCommands {
                 .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
                 .executes(c -> here(c, (p, g, civ) -> helper(p, g, civ, find(p, g, StringArgumentType.getString(c, "player")))))))
             .then(Commands.literal("salvage").executes(c -> here(c, GalaxyCommands::salvage)))
+            .then(Commands.literal("scanner").executes(c -> here(c, (p, g, civ) -> {
+                CrackerMenu.Scanner.open(p, g);
+                return 1;
+            })))
+            .then(Commands.literal("cracker").executes(c -> here(c, GalaxyCommands::cracker))
+                .then(Commands.literal("name").then(Commands.argument("name", StringArgumentType.greedyString())
+                    .executes(c -> here(c, (p, g, civ) -> nameShip(p, g, StringArgumentType.getString(c, "name")))))))
             .then(Commands.literal("friends").executes(c -> here(c, GalaxyCommands::friends)))
             .then(Commands.literal("friend").then(Commands.argument("player", StringArgumentType.word())
                 .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
@@ -114,7 +121,33 @@ public final class GalaxyCommands {
     /** What they collected without a ship to keep it in: with a Planet Cracker of before they were ships, or one that's gone. */
     private static int salvage(ServerPlayer p, Galaxy g, Civ civ) {
         java.util.function.Supplier<List<Haul>> mine = () -> g.hauls.stream().filter(h -> h.ship < 0 && h.owner.equals(civ.id)).toList();
-        HoldMenu.open(p, g, mine, () -> Galaxy.of(p.level()) == g ? null : "You left the galaxy");
+        HoldMenu.open(p, g, mine, () -> Galaxy.around(p.level()) == g ? null : "You left the galaxy");
+        return 1;
+    }
+
+    /** The page of their own Planet Cracker, or else of the first one they're in the crew of. */
+    private static int cracker(ServerPlayer p, Galaxy g, Civ civ) {
+        Cracker ship = g.vessels.of(civ.id);
+        ship = ship != null ? ship : g.vessels.crackers().stream().filter(x -> x.crewed(civ.id)).findFirst().orElse(null);
+        if (ship == null) {
+            Galaxy.say(p, "You have no Planet Cracker, and you're in nobody's crew. Build its frame in the workshop (/galaxy) and use it out in space", ChatFormatting.YELLOW);
+            return 0;
+        }
+        CrackerMenu.main(p, ship);
+        return 1;
+    }
+
+    private static int nameShip(ServerPlayer p, Galaxy g, String name) {
+        Cracker ship = g.vessels.of(p.getUUID());
+        String clean = name.trim().replaceAll("\\s+", " ");
+        String no = ship == null ? "You have no Planet Cracker of your own" : !clean.matches("[\\p{L}\\p{N} '_-]{2,24}") ? "Use 2 to 24 letters, numbers, spaces or -" : null;
+        if (no != null) {
+            Galaxy.say(p, no, ChatFormatting.RED);
+            return 0;
+        }
+        ship.name = clean;
+        g.changed();
+        Galaxy.say(p, "Your ship is called " + ship.title() + " now", ChatFormatting.GREEN);
         return 1;
     }
 
@@ -262,7 +295,16 @@ public final class GalaxyCommands {
                 .executes(c -> op(c, g -> g.protect(IntegerArgumentType.getInteger(c, "minutes"))))))
             .then(Commands.literal("offlineraids")
                 .then(Commands.literal("on").executes(c -> op(c, g -> offlineRaids(g, true))))
-                .then(Commands.literal("off").executes(c -> op(c, g -> offlineRaids(g, false))))));
+                .then(Commands.literal("off").executes(c -> op(c, g -> offlineRaids(g, false)))))
+            .then(Commands.literal("crackers")
+                .then(Commands.literal("on").executes(c -> op(c, g -> crackers(g, true))))
+                .then(Commands.literal("off").executes(c -> op(c, g -> crackers(g, false))))));
+    }
+
+    private static String crackers(Galaxy g, boolean on) {
+        g.cracking = on;
+        g.changed();
+        return "";
     }
 
     private static String offlineRaids(Galaxy g, boolean on) {
@@ -316,7 +358,7 @@ public final class GalaxyCommands {
         String more = change.apply(g);
         long planets = g.planets().stream().filter(p -> !p.destroyed).count();
         String text = g.name + ": " + g.civs().size() + " players, " + planets + " planets, " + g.invasions.size() + " attacks going on. New players are shielded for "
-            + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|<minutes>)." + more + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off).";
+            + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|<minutes>)." + more + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off). Planet Crackers can" + (g.cracking ? "" : "'t") + " destroy planets (crackers on|off).";
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
         return 1;
     }

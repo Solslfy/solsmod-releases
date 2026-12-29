@@ -216,7 +216,7 @@ final class Arms {
         double best = from.distanceToSqr(end);
         Entity ride = by.getRootVehicle();
         for (Entity e : level.getEntities(by, new AABB(from, end).inflate(1.0), x -> x.isPickable() && x.isAlive() && !x.isSpectator() && !Vanish.is(x))) {
-            if (e.getRootVehicle() == ride || Invasion.friendly(by, e) || own != null && (Rig.of(e) == own || Rig.under(e) == own)) {
+            if (e.getRootVehicle() == ride || Invasion.friendly(by, e) || Guard.friendly(by, e) || own != null && (Rig.of(e) == own || Rig.under(e) == own)) {
                 continue;
             }
             AABB box = e.getBoundingBox().inflate(0.12);
@@ -226,6 +226,11 @@ final class Arms {
                 hit = e;
                 end = at;
             }
+        }
+        Vessel.Hit ship = Vessels.hit(level, from, end);
+        if (ship != null) {
+            hit = null;
+            end = ship.at();
         }
         DustParticleOptions dust = new DustParticleOptions(color, 0.8F);
         double length = Math.min(muzzle.distanceTo(end), 100);
@@ -240,6 +245,11 @@ final class Arms {
             }
         }
         level.sendParticles(ParticleTypes.ELECTRIC_SPARK, end.x, end.y, end.z, 3, 0.05, 0.05, 0.05, 0.1);
+        if (ship != null) {
+            ship.vessel().hurt(ship.part(), by, damage);
+        } else if (hit == null && block.getType() != HitResult.Type.MISS) {
+            Vessels.hitBlock(level, block.getBlockPos(), by, damage);
+        }
         if (hit != null && !shielded(level, by, end)) {
             hurt(level, by, hit, hit instanceof LivingEntity l && end.y > l.getEyeY() - 0.22 ? damage * 1.5F : damage);
         }
@@ -375,6 +385,10 @@ final class Arms {
                     end = at;
                 }
             }
+            Vessel.Hit ship = Vessels.hit(s.level, s.pos, end != null ? end : to);
+            if (ship != null) {
+                end = ship.at();
+            }
             if (end != null || s.age >= s.kind.life) {
                 Vec3 at = end == null ? to : end.subtract(s.speed.normalize().scale(0.2));
                 explode(s.level, s.by, at, s.kind.power, s.kind.breaks);
@@ -402,12 +416,14 @@ final class Arms {
             galaxy.attacked(p, at);
         }
         LivingEntity who = by instanceof LivingEntity l ? l : null;
+        breaks &= !Vessels.zone(level, at); // the rooms of ships stay whole
         exploding = true;
         try {
             level.explode(who, level.damageSources().explosion(who, who), null, at.x, at.y, at.z, power, false, breaks ? Level.ExplosionInteraction.TNT : Level.ExplosionInteraction.NONE);
         } finally {
             exploding = false;
         }
+        Vessels.explosion(level, by, at, power);
         double reach = power * 2;
         for (Rig rig : Rig.all()) {
             if (rig.root.level() != level) {

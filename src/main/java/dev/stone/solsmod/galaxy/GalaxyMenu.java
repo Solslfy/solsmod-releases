@@ -43,6 +43,8 @@ final class GalaxyMenu extends ChestMenu {
     static final int MOD = 0;
     private static final int CIV = 4;
     static final int VISITORS = 6;
+    /** Wrecks and Planet Crackers out in space. */
+    static final int SCANNER = 7;
     static final int MAP = 8;
     /** Two rows of ages at most. */
     static final int AGES = 9;
@@ -126,6 +128,8 @@ final class GalaxyMenu extends ChestMenu {
         this.box.setItem(VISITORS, named(new ItemStack(Items.PLAYER_HEAD), "Visitors", ChatFormatting.GOLD, List.of(
             Gear.line(c.open ? "Everyone can visit your planets." : c.friends.isEmpty() ? "Nobody can visit your planets yet." : c.friends.size() + (c.friends.size() == 1 ? " player" : " players") + " can visit your planets.", ChatFormatting.GRAY),
             Gear.line("Click to choose who can", ChatFormatting.YELLOW)), false));
+        this.box.setItem(SCANNER, named(new ItemStack(Items.SCULK_SENSOR), "Space scanner", ChatFormatting.GOLD, List.of(
+            Gear.line("Wrecks with salvage in them, and Planet Crackers.", ChatFormatting.GRAY), Gear.line("Click to open", ChatFormatting.YELLOW)), false));
         if (Galaxy.op(this.player)) {
             this.box.setItem(MOD, named(new ItemStack(Items.ENDER_EYE), "Moderator", ChatFormatting.LIGHT_PURPLE, List.of(
                 Gear.line("Go to any planet. Shields and turrets let ops through.", ChatFormatting.GRAY), Gear.line("Click to open (only ops see this)", ChatFormatting.YELLOW)), false));
@@ -155,6 +159,7 @@ final class GalaxyMenu extends ChestMenu {
             lore.add(Component.empty());
             this.costs(lore, g.cost);
             lore.add(!open ? Gear.line("Unlocks in the " + g.age.title, ChatFormatting.DARK_GRAY)
+                : !g.built() && !this.player.isCreative() ? Gear.line("The workshop can't build this", ChatFormatting.DARK_GRAY)
                 : Cost.canPay(this.player, g.cost) ? Gear.line("Click to build", ChatFormatting.YELLOW) : Gear.line("You still need the red ones", ChatFormatting.RED));
             ItemStack icon = open ? g.stack() : new ItemStack(Items.STRUCTURE_VOID);
             icon.remove(DataComponents.CUSTOM_DATA); // only a picture of it
@@ -347,6 +352,10 @@ final class GalaxyMenu extends ChestMenu {
                 this.player.closeContainer();
                 return;
             }
+            if (this.show == Page.MAIN && slot == SCANNER) {
+                CrackerMenu.Scanner.open(this.player, this.galaxy);
+                return;
+            }
             if (this.show == Page.MAIN) {
                 Page to = slot == MAP ? Page.MAP : slot == VISITORS ? Page.VISITORS : slot == MOD && Galaxy.op(this.player) ? Page.MOD : null;
                 if (to != null) {
@@ -435,7 +444,7 @@ final class GalaxyMenu extends ChestMenu {
         List<Gear> things = this.looking.gear();
         if (n >= 0 && n < things.size()) {
             Gear g = things.get(n);
-            if (!this.unlocked(c, g) || !Cost.pay(this.player, g.cost)) {
+            if (!this.unlocked(c, g) || !g.built() && !this.player.isCreative() || !Cost.pay(this.player, g.cost)) {
                 this.click(0.5F);
                 return;
             }

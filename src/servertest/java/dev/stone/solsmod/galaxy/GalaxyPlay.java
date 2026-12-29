@@ -153,4 +153,43 @@ abstract class GalaxyPlay {
             return b.is(item) ? b.getCount() : in == null ? 0 : in.nonEmptyItemCopyStream().filter(s -> s.is(item)).mapToInt(ItemStack::getCount).sum();
         }).sum();
     }
+
+    // ------------------------------------------------------------------ Planet Crackers
+
+    /** A spot out in space this far from a planet's middle, away from the sun. */
+    static Vec3 nextTo(Galaxy g, Planet planet, double away) {
+        Vec3 at = g.space.at(planet);
+        return at.add(at.subtract(Orbit.SUN).multiply(1, 0, 1).normalize().scale(away));
+    }
+
+    /** Built, whole, full of power and fuel, and cool. */
+    static void finish(Cracker ship) {
+        ship.stage = Cracker.DONE;
+        ship.energy = Cracker.MOST_ENERGY;
+        ship.rods = Cracker.MOST_RODS;
+        ship.cells = Cracker.MOST_CELLS;
+        ship.cool = 0;
+        ship.faults.clear();
+        ship.hullHealth = Cracker.MOST_HULL;
+        ship.shield = Cracker.MOST_SHIELD;
+        ship.core = Cracker.MOST_CORE;
+        ship.lens = Cracker.MOST_LENS;
+        java.util.Arrays.fill(ship.turrets, Cracker.MOST_TURRET);
+    }
+
+    /** A new one that's ready for everything. */
+    static Cracker finished(Galaxy g, java.util.UUID owner, Vec3 at) {
+        Cracker ship = new Cracker(g, g.vessels.nextId(), g.vessels.freeSlot(0, Vessels.CRACKERS), at, owner);
+        finish(ship);
+        g.vessels.add(ship);
+        return ship;
+    }
+
+    /** It aims at this planet, and all but the last moment of charging is over. */
+    static void charged(Cracker ship, ServerPlayer gunner, Planet planet) {
+        String no = ship.cantCrack(gunner, planet);
+        check(no == null, "it can't fire: " + no);
+        ship.aim(gunner, planet);
+        ship.charge = Cracker.CHARGE - 10;
+    }
 }

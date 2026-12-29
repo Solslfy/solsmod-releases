@@ -62,7 +62,7 @@ final class Haul {
 
     final int id;
     /** Whoever destroyed the planet. */
-    final UUID owner;
+    UUID owner;
     /** The Planet Cracker whose hold it's in, or -1: then its owner gets it with /galaxy salvage. */
     int ship;
     final int planet;

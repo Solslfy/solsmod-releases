@@ -23,6 +23,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -941,7 +942,7 @@ public final class GalaxyTest {
         Planet was = this.t.fromServer(() -> this.home(fresh));
         // not in the middle of an attack, on their planet or by them
         for (boolean own : new boolean[]{false, true}) {
-            this.t.onServer(() -> Invasion.start(this.g, this.p(own ? fresh : this.a), own ? this.home(this.a) : was, true, this.p(fresh).position()));
+            this.t.onServer(() -> Invasion.start(this.g, this.p(own ? fresh : this.a), own ? this.home(this.a) : was, this.p(fresh).position()));
             fresh.command("galaxy giveup confirm");
             sleep(500);
             this.t.onServer(() -> {
@@ -1982,20 +1983,48 @@ public final class GalaxyTest {
             SubServers.teleportTo(this.p(this.b), this.g.level(), this.g.standOn(pa), 0, 0);
         });
         this.ready(this.b);
+        // one from before they were ships: it does nothing on a planet any more, and isn't used up either
         this.hold(this.b, Gear.CRACKER);
+        this.b.use();
+        sleep(400);
+        check(this.count(this.b, s -> Gear.of(s) == Gear.CRACKER) == 1 && this.t.fromServer(() -> this.g.invasions.isEmpty()), "using it on a planet used it up");
+        check(this.b.overlays().stream().anyMatch(x -> x.contains("Take it out to space")), "nobody told them what to do with it now: " + this.b.overlays());
         this.t.onServer(() -> SubServers.savePlayer(this.p(this.b)));
         check(this.file(this.b).contains('"' + Gear.CRACKER.id() + '"'), "the test looks for the wrong thing in the file");
+        Vec3 out = this.t.fromServer(() -> GalaxyPlay.nextTo(this.g, pa, 60));
+        this.t.onServer(() -> {
+            this.p(this.b).setNoGravity(true);
+            this.p(this.b).setInvulnerable(true);
+            SubServers.teleportTo(this.p(this.b), this.g.space.level(), out, 0, 0);
+        });
+        this.ready(this.b);
         this.b.use();
+        this.t.waitFor("their own Planet Cracker out there", () -> this.g.vessels.of(this.b.uuid()) != null);
+        check(!this.file(this.b).contains('"' + Gear.CRACKER.id() + '"'), "a crash now would give the used frame back");
+        Cracker ship = this.t.fromServer(() -> {
+            Cracker x = this.g.vessels.of(this.b.uuid());
+            this.p(this.b).setNoGravity(false);
+            this.p(this.b).setInvulnerable(false);
+            GalaxyPlay.finish(x);
+            SubServers.teleportTo(this.p(this.b), this.g.level(), this.g.standOn(pa), 0, 0);
+            return x;
+        });
+        this.ready(this.b);
+        this.t.onServer(() -> {
+            GalaxyPlay.charged(ship, this.p(this.b), pa);
+        });
         this.t.waitFor("the cracker over the planet", () -> this.rig(RigType.CRACKER) != null);
-        check(!this.file(this.b).contains('"' + Gear.CRACKER.id() + '"'), "a crash now would give the used Planet Cracker back");
         // shot down: it's safe
         this.t.onServer(() -> this.rig(RigType.CRACKER).hurt(1000, this.p(this.a)));
         this.t.waitFor("the planet to be safe", () -> this.g.invasionOf(pa) == null);
         check(!pa.destroyed, "it was shot down but the planet is gone");
         sleep(400);
-        this.hold(this.b, Gear.CRACKER);
-        this.b.use();
-        this.t.waitFor("the second cracker", () -> this.g.invasionOf(pa) != null);
+        check(this.t.fromServer(() -> ship.target < 0 && ship.cool > 0 && ship.cantCrack(this.p(this.b), pa) != null), "it can fire again right after it was stopped");
+        this.t.onServer(() -> {
+            GalaxyPlay.finish(ship);
+            GalaxyPlay.charged(ship, this.p(this.b), pa);
+        });
+        this.t.waitFor("it to take aim again", () -> this.g.invasionOf(pa) != null);
         this.t.onServer(() -> {
             SubServers.teleportTo(this.p(this.b), this.g.level(), this.g.standOn(pb), 0, 0);
             this.g.invasionOf(pa).progress = Invasion.CRACK - 30;
@@ -2022,6 +2051,7 @@ public final class GalaxyTest {
             }
             System.out.println("SOLSTEST blocks of rubble left: " + left);
             check(left < 40000, left + " blocks are still there");
+            this.g.vessels.of(this.b.uuid()).end("");
         });
     }
 
@@ -2310,7 +2340,10 @@ public final class GalaxyTest {
         this.clearRigs();
         Planet pa = this.t.fromServer(() -> this.home(this.a));
         this.t.onServer(() -> {
-            Invasion.start(this.g, this.p(this.b), pa, true, this.p(this.a).position());
+            GalaxyPlay.charged(GalaxyPlay.finished(this.g, this.b.uuid(), GalaxyPlay.nextTo(this.g, pa, 60)), this.p(this.b), pa);
+        });
+        this.t.waitFor("it to take aim", () -> this.g.invasionOf(pa) != null);
+        this.t.onServer(() -> {
             this.g.invasionOf(pa).progress = Invasion.CRACK - 100;
             SubServers.toLobby(this.p(this.a));
             Invasion before = this.g.invasionOf(pa);
@@ -2341,6 +2374,27 @@ public final class GalaxyTest {
         this.t.waitFor("the cracker to be there again", () -> this.rig(RigType.CRACKER) != null);
         this.t.onServer(() -> this.rig(RigType.CRACKER).hurt(1000, null));
         this.t.waitFor("the planet to be safe", () -> this.g.invasionOf(pa) == null && !pa.destroyed);
+        // one that was going on when Planet Crackers became ships: there's no ship to it, and it still ends properly
+        this.t.onServer(() -> {
+            this.g.vessels.of(this.b.uuid()).end("");
+            CompoundTag old = new CompoundTag();
+            old.putInt("planet", pa.id);
+            old.putString("attacker", this.b.uuid().toString());
+            old.putString("name", "GalB");
+            old.putBoolean("crack", true);
+            old.putDouble("x", pa.x() + 0.5);
+            old.putDouble("y", pa.spawn().getY() + 34);
+            old.putDouble("z", pa.z() + 0.5);
+            old.putInt("progress", 200);
+            this.g.invasions.add(Invasion.load(this.g, old));
+        });
+        this.t.waitFor("the old cracker over the planet", () -> this.rig(RigType.CRACKER) != null && this.g.invasionOf(pa).progress > 200);
+        this.t.onServer(() -> this.g.invasionOf(pa).progress = Invasion.CRACK - 30);
+        this.t.waitFor("the old attack to end properly", () -> pa.destroyed && this.g.invasionOf(pa) == null);
+        check(this.t.fromServer(() -> this.g.hauls.stream().anyMatch(h -> h.planet == pa.id && h.owner.equals(this.b.uuid()) && h.ship < 0)), "nothing is collected for them");
+        this.t.waitFor("GalA to die with it", () -> this.p(this.a).isDeadOrDying());
+        this.a.respawn();
+        this.t.waitFor("GalA to get another planet", () -> this.p(this.a).isAlive() && this.home(this.a) != null && this.g.planetAt(this.p(this.a).position()) == this.home(this.a));
     }
 
     /** A server that stops closes the galaxy before the last chunks are saved: a tank still has to know which planet it's on. */

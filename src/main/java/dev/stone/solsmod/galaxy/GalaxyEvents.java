@@ -64,6 +64,7 @@ public final class GalaxyEvents {
             Rig.unloaded(e);
             Invasion.trooperUnloaded(e);
         });
+        Vessels.register();
         ServerTickEvents.END_SERVER_TICK.register(s -> {
             ARRIVING.removeIf(id -> {
                 ServerPlayer p = s.getPlayerList().getPlayer(id);
@@ -92,6 +93,8 @@ public final class GalaxyEvents {
             Rig.clearAll();
             Arms.clear();
             Invasion.clearAll();
+            Cracker.clearAll();
+            Guard.clearAll();
             CLICKED.clear();
             ARRIVING.clear();
         });
@@ -135,6 +138,7 @@ public final class GalaxyEvents {
 
     /** After the sub servers' own events: spawn protection, join NPCs and the lobby come first. */
     public static void registerClicks() {
+        Vessels.registerClicks();
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> {
             Galaxy g = Galaxy.of(level);
             if (g == null || !(player instanceof ServerPlayer p)) {
@@ -296,7 +300,7 @@ public final class GalaxyEvents {
     }
 
     /** True when this click was already handled (the same click again, as another packet). */
-    private static boolean again(ServerPlayer p) {
+    static boolean again(ServerPlayer p) {
         int now = p.level().getServer().getTickCount();
         Integer last = CLICKED.put(p.getUUID(), now);
         return last != null && now - last < 3;
@@ -323,19 +327,27 @@ public final class GalaxyEvents {
             tell(p, "Keep it in your inventory: you build other things with it (/galaxy)");
             return;
         }
-        if (Rig.under(p) != null && g != Gear.DESIGNATOR && g != Gear.CRACKER) {
+        if (g == Gear.CRACKER) {
+            if (p.level() != galaxy.space.level()) {
+                tell(p, "Take it out to space in your ship, and use it there: it starts your own Planet Cracker");
+            } else if (galaxy.vessels.begin(p)) {
+                held.consume(1, p);
+                SubServers.savePlayer(p); // the new ship is saved too: after a crash they'd have a second one
+            }
+            return;
+        }
+        if (Rig.under(p) != null && g != Gear.DESIGNATOR) {
             tell(p, "Get out first");
             return;
         }
         boolean out = p.level() != galaxy.level();
-        if (out && g != Gear.AMMO && g != Gear.ROCKET) {
+        if (out && g != Gear.AMMO && g != Gear.ROCKET && !Vessels.parks(p, g)) {
             tell(p, "You need a planet for that");
             return;
         }
         switch (g) {
             case AMMO, ROCKET -> tell(p, g == Gear.AMMO ? "Keep it in your inventory: your guns take it from there" : "Keep them in your inventory: the Rocket Launcher takes them from there");
             case DESIGNATOR -> bombard(p, galaxy, held);
-            case CRACKER -> crack(p, galaxy, held);
             case INVASION -> invade(p, galaxy, held, hit);
             default -> place(p, galaxy, g, held, hit);
         }
@@ -372,19 +384,6 @@ public final class GalaxyEvents {
         return no == null;
     }
 
-    private static void crack(ServerPlayer p, Galaxy g, ItemStack held) {
-        Vec3 at = p.position();
-        Planet planet = g.cellPlanet(at.x, at.z);
-        if (planet != null && (planet.destroyed || at.distanceTo(planet.center()) > planet.skyRadius() + 60)) {
-            planet = null;
-        }
-        if (mayAttack(p, g, planet)) {
-            held.consume(1, p);
-            Invasion.start(g, p, planet, true, at);
-            SubServers.savePlayer(p); // the attack is saved too: after a crash they'd have a second one
-        }
-    }
-
     private static void invade(ServerPlayer p, Galaxy g, ItemStack held, BlockHitResult hit) {
         if (hit == null) {
             tell(p, "Place it on the ground");
@@ -396,7 +395,7 @@ public final class GalaxyEvents {
             return;
         }
         held.consume(1, p);
-        Invasion.start(g, p, planet, false, at);
+        Invasion.start(g, p, planet, at);
         SubServers.savePlayer(p);
     }
 

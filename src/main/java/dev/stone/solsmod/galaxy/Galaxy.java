@@ -76,6 +76,10 @@ public final class Galaxy {
     final List<Invasion> invasions = new ArrayList<>();
     /** The sun, and where every planet is around it. */
     final SolarSystem space;
+    /** The Planet Crackers and wrecks out there. */
+    final Vessels vessels;
+    /** Whether Planet Crackers can fire. */
+    boolean cracking = true;
     /** Of every ship that went to another world: how often it did. A copy with fewer trips is from before a crash. */
     private final Map<String, Integer> trips = new java.util.HashMap<>();
     /** What was collected from the planets that were destroyed. */
@@ -98,6 +102,7 @@ public final class Galaxy {
         this.name = name;
         this.seed = seed;
         this.space = new SolarSystem(this);
+        this.vessels = new Vessels(this);
     }
 
     // ------------------------------------------------------------------ opening and closing
@@ -115,6 +120,7 @@ public final class Galaxy {
         Galaxy g = ALL.remove(name);
         if (g != null) {
             g.invasions.forEach(Invasion::hide);
+            g.vessels.hide();
         }
     }
 
@@ -126,6 +132,7 @@ public final class Galaxy {
     static void closeAll() {
         ALL.values().forEach(g -> g.save(true));
         ALL.values().forEach(g -> g.invasions.forEach(Invasion::hide));
+        ALL.values().forEach(g -> g.vessels.hide());
         ALL.clear();
     }
 
@@ -190,6 +197,7 @@ public final class Galaxy {
             this.nextPlanet = t.getIntOr("next", 1);
             this.protection = t.getIntOr("protection", 120);
             this.offlineRaids = t.getBooleanOr("offline_raids", true);
+            this.cracking = t.getBooleanOr("cracking", true);
             for (var e : t.getListOrEmpty("planets")) {
                 if (e instanceof CompoundTag p) {
                     this.add(Planet.load(p));
@@ -213,6 +221,7 @@ public final class Galaxy {
                     this.hauls.add(h);
                 }
             }
+            this.vessels.load(t);
             for (var e : t.getListOrEmpty("invasions")) {
                 Invasion i = e instanceof CompoundTag tag ? Invasion.load(this, tag) : null;
                 if (i != null) {
@@ -244,6 +253,7 @@ public final class Galaxy {
         t.putInt("next", this.nextPlanet);
         t.putInt("protection", this.protection);
         t.putBoolean("offline_raids", this.offlineRaids);
+        t.putBoolean("cracking", this.cracking);
         ListTag list = new ListTag();
         this.planets.values().forEach(p -> list.add(p.save()));
         t.put("planets", list);
@@ -262,6 +272,7 @@ public final class Galaxy {
         ListTag hauls = new ListTag();
         this.hauls.forEach(h -> hauls.add(h.save(this.server.registryAccess())));
         t.put("hauls", hauls);
+        this.vessels.save(t);
         Path f = this.file();
         Path part = f.resolveSibling(FILE + ".part");
         try {
@@ -725,6 +736,7 @@ public final class Galaxy {
         if (c == null) {
             return;
         }
+        g.vessels.leaving(p);
         Rig rig = Rig.under(p);
         if (rig != null && rig.pilot() == p && rig.players().size() == 1) {
             c.flying = rig.stored();
@@ -773,7 +785,7 @@ public final class Galaxy {
         }
         Vec3 at = p.position();
         boolean stuck = p.level().getBlockState(BlockPos.containing(p.getEyePosition())).isSuffocating(p.level(), BlockPos.containing(p.getEyePosition())); // the planet grew there meanwhile
-        if ((g.on(p) == null && !onStation(p) || stuck) && !p.isCreative() && !p.isSpectator()) {
+        if ((g.on(p) == null && !onStation(p) && !g.vessels.staysIn(p, c) || stuck) && !p.isCreative() && !p.isSpectator()) {
             g.toHome(p, c);
         }
     }
@@ -902,8 +914,7 @@ public final class Galaxy {
         planet.counted = 0;
         Haul haul = null;
         if (by != null) { // (nobody collects anything when no one did it)
-            haul = new Haul(this.nextHaul++, by, ship, planet.id, planet.name);
-            this.hauls.add(haul);
+            haul = this.newHaul(by, ship, planet.id, planet.name);
         }
         this.announce(byName + " destroyed " + planet.name + ", the planet of " + loser + "!", ChatFormatting.DARK_RED);
         for (Rig rig : Rig.all()) {
@@ -1254,6 +1265,7 @@ public final class Galaxy {
         if (this.level().noSave && !forced) {
             return;
         }
+        this.vessels.worldSaved();
         for (Planet p : this.planets.values()) {
             if (p.grownSaved != p.grown || p.blownSaved != p.blown || p.resetSaved != p.reset) {
                 p.grownSaved = p.grown;
@@ -1277,6 +1289,13 @@ public final class Galaxy {
             p.generatorMissing = 0;
             this.changed();
         }
+    }
+
+    /** A new, empty one: boxes named after `name`, for this player or in the hold of this ship. */
+    Haul newHaul(UUID owner, int ship, int planet, String name) {
+        Haul haul = new Haul(this.nextHaul++, owner, ship, planet, name);
+        this.hauls.add(haul);
+        return haul;
     }
 
     /** What's collected from this planet, or null when it isn't (any more). */
@@ -1363,8 +1382,13 @@ public final class Galaxy {
 
     /** All of it is collected: tells whoever destroyed it where it is. */
     private void collected(Planet planet, Haul haul) {
-        ServerPlayer p = this.server.getPlayerList().getPlayer(haul.owner);
         int boxes = haul.boxes().size();
+        Cracker ship = this.vessels.cracker(haul.ship);
+        if (ship != null) {
+            this.players().stream().filter(x -> ship.crewed(x.getUUID())).forEach(x -> say(x, "Everything of worth from " + planet.name + " is in the hold of " + ship.title() + ": " + boxes + (boxes == 1 ? " box" : " boxes"), ChatFormatting.GOLD));
+            return;
+        }
+        ServerPlayer p = this.server.getPlayerList().getPlayer(haul.owner);
         if (p != null && boxes > 0) {
             say(p, "Everything of worth from " + planet.name + " is collected: " + boxes + (boxes == 1 ? " box" : " boxes") + ". Take " + (boxes == 1 ? "it" : "them") + " out with /galaxy salvage", ChatFormatting.GOLD);
         }
@@ -1383,6 +1407,7 @@ public final class Galaxy {
     private void tick() {
         int now = this.server.getTickCount();
         this.space.tick();
+        this.vessels.tick();
         for (ServerPlayer p : List.copyOf(this.players())) {
             if (!p.isDeadOrDying() && !SubServers.waitsForLobby(p)) {
                 this.tick(p, now);
@@ -1466,7 +1491,9 @@ public final class Galaxy {
             }
         }
         if (out) {
-            this.space.tick(p, c);
+            if (!this.vessels.tick(p, c)) {
+                this.space.tick(p, c);
+            }
             return;
         }
         // a planet pulls whoever falls off its edge back on

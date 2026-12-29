@@ -55,8 +55,12 @@ enum Gear {
         new Cost("redstone", 16), new Cost("gold_ingot", 6), new Cost("diamond", 1)),
     INVASION("Invasion Beacon", Age.GALACTIC, Items.CONDUIT, 1, "Place it on someone's planet: your fleet arrives.|Hold the planet for 4 minutes and it's yours",
         new Cost("iron_ingot", 48), new Cost("redstone", 32), new Cost("gold_ingot", 16), new Cost("diamond", 3)),
-    CRACKER("Planet Cracker", Age.GALACTIC, Items.END_CRYSTAL, 1, "Use it on or near someone's planet: unless they shoot|it down in 90 seconds, the planet is gone for good",
-        new Cost("iron_ingot", 128), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("obsidian", 16), new Cost("diamond", 10)),
+    CRACKER("Planet Cracker Frame", Age.GALACTIC, Items.END_CRYSTAL, 1, "Use it out in space: it starts your own Planet Cracker,|a ship that destroys planets, and as many as you like.|Built in 5 stages, best with friends",
+        new Cost("iron_ingot", 128), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("obsidian", 16), new Cost("diamond", 10), Cost.part("salvage", 8)),
+    SALVAGE("Salvage", Age.GALACTIC, Items.FLINT, 1, "From the crates of wrecks out in space (/galaxy scanner).|A Planet Cracker is built with it"),
+    NAV_CORE("Navigation Core", Age.GALACTIC, Items.ECHO_SHARD, 1, "Rare: in the strongbox of a wrecked shuttle.|For the bridge of a Planet Cracker"),
+    DRIVE_COIL("Drive Coil", Age.GALACTIC, Items.NAUTILUS_SHELL, 1, "Rare: in the strongbox of a wrecked freighter.|For the engines of a Planet Cracker"),
+    FOCUS_LENS("Focus Lens", Age.GALACTIC, Items.PRISMARINE_CRYSTALS, 1, "Rare: in the strongbox of a wrecked station.|For the weapon of a Planet Cracker"),
     RAILGUN("Railgun", Age.QUANTUM, Items.DIAMOND_SHOVEL, 1, "One huge hit from up to 200 blocks away.|No ammo, it charges for 3 seconds",
         new Cost("iron_ingot", 48), new Cost("quartz", 24), new Cost("gold_ingot", 8), new Cost("diamond", 4)),
     QUANTUM_DRILL("Quantum Drill", Age.QUANTUM, Items.LODESTONE, 1, "Place it: a Drill Rig that's 4 times as fast|and reaches almost twice as far",
@@ -114,10 +118,15 @@ enum Gear {
     }
 
     /** The ids of what's only there to build other things with (`Cost.part`): it does nothing when it's clicked. */
-    private static final java.util.Set<String> MATERIALS = java.util.Set.of();
+    private static final java.util.Set<String> MATERIALS = java.util.Set.of("uranium", "fuel_rod", "fusion_core", "salvage", "nav_core", "drive_coil", "focus_lens");
 
     boolean material() {
         return MATERIALS.contains(this.id());
+    }
+
+    /** Can the workshop build it? What costs nothing there comes from somewhere else, which its description says. */
+    boolean built() {
+        return !this.cost.isEmpty();
     }
 
     boolean isVehicle() {
@@ -152,7 +161,7 @@ enum Gear {
             s.remove(DataComponents.MAX_DAMAGE);
             s.remove(DataComponents.DAMAGE);
         }
-        s.set(DataComponents.MAX_STACK_SIZE, this.amount > 1 ? 64 : 1);
+        s.set(DataComponents.MAX_STACK_SIZE, this.amount > 1 || this.material() ? 64 : 1);
         return s;
     }
 

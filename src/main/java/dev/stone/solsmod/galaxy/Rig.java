@@ -700,7 +700,7 @@ final class Rig {
             this.hold--;
         }
         Galaxy space = SolarSystem.of(this.root.level());
-        if (space != null && !space.space.tick(this)) {
+        if (space != null && (!space.vessels.tick(this) || !space.space.tick(this))) {
             return;
         }
         ServerPlayer pilot = this.pilot();
@@ -747,7 +747,7 @@ final class Rig {
             this.fuel = Math.max(0, this.fuel - (this.type.flies && in.sprint() ? 0.04F : 0.02F)); // a full tank is about 4 minutes, less with boost
             this.stateChanged = true;
         }
-        if (pilot != null && in.jump() && this.reload == 0) {
+        if (pilot != null && in.jump() && this.reload == 0 && !Vessels.zone(this.level(), now)) { // (not in someone's hangar)
             this.fire(pilot);
         }
         if (this.type.flies && moved > 0.3) {
@@ -849,7 +849,10 @@ final class Rig {
                 to = g.home(c);
             }
             Planet here = g.on(this.root);
-            if (to != null && here == to) {
+            String seeks = here == null ? g.vessels.course(pilot, c) : null;
+            if (seeks != null) {
+                text += "  " + seeks;
+            } else if (to != null && here == to) {
                 text += "  At " + to.name;
             } else if (to != null && g.level() == this.root.level()) {
                 text += "  Fly up into space, then to " + to.name;
