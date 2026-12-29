@@ -593,6 +593,15 @@ final class Models {
         return m;
     }
 
+    /** A burning rock that falls from the sky. */
+    static List<Part> meteor() {
+        List<Part> m = new ArrayList<>();
+        m.add(turned("magma_block", 0, 0, 0, 2.0, 1.8, 1.9, 20, 30, 0));
+        m.add(turned("blackstone", 0.4, 0.3, -0.2, 1.7, 1.9, 1.6, 70, 10, 40));
+        m.add(turned("blackstone", -0.4, -0.3, 0.3, 1.6, 1.5, 1.9, 130, 50, 10));
+        return m;
+    }
+
     static List<Part> pod() {
         List<Part> m = new ArrayList<>();
         column(m, "black_concrete", 0, 1.4, 0, 1.4, 2.0);

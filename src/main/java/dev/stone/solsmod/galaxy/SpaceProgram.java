@@ -349,7 +349,7 @@ final class SpaceProgram {
     }
 
     static boolean warps(Rig rig) {
-        return rig.more.getBooleanOr("warp", false);
+        return rig != null && rig.more.getBooleanOr("warp", false);
     }
 
     /** Builds an engine into the ship they right-clicked. */

@@ -130,6 +130,7 @@ public final class Galaxy {
     static void closeAll() {
         ALL.values().forEach(g -> g.save(true));
         ALL.values().forEach(g -> g.invasions.forEach(Invasion::hide));
+        ALL.values().forEach(g -> g.space.collision.hide());
         ALL.clear();
     }
 

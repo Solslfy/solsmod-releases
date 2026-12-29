@@ -591,6 +591,10 @@ final class Rig {
             SpaceProgram.install(p, this, held, mine);
             return InteractionResult.SUCCESS;
         }
+        if (this.type == RigType.THRUSTER && Galaxy.of(this.root.level()) != null) {
+            Galaxy.of(this.root.level()).space.collision.push(p, this, held);
+            return InteractionResult.SUCCESS;
+        }
         if (gear == Gear.EXPLORER && this.type == RigType.PAD && Galaxy.of(this.root.level()) != null) {
             SpaceProgram.put(p, held, this.position());
             return InteractionResult.SUCCESS;
@@ -795,6 +799,15 @@ final class Rig {
             double yaw = Math.toRadians(this.root.getYRot());
             double grip = this.onGround ? 0.18 : 0.03;
             this.velocity = new Vec3(Mth.lerp(grip, this.velocity.x, -Math.sin(yaw) * speed), Math.max(-2.0, this.velocity.y - 0.08), Mth.lerp(grip, this.velocity.z, Math.cos(yaw) * speed));
+        }
+        if (this.hold > 0 && this.type.flies && this.velocity.lengthSqr() > 0.05 && Galaxy.of(this.root.level()) != null) {
+            // coming in from space: the air burns around it
+            Vec3 m = this.middle().add(this.velocity.scale(3));
+            this.level().sendParticles(ParticleTypes.FLAME, true, true, m.x, m.y, m.z, 14, this.type.half * 0.7, this.type.height * 0.4, this.type.half * 0.7, 0.06);
+            this.level().sendParticles(ParticleTypes.CLOUD, true, true, m.x, m.y, m.z, 4, this.type.half * 0.7, 0.4, this.type.half * 0.7, 0.05);
+            if (this.hold % 8 == 0) {
+                this.level().playSound(null, m.x, m.y, m.z, SoundEvents.FIRE_AMBIENT, SoundSource.PLAYERS, 2.0F, 0.6F);
+            }
         }
         if (this.velocity.lengthSqr() < 1.0E-6) {
             this.velocity = Vec3.ZERO;
