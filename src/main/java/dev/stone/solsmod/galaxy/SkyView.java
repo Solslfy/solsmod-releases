@@ -57,6 +57,8 @@ final class SkyView {
     private static final int OFTEN = 4;
     private static final int EVERY = 5;
     private static final int SELDOM = 16;
+    /** How many entities may move per tick over time, however many planets there are: the closest go first, the others a moment later. */
+    private static final int BUDGET = 28;
     /** How many of the closest things have their name over them. */
     static final int NAMES = 6;
     /** Their eyes are this much under where what rides on them is. */
@@ -64,6 +66,7 @@ final class SkyView {
 
     private final Map<String, Drawn> drawn = new HashMap<>();
     private int ofEntity = -1;
+    private int allowed;
 
     /** How many of its entities the player has right now. */
     int size() {
@@ -101,6 +104,7 @@ final class SkyView {
         }
         List<Packet<? super ClientGamePacketListener>> out = new ArrayList<>();
         List<Integer> gone = new ArrayList<>();
+        this.allowed = Math.min(this.allowed, BUDGET) + BUDGET;
         double reach = reach(p);
         boolean riders = false;
         this.drawn.entrySet().removeIf(e -> {
@@ -131,7 +135,7 @@ final class SkyView {
                 riders = true;
                 d.sentAt = now;
                 d.next = now + 1 + i % 5;
-            } else if (now >= d.next) {
+            } else if (now >= d.next && this.allowed > 0) {
                 d.next = now + EVERY;
                 this.move(t, d, reach, now, i < OFTEN, out);
             }
@@ -249,6 +253,7 @@ final class SkyView {
 
     private void place(Thing t, Drawn d, Vec3 middle, double scale, int every, List<Packet<? super ClientGamePacketListener>> out) {
         d.sentTurn = t.turn;
+        this.allowed -= d.ids.length + (d.label < 0 ? 0 : 1);
         for (int i = 0; i < d.ids.length; i++) {
             List<DataValue<?>> data = new ArrayList<>(place(d.boxes.get(i), t, middle, scale));
             glide(data, every);
