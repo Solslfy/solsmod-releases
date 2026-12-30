@@ -301,7 +301,7 @@ public final class SpaceTest {
         this.t.waitFor("SpaceA to be told what to do", () -> this.a.overlays().stream().anyMatch(s -> s.contains("floating in space")));
         this.t.waitFor("SpaceA to be brought home", () -> this.g.on(this.p(this.a)) == this.home(this.a));
         check(this.t.fromServer(() -> this.p(this.a).isAlive() && this.p(this.a).getHealth() < 20), "it should hurt, but not kill");
-        check(this.a.wasTold("without a ship"), "nobody told them why");
+        this.t.waitFor("someone to tell them why", () -> this.a.wasTold("without a ship"));
     }
 
     /** Puts a ship with everyone in it somewhere else in space. */
@@ -856,7 +856,8 @@ public final class SpaceTest {
         Vec3 between = home.center().add(150, 10, 150);
         this.t.onServer(() -> {
             check(!this.g.inSky(between), "that's in a sky");
-            this.g.level().getChunk((int) between.x >> 4, (int) between.z >> 4);
+            // (waiting for the entities of chunks that nothing keeps loaded never ends)
+            this.g.level().getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(between)), 3);
             this.g.level().waitForEntities(net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(between)), 1);
             net.minecraft.nbt.CompoundTag state = new net.minecraft.nbt.CompoundTag();
             state.putFloat("fuel", 33);

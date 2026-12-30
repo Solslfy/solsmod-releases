@@ -549,6 +549,8 @@ final class Collision {
             m.prop = Arms.prop(level, Models.meteor(), from, 8.0F, 2);
             level.playSound(null, m.to, SoundEvents.FIREWORK_ROCKET_LARGE_BLAST_FAR, SoundSource.AMBIENT, 8.0F, 0.5F);
         }
+        // its chunks stay for a few seconds, so what stands in them is there when it lands: that's loaded after the blocks
+        level.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, ChunkPos.containing(m.to), 3);
         this.falling.add(m);
         return true;
     }
@@ -564,13 +566,16 @@ final class Collision {
                 level.sendParticles(ParticleTypes.FLAME, true, true, at.x, at.y + 1, at.z, 12, 0.6, 0.8, 0.6, 0.04);
                 level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, true, true, at.x, at.y + 2, at.z, 3, 0.5, 0.8, 0.5, 0.01);
             }
-            if (m.age >= 60) {
-                if (m.prop != null) {
-                    Arms.removeProp(m.prop);
-                }
+            if (m.age == 60 && m.prop != null) {
+                Arms.removeProp(m.prop);
+                m.prop = null;
+            }
+            // (never wait for it: that would hold up the whole server)
+            boolean ready = near(level, m.to, m.size + BUILT).stream().allMatch(c -> level.areEntitiesLoaded(c.pack()));
+            if (m.age >= 60 && (ready || m.age > 280)) {
                 this.falling.remove(m);
                 m.planet = this.galaxy.planet(m.planet.id); // (another one when its owner gave up meanwhile)
-                if (this.cant(m.planet) == null) {
+                if (ready && this.cant(m.planet) == null) {
                     this.crater(m);
                 }
                 this.galaxy.changed();
@@ -608,13 +613,8 @@ final class Collision {
             return false;
         }
         int r = size + BUILT;
-        for (ChunkPos c : ChunkPos.rangeClosed(ChunkPos.containing(at.offset(-r, 0, -r)), ChunkPos.containing(at.offset(r, 0, r))).toList()) {
-            level.getChunk(c.x(), c.z());
-        }
-        level.waitForEntities(ChunkPos.containing(at), 1);
-        AABB box = new AABB(at).inflate(r + 3, 14, r + 3);
-        if (!level.getEntities((Entity) null, box, e -> e.entityTags().contains(Rig.TAG) || !(e instanceof ServerPlayer) && (e instanceof net.minecraft.world.entity.decoration.HangingEntity
-            || e instanceof net.minecraft.world.entity.decoration.ArmorStand || e.hasCustomName() || e instanceof net.minecraft.world.entity.TamableAnimal t && t.isTame())).isEmpty()) {
+        near(level, at, r).forEach(c -> level.getChunk(c.x(), c.z()));
+        if (near(level, at, r).stream().allMatch(c -> level.areEntitiesLoaded(c.pack())) && someonesThing(level, at, r)) {
             return false;
         }
         PlanetShape shape = p.shape();
@@ -632,6 +632,17 @@ final class Collision {
             }
         }
         return true;
+    }
+
+    private static List<ChunkPos> near(ServerLevel level, BlockPos at, int r) {
+        return ChunkPos.rangeClosed(ChunkPos.containing(at.offset(-r - 3, 0, -r - 3)), ChunkPos.containing(at.offset(r + 3, 0, r + 3))).toList();
+    }
+
+    /** Ships, machines, pictures, armor stands and anything with a name or an owner. Only right once the chunks' entities are loaded. */
+    private static boolean someonesThing(ServerLevel level, BlockPos at, int r) {
+        return !level.getEntities((Entity) null, new AABB(at).inflate(r + 3, 14, r + 3), e -> !(e instanceof ServerPlayer) && (e.entityTags().contains(Rig.TAG)
+            || e instanceof net.minecraft.world.entity.decoration.HangingEntity || e instanceof net.minecraft.world.entity.decoration.ArmorStand || e.hasCustomName()
+            || e instanceof net.minecraft.world.entity.TamableAnimal t && t.isTame())).isEmpty();
     }
 
     private static double flat(BlockPos a, BlockPos b) {
