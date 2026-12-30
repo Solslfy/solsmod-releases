@@ -1,5 +1,6 @@
 package com.zack858.orbitalstrikewemmbu;
 
+import dev.stone.solsmod.PlayerLeaves;
 import com.mojang.authlib.GameProfile;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -66,7 +67,7 @@ public class DeathBanHandler {
                     }
                 }
             );
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> lastSafeGround.remove(handler.getPlayer().getUUID()));
+        PlayerLeaves.EVENT.register((handler, server) -> lastSafeGround.remove(handler.getPlayer().getUUID()));
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
             if (entity instanceof ServerPlayer player) {
                 // the settings of the world they died in, also when something outside it killed them (/kill from the console)

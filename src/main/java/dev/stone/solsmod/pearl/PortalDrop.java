@@ -1,5 +1,6 @@
 package dev.stone.solsmod.pearl;
 
+import dev.stone.solsmod.PlayerLeaves;
 import com.zack858.orbitalstrikewemmbu.WitherCannon;
 import dev.stone.solsmod.sub.SubSettings;
 import java.nio.file.Path;
@@ -16,7 +17,6 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
@@ -82,7 +82,7 @@ public final class PortalDrop {
         ServerTickEvents.END_SERVER_TICK.register(PortalBlocks::tick);
         ServerLifecycleEvents.SERVER_STARTED.register(PortalBlocks::load);
         ServerLifecycleEvents.SERVER_STOPPING.register(PortalDrop::finishNow);
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> putDown(handler.player, FLYERS.remove(handler.player.getUUID())));
+        PlayerLeaves.EVENT.register((handler, server) -> putDown(handler.player, FLYERS.remove(handler.player.getUUID())));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             PortalBlocks.stopped();
             FLYERS.clear();

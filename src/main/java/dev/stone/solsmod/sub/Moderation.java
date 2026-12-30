@@ -1,5 +1,6 @@
 package dev.stone.solsmod.sub;
 
+import dev.stone.solsmod.PlayerLeaves;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
@@ -725,7 +726,7 @@ public final class Moderation {
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> commands(d, env.includeDedicated));
         CommandRegistrationCallback.EVENT.register(Ranks.LATE, (d, ctx, env) -> teleport(d));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> joined(handler.getPlayer()));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {
+        PlayerLeaves.EVENT.register((handler, s) -> {
             STAFF_CHAT.remove(handler);
             ServerPlayer p = handler.getPlayer();
             if (Freeze.is(p) && s.isRunning() && !s.getPlayerList().getBans().isBanned(p.nameAndId())) {

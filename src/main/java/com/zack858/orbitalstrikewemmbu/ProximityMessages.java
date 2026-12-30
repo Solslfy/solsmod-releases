@@ -1,5 +1,6 @@
 package com.zack858.orbitalstrikewemmbu;
 
+import dev.stone.solsmod.PlayerLeaves;
 import dev.stone.solsmod.sub.Vanish;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
@@ -42,7 +43,7 @@ public class ProximityMessages {
                 tellNearby(handler.getPlayer(), "multiplayer.player.joined");
             }
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+        PlayerLeaves.EVENT.register((handler, server) -> {
             if (!Vanish.is(handler.getPlayer())) {
                 tellNearby(handler.getPlayer(), "multiplayer.player.left");
             }

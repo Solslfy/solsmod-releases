@@ -161,6 +161,8 @@ Before you call anything done, go through who can meet it, and test the ones it 
   Before a planet gets another owner or is reset, call `Aliens.changedHands`. What the traders sell can never be made into what one of them buys (a test looks at every recipe):
   keep that when you add a `Deal`. Tribute is made for time played, never taken from anyone. `Empires.bound` says who can't attack whom. Who may hurt a guard or soldier is
   `Fighter.with` and `foe`: nothing hurts them that they wouldn't shoot back at. What others are told about someone's doing names them with `Galaxy.actor` ("Someone" while vanished).
+- **Someone quits**: use `PlayerLeaves.EVENT`, never Fabric's `ServerPlayConnectionEvents.DISCONNECT`: that one runs on the network's thread when
+  the player closes their game, and changing the world there breaks its lists (crashes, chunks that stand still).
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved
