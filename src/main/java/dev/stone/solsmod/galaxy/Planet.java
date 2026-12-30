@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /** One planet: where it is, what it's made of and who owns it. */
@@ -129,9 +130,19 @@ final class Planet {
         return ((LandShape) this.shape()).village;
     }
 
-    /** Is this block something the aliens built? */
-    boolean built(BlockPos pos) {
-        return this.aliens != null && this.village().built.contains(BlockPos.asLong(pos.getX() - this.x(), pos.getY() - CENTER_Y, pos.getZ() - this.z()));
+    /** Did the aliens build this block, which is (or was) there? What someone put in its place, or inside a house, isn't theirs. */
+    boolean built(BlockPos pos, BlockState is) {
+        BlockState theirs = this.aliens == null || !this.village().built.contains(this.local(pos)) ? null : this.shape().at(pos.getX() - this.x(), pos.getY(), pos.getZ() - this.z());
+        return theirs != null && is.is(theirs.getBlock());
+    }
+
+    /** Is this the chest in their hall with what they own? */
+    boolean treasure(BlockPos pos) {
+        return this.aliens != null && this.village().treasure != null && this.village().treasure.asLong() == this.local(pos);
+    }
+
+    private long local(BlockPos pos) {
+        return BlockPos.asLong(pos.getX() - this.x(), pos.getY() - CENTER_Y, pos.getZ() - this.z());
     }
 
     boolean resetting() {

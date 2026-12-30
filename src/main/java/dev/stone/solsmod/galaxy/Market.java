@@ -256,7 +256,7 @@ final class Market implements Merchant {
     @Override
     public boolean stillValid(Player p) {
         return this.trader.isAlive() && !this.trader.isRemoved() && p.level() == this.trader.level() && p.distanceToSqr(this.trader) < 64
-            && this.galaxy.aliens.mood(this.planet, p.getUUID()).price > 0;
+            && this.galaxy.aliens.mood(this.planet, p.getUUID()).price > 0 && !this.galaxy.aliens.foe(this.planet, p.getUUID());
     }
 
     @Override

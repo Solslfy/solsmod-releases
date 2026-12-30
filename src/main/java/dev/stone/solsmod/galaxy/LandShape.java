@@ -436,7 +436,7 @@ final class LandShape extends HomeShape {
     /** Trees, boulders and the like. */
     private void grow(RandomSource random) {
         List<Stands> stands = new ArrayList<>();
-        int most = Arrays.stream(Land.values()).mapToInt(l -> l.trees).max().orElse(1);
+        int most = 60; // what Land.BAMBOO, the thickest, had when this was made. Fixed: another number would move the trees on every planet that exists
         int tries = (int) (Math.PI * this.radius * this.radius * most / 1000 * 1.3); // some of them find no room
         for (int i = 0; i < tries; i++) {
             int x = random.nextInt(this.wide) - this.radius;

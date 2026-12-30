@@ -57,6 +57,8 @@ final class Village {
     final List<Spot> spots = new ArrayList<>();
     /** Everything they built (also the square and the paths): breaking that makes them angry. */
     final LongOpenHashSet built = new LongOpenHashSet();
+    /** The chest in the hall with what they own, from the planet's middle. */
+    BlockPos treasure;
     private final List<Site> sites = new ArrayList<>();
     private final LongLinkedOpenHashSet paths = new LongLinkedOpenHashSet();
     private final RandomSource random;
@@ -239,7 +241,9 @@ final class Village {
         void put(int right, int up, int forward, BlockState s) {
             BlockPos pos = this.at(right, up, forward);
             Village.this.land.put(pos.getX(), pos.getY(), pos.getZ(), s.rotate(this.turn));
-            Village.this.built.add(pos.asLong());
+            if (!s.isAir()) {
+                Village.this.built.add(pos.asLong());
+            }
         }
 
         void put(int right, int up, int forward, String id) {
@@ -366,6 +370,7 @@ final class Village {
 
     /** The hall's: worth attacking them for. */
     private void treasure(Pen p, int right, int up, int forward) {
+        this.treasure = p.at(right, up, forward);
         p.chest(right, up, forward, "emerald", 14, "diamond", 9, "gold_ingot", 26, this.people.treasure, this.people.treasures, this.people.food, 16);
     }
 

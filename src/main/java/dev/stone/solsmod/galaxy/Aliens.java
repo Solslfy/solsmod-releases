@@ -187,7 +187,7 @@ final class Aliens {
         if (planet == null || !planet.alien()) {
             return;
         }
-        if (planet.built(pos)) {
+        if (planet.built(pos, was)) {
             this.wronged(p, planet, was.hasBlockEntity() ? 5 : 2, "You broke their village", false);
             return;
         }
@@ -204,7 +204,12 @@ final class Aliens {
     /** Someone opened a chest or the like on an alien planet. */
     void opened(ServerPlayer p, BlockPos pos) {
         Planet planet = this.galaxy.cellPlanet(pos.getX(), pos.getZ());
-        if (planet != null && planet.alien() && planet.built(pos)) {
+        if (planet == null || !planet.alien() || !planet.built(pos, p.level().getBlockState(pos))) {
+            return;
+        }
+        if (planet.treasure(pos) && p.level().getBlockEntity(pos) instanceof net.minecraft.world.Container c && !c.isEmpty()) {
+            this.wronged(p, planet, 40, "You rob their treasure", true);
+        } else {
             this.wronged(p, planet, 5, "That's theirs", false);
         }
     }
@@ -298,6 +303,9 @@ final class Aliens {
         Standing.Mood mood = this.mood(f.planet, p.getUUID());
         if (this.galaxy.invasionOf(f.planet) != null) {
             say(p, f, "Not now, we're under attack!");
+        } else if (mood.price > 0 && this.foe(f.planet, p.getUUID())) {
+            say(p, f, "Leave us alone! Come back when our guards have calmed down.");
+            f.mob.makeSound(SoundEvents.VILLAGER_NO);
         } else if (mood.price == 0) {
             say(p, f, "Leave us alone! (A tribute brings peace: /galaxy aliens)");
             f.mob.makeSound(SoundEvents.VILLAGER_NO);
@@ -305,6 +313,10 @@ final class Aliens {
             this.gift(p, f, p.getMainHandItem());
         } else if (f.role.trades()) {
             Player customer = Market.customer(f.mob);
+            if (customer instanceof ServerPlayer hidden && hidden != p && Vanish.is(hidden)) { // nobody may notice them
+                hidden.closeContainer();
+                customer = null;
+            }
             if (customer != null && customer != p) {
                 say(p, f, "One moment, someone else is trading with me.");
             } else {
@@ -333,7 +345,8 @@ final class Aliens {
         if (source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             return true;
         }
-        if (!(source.getEntity() instanceof ServerPlayer p)) {
+        ServerPlayer p = Fighter.behind(source);
+        if (p == null) {
             return false;
         }
         if (!p.isCreative() && (p.getUUID().equals(f.planet.owner) || p.getUUID().equals(f.planet.town.lord))) {
@@ -347,15 +360,15 @@ final class Aliens {
         this.wronged(by, f.planet, 5, "You hurt one of them", true);
     }
 
-    void folkFell(Folk f, Entity by) {
+    void folkFell(Folk f, ServerPlayer by) {
         ServerLevel level = this.galaxy.level();
         FOLK.remove(f.mob.getUUID());
         level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, f.mob.getX(), f.mob.getY(0.5), f.mob.getZ(), 20, 0.3, 0.6, 0.3, 0.03);
         level.playSound(null, f.mob.blockPosition(), SoundEvents.VILLAGER_DEATH, SoundSource.NEUTRAL, 1.0F, 1.0F);
         f.mob.discard();
         this.died(f.planet, f.mob);
-        if (by instanceof ServerPlayer p) {
-            this.wronged(p, f.planet, 30, "You killed one of them", true);
+        if (by != null) {
+            this.wronged(by, f.planet, 30, "You killed one of them", true);
         }
     }
 
@@ -420,7 +433,7 @@ final class Aliens {
         Mob[] here = this.villages.get(planet);
         Invasion attack = this.galaxy.invasionOf(planet);
         boolean seen = this.on && !planet.destroyed && !planet.resetting() && !planet.town.gone
-            && (attack != null || this.galaxy.players().stream().anyMatch(p -> planet.contains(p.position()))); // (guards also defend it against someone who stays away)
+            && (attack != null || this.galaxy.nuclear.missileTo(planet) != null || this.galaxy.players().stream().anyMatch(p -> planet.contains(p.position()))); // (guards also defend it against someone who stays away, and shoot at a missile)
         if (!seen) {
             // a moment longer, for someone who only steps out for a moment
             if (here != null && (planet.town.gone || planet.destroyed || !this.on || this.alone.merge(planet, 5, Integer::sum) > 100)) {
@@ -582,8 +595,8 @@ final class Aliens {
             s.raid -= 20;
             if (s.raid <= 0 && this.raid(p, c, people)) {
                 s.raid = RAID_PAUSE + p.getRandom().nextInt(RAID_PAUSE);
-            }
-            this.galaxy.changed();
+                this.galaxy.changed();
+            } // (how long it still takes is saved once a minute, by Empires.tick)
         }
     }
 
@@ -709,7 +722,7 @@ final class Aliens {
             if (came > 0) {
                 attack.helped = true;
                 this.galaxy.changed();
-                this.galaxy.announce("The " + people.title + " came to help " + c.name() + " on " + attack.planet.name + "!", people.color);
+                this.galaxy.announce("The " + people.title + " came to help " + this.galaxy.actor(c) + " on " + attack.planet.name + "!", people.color);
                 return;
             }
         }
@@ -799,7 +812,7 @@ final class Aliens {
         Gear.give(p, new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(planet.aliens.treasure)), planet.aliens.treasures * 2));
         SubServers.savePlayer(p);
         this.change(this.galaxy.civ(p), planet.aliens, -40, "You plundered " + planet.name);
-        this.galaxy.announce(this.galaxy.civ(p).name() + " plundered " + planet.name + ". The " + planet.aliens.title + " there fled", ChatFormatting.DARK_RED);
+        this.galaxy.announce(this.galaxy.actor(this.galaxy.civ(p)) + " plundered " + planet.name + ". The " + planet.aliens.title + " there fled", ChatFormatting.DARK_RED);
         return true;
     }
 }

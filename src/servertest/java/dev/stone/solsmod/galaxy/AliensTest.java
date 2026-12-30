@@ -49,6 +49,7 @@ public final class AliensTest extends AlienWorld {
         tests.put("aliens: saving a planet", t -> new AliensTest(t).saved());
         tests.put("aliens: allies come to help", t -> new AliensTest(t).allies());
         tests.put("aliens: cracking a planet", t -> new AliensTest(t).cracked());
+        tests.put("aliens: their treasure", t -> new AliensTest(t).treasure());
         tests.put("aliens: a nuclear missile", t -> new AliensTest(t).nuked());
         tests.put("aliens: power armor and uranium", t -> new AliensTest(t).nuclearAge());
         tests.put("aliens: turned off by an op", t -> new AliensTest(t).off());
@@ -507,6 +508,13 @@ public final class AliensTest extends AlienWorld {
         try {
             this.a.command("vanish");
             this.t.waitFor("AlienA to vanish", () -> dev.stone.solsmod.sub.Vanish.is(this.p(this.a)));
+            // they trade like everyone, but never stand in the way of someone who can't see them
+            this.village(this.b, p);
+            Aliens.Folk miner = this.one(p, Village.Role.MINER);
+            this.trades(this.a, miner);
+            check(this.trades(this.b, miner) != null && this.t.fromServer(() -> Market.customer(miner.mob()) == this.p(this.b)) && !this.b.wasTold("someone else is trading"), "someone vanished holds up a trader");
+            this.close(this.b);
+            this.t.onServer(() -> this.g.toHome(this.p(this.b), this.civ(this.b)));
             this.think(this.a, people, -100);
             Planet home = this.t.fromServer(() -> this.home(this.a));
             this.t.onServer(() -> this.g.aliens.standing(this.civ(this.a), people).raid = 20);
@@ -658,6 +666,33 @@ public final class AliensTest extends AlienWorld {
         check(this.alienPlanets().size() == 3, "there's a new planet for every one that's destroyed");
     }
 
+    /** Robbing the hall is worse than looking into a cupboard, and what a player put there isn't theirs. */
+    private void treasure() {
+        this.in(this.b);
+        People people = People.CINDARI;
+        Planet p = this.planet(people);
+        this.think(this.b, people, 50);
+        this.village(this.b, p);
+        this.tough(this.b);
+        BlockPos at = p.village().treasure.offset(p.x(), Planet.CENTER_Y, p.z());
+        this.t.onServer(() -> {
+            check(p.treasure(at) && this.g.level().getBlockEntity(at) instanceof net.minecraft.world.Container c && !c.isEmpty(), "there's no treasure at " + at);
+            check(p.built(at, Blocks.CHEST.defaultBlockState()) && !p.built(at, Blocks.TORCH.defaultBlockState()) && !p.built(at.above(), Blocks.AIR.defaultBlockState()) && !p.built(at.above(), Blocks.CHEST.defaultBlockState()), "what a player puts into their hall is theirs");
+            SubServers.teleportTo(this.p(this.b), this.g.level(), Vec3.atBottomCenterOf(at).add(0, 1, 0), 0, 0);
+        });
+        this.ready(this.b);
+        this.b.useOn(at, false);
+        this.t.waitFor("them to mind it", () -> this.g.aliens.standing(this.civ(this.b), people).points <= 10);
+        check(this.points(this.b, people) == 10 && this.t.fromServer(() -> this.g.aliens.foe(p, this.b.uuid())), "robbing them costs " + (50 - this.points(this.b, people)) + " points, or their guards don't care");
+        this.close(this.b);
+        Aliens.Folk miner = this.one(p, Village.Role.MINER);
+        this.t.onServer(() -> SubServers.teleportTo(this.p(this.b), this.g.level(), miner.mob().position().add(1.2, 0, 1.2), 0, 0));
+        sleep(400);
+        this.b.useOn(miner.mob().getId(), false);
+        this.told(this.b, "Leave us alone! Come back when our guards have calmed down");
+        this.think(this.b, people, 0);
+    }
+
     private boolean launch(Planet to) {
         return this.t.fromServer(() -> {
             Rig pad = Rig.place(this.g.level(), RigType.MISSILE, this.p(this.a).position().add(3, 0, 0), 0, this.a.uuid(), null);
@@ -690,18 +725,16 @@ public final class AliensTest extends AlienWorld {
         this.told(this.b, "There's peace with");
         check(this.t.fromServer(() -> this.g.nuclear.missiles.isEmpty() && this.g.nuclear.zones.isEmpty()), "it hit vassals");
         this.t.onServer(() -> p.town.lord = null);
-        // guards shoot at the one that falls on them
-        this.village(this.b, p);
-        this.t.onServer(() -> {
-            this.p(this.b).setGameMode(GameType.CREATIVE);
-            SubServers.teleportTo(this.p(this.b), this.g.level(), p.center().add(0, 60, 60), 0, 0);
-        });
-        this.t.waitFor("the guards", () -> this.fighters(p, Fighter.Kind.GUARD).size() == 6);
+        // guards shoot at the one that falls on them, also while no player is there
+        check(this.t.fromServer(() -> this.g.players().stream().noneMatch(x -> p.contains(x.position()))) && this.folk(p).isEmpty(), "someone's there already");
         check(this.launch(p), "a second one can't be launched");
         this.t.onServer(() -> this.g.nuclear.missiles.getFirst().left = Missile.FALL + 110);
         this.t.waitFor("the missile to fall", () -> this.rig(RigType.WARHEAD) != null);
         Rig falling = this.t.fromServer(() -> this.rig(RigType.WARHEAD));
-        this.t.waitFor("the guards to shoot at it", () -> falling.health < RigType.WARHEAD.health);
+        this.t.waitFor("the guards to shoot at it", () -> {
+            this.g.nuclear.missiles.forEach(m -> m.left = Math.max(m.left, 25)); // it stays up there until they do
+            return falling.health < RigType.WARHEAD.health;
+        });
         this.t.onServer(() -> {
             falling.health = RigType.WARHEAD.health;
             this.g.nuclear.missiles.getFirst().left = 2;
@@ -722,8 +755,10 @@ public final class AliensTest extends AlienWorld {
         check(this.t.fromServer(() -> same.town.dead.size()) > 0, "nobody died there");
         // another owner, and nothing of it is left
         this.t.onServer(() -> {
+            this.g.nuclear.explode(same, same.center().add(0, 40, 0), 5, null, 9, 9000);
             this.g.conquered(same, this.a.uuid(), "AlienA");
             check(this.g.nuclear.zones.stream().noneMatch(z -> z.planet == same.id), "radiation stays on a conquered planet");
+            check(this.g.nuclear.digging(), "a crater stops half way when the planet is conquered");
             this.g.nuclear.explode(same, same.center().add(0, 40, 0), 5, null, 9, 9000);
             check(this.g.nuclear.zones.stream().anyMatch(z -> z.planet == same.id), "a reactor leaves nothing on a conquered planet");
             this.g.nuclear.forget(same.id);
