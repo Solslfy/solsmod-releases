@@ -1,5 +1,6 @@
 package dev.stone.solsmod.sub;
 
+import dev.stone.solsmod.PlayerLeaves;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.stone.solsmod.SolsMod;
@@ -23,7 +24,6 @@ import java.util.zip.ZipOutputStream;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
@@ -126,7 +126,7 @@ public final class WorldTransfer {
         PayloadTypeRegistry.serverboundPlay().register(Piece.TYPE, Piece.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Start.TYPE, (p, ctx) -> start(ctx.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(Piece.TYPE, (p, ctx) -> piece(ctx.player(), p));
-        ServerPlayConnectionEvents.DISCONNECT.register((h, s) -> cancel(h.getPlayer().getUUID()));
+        PlayerLeaves.EVENT.register((h, s) -> cancel(h.getPlayer().getUUID()));
         ServerLifecycleEvents.SERVER_STOPPING.register(s -> List.copyOf(UPLOADS.keySet()).forEach(WorldTransfer::cancel));
         CommandRegistrationCallback.EVENT.register((d, ctx, env) -> d.register(Commands.literal("solsmod-world-export")
             .requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) || s.getServer() != null && s.getServer().isSingleplayer())

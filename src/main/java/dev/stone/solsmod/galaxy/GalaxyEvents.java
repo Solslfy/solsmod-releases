@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.PlayerLeaves;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.HashMap;
 import java.util.List;
@@ -46,7 +47,7 @@ public final class GalaxyEvents {
     /** Before the sub servers' own events: someone who leaves in a ship must be out of it when their state is saved. */
     public static void register() {
         GalaxyCommands.register();
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {
+        PlayerLeaves.EVENT.register((handler, s) -> {
             Galaxy.leaving(handler.getPlayer());
             Arms.forget(handler.getPlayer().getUUID());
             CLICKED.remove(handler.getPlayer().getUUID());
