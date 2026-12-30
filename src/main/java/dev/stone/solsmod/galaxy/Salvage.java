@@ -5,6 +5,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
@@ -81,7 +82,7 @@ final class Salvage {
     }
 
     /** Counts this whole chunk, and empties its chests: what was counted is nowhere else any more. */
-    static void collect(ServerLevel level, Planet planet, LevelChunk chunk, Haul haul) {
+    static void collect(ServerLevel level, Planet planet, LevelChunk chunk, Haul haul, Set<UUID> taken) {
         HolderLookup.Provider registries = level.registryAccess();
         ItemStack plain = pick(registries, false);
         ItemStack silk = pick(registries, true);
@@ -137,7 +138,18 @@ final class Salvage {
             }
         }
         for (Entity e : level.getEntities((Entity) null, box(level, chunk), e -> !(e instanceof Player))) {
-            things(e, haul, registries);
+            things(e, haul, registries, taken);
+        }
+    }
+
+    /** Something that was counted (`Galaxy.taken`) came back, because the server crashed before its chunk was saved: it goes, with what's in it. */
+    static void again(Entity e) {
+        if (!e.isRemoved()) {
+            if (e instanceof ContainerEntity chest) {
+                chest.clearItemStacks();
+            }
+            e.ejectPassengers();
+            e.discard();
         }
     }
 
@@ -157,7 +169,7 @@ final class Salvage {
     }
 
     /** What lies around, hangs on the walls or stands there with something in it. */
-    private static void things(Entity e, Haul haul, HolderLookup.Provider registries) {
+    private static void things(Entity e, Haul haul, HolderLookup.Provider registries, Set<UUID> taken) {
         if (e.entityTags().contains(Rig.TAG) || e.entityTags().contains(Rig.TEMP)) {
             return; // its ships and machines are counted when they blow up
         }
@@ -183,6 +195,7 @@ final class Salvage {
         } else {
             return;
         }
+        taken.add(e.getUUID());
         e.ejectPassengers();
         e.discard();
     }

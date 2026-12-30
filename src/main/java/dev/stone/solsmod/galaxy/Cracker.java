@@ -1115,6 +1115,7 @@ final class Cracker extends Vessel {
         this.faults.putIfAbsent(Fault.LENS, 0);
         this.galaxy.changed();
         this.tellCrew(planet.name + " is gone. The weapon cools down for " + Galaxy.minutes(COOL) + ": whatever you repair in engineering makes that shorter. What was of worth there comes into the hold", ChatFormatting.GOLD);
+        this.galaxy.save(true); // the planet's end is saved already: a crash can't give it a weapon that's still cool
     }
 
     /** The attack ended without a shot: its light over the planet was shot down. */

@@ -1,6 +1,7 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.sub.SubServers;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -121,6 +122,7 @@ final class Orbital {
         Orbital o = new Orbital(p.getUUID(), at);
         o.build(level);
         g.space.orbitals().add(o);
+        g.space.built(at);
         g.civ(p).course = COURSE;
         held.consume(1, p);
         // both right away: after a crash they'd have the kit and the station, or neither
@@ -142,7 +144,11 @@ final class Orbital {
     void again(ServerLevel level) {
         if (!this.built && level.isLoaded(this.at.offset(WIDE, 0, WIDE)) && level.isLoaded(this.at.offset(-WIDE, 0, -WIDE))
             && level.isLoaded(this.at.offset(WIDE, 0, -WIDE)) && level.isLoaded(this.at.offset(-WIDE, 0, WIDE))) {
-            this.build(level);
+            // (after a normal stop it was saved after all: what they changed on it stays)
+            if (List.of(this.at, this.at.offset(0, 0, -14), this.at.offset(14, 2, -11), this.at.offset(-14, 2, -11), this.at.offset(0, 0, DECK)).stream().anyMatch(p -> level.getBlockState(p).isAir())) {
+                this.build(level);
+            }
+            this.built = true;
         }
     }
 
@@ -207,8 +213,8 @@ final class Orbital {
     }
 
     /** Its owner starts over: nothing of theirs stays. */
-    void clear(ServerLevel level) {
-        for (BlockPos pos : BlockPos.betweenClosed(this.at.offset(-WIDE, -DOWN, -WIDE), this.at.offset(WIDE, UP, WIDE))) {
+    static void clear(ServerLevel level, BlockPos at) {
+        for (BlockPos pos : BlockPos.betweenClosed(at.offset(-WIDE, -DOWN, -WIDE), at.offset(WIDE, UP, WIDE))) {
             BlockState was = level.getBlockState(pos); // (loads its chunks for a moment)
             if (!was.isAir()) {
                 level.removeBlockEntity(pos); // without dropping what's in it

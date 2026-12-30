@@ -44,6 +44,10 @@ public final class GalaxyEvents {
     /** Logged in right here (the lobby is off): they get their ship back once they're really in the world. */
     private static final java.util.Set<UUID> ARRIVING = new java.util.HashSet<>();
 
+    static void arrivesLater(ServerPlayer p) {
+        ARRIVING.add(p.getUUID());
+    }
+
     /** Before the sub servers' own events: someone who leaves in a ship must be out of it when their state is saved. */
     public static void register() {
         GalaxyCommands.register();
@@ -59,6 +63,7 @@ public final class GalaxyEvents {
         });
         ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
             Rig.loaded(e, level);
+            Galaxy.loaded(e, level);
             Invasion.trooperLoaded(e);
         });
         ServerEntityEvents.ENTITY_UNLOAD.register((e, level) -> {
@@ -71,6 +76,9 @@ public final class GalaxyEvents {
                 ServerPlayer p = s.getPlayerList().getPlayer(id);
                 if (p != null && !p.connection.hasClientLoaded()) {
                     return false; // their game is still loading the world
+                }
+                if (p != null && Rig.waits(p)) {
+                    return false;
                 }
                 if (p != null) {
                     Galaxy.arrived(p);

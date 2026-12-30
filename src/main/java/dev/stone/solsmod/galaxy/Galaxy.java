@@ -92,6 +92,8 @@ public final class Galaxy {
     /** What was collected from the planets that were destroyed. */
     final List<Haul> hauls = new ArrayList<>();
     private int nextHaul = 1;
+    /** What lay around, hung or stood on a planet, and was counted since the world was saved: after a crash it's there again, and then it goes. */
+    final java.util.Set<UUID> taken = new java.util.HashSet<>();
     /** Who broke or hurt something on someone else's planet, and until when (server ticks) every turret shoots at them for it. */
     final Map<UUID, Integer> hostile = new java.util.HashMap<>();
     private static final int ANGRY = 20 * 60 * 5;
@@ -224,6 +226,10 @@ public final class Galaxy {
                 this.spoiled.add(cell);
             }
             this.nextHaul = t.getIntOr("next_haul", 1);
+            long[] taken = t.getLongArray("taken").orElse(new long[0]);
+            for (int i = 0; i + 1 < taken.length; i += 2) {
+                this.taken.add(new UUID(taken[i], taken[i + 1]));
+            }
             for (var e : t.getListOrEmpty("hauls")) {
                 Haul h = e instanceof CompoundTag tag ? Haul.load(tag, this.server.registryAccess()) : null;
                 if (h != null) {
@@ -287,6 +293,7 @@ public final class Galaxy {
         ListTag hauls = new ListTag();
         this.hauls.forEach(h -> hauls.add(h.save(this.server.registryAccess())));
         t.put("hauls", hauls);
+        t.putLongArray("taken", this.taken.stream().flatMapToLong(id -> java.util.stream.LongStream.of(id.getMostSignificantBits(), id.getLeastSignificantBits())).toArray());
         this.vessels.save(t);
         Path f = this.file();
         Path part = f.resolveSibling(FILE + ".part");
@@ -806,6 +813,15 @@ public final class Galaxy {
             c.flying = null;
             g.changed();
         }
+        if (Rig.waits(p)) {
+            GalaxyEvents.arrivesLater(p); // the ship they were saved in is still being loaded
+            return;
+        }
+        Rig in = Rig.under(p);
+        if (in != null) {
+            in.outOfTheRock(); // they were saved in it (the server crashed), and go on where they were
+            return;
+        }
         Vec3 at = p.position();
         boolean stuck = p.level().getBlockState(BlockPos.containing(p.getEyePosition())).isSuffocating(p.level(), BlockPos.containing(p.getEyePosition())); // the planet grew there meanwhile
         if ((g.on(p) == null && !onStation(p) && !g.vessels.staysIn(p, c) && !(p.level() == g.space.level() && g.space.orbital(at) != null) || stuck) && !p.isCreative() && !p.isSpectator()) {
@@ -1288,10 +1304,16 @@ public final class Galaxy {
 
     /** The world is on the disk now, so what grew, blew up or was reset before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
     void worldSaved(boolean forced) {
-        if (this.level().noSave && !forced) {
+        this.hangar.worldSaved(forced);
+        if ((this.level().noSave || this.space.level().noSave) && !forced) {
             return;
         }
         this.vessels.worldSaved();
+        this.space.worldSaved();
+        if (!this.taken.isEmpty() && this.planets.values().stream().allMatch(p -> p.blown >= p.counted)) { // (after a crash: not before all of it was there once)
+            this.taken.clear();
+            this.changed();
+        }
         for (Planet p : this.planets.values()) {
             if (p.grownSaved != p.grown || p.blownSaved != p.blown || p.resetSaved != p.reset) {
                 p.grownSaved = p.grown;
@@ -1329,6 +1351,14 @@ public final class Galaxy {
         return haul;
     }
 
+    /** Something was loaded: was it counted already? */
+    static void loaded(net.minecraft.world.entity.Entity e, ServerLevel level) {
+        Galaxy g = of(level);
+        if (g != null && g.taken.contains(e.getUUID())) {
+            level.getServer().schedule(new net.minecraft.server.TickTask(0, () -> Salvage.again(e)));
+        }
+    }
+
     /** What's collected from this planet, or null when it isn't (any more). */
     Haul haulOf(Planet planet) {
         return this.hauls.stream().filter(h -> h.planet == planet.id).findFirst().orElse(null);
@@ -1362,7 +1392,7 @@ public final class Galaxy {
         }
         int cx = (planet.x() >> 4) - around + planet.blown % wide;
         int cz = (planet.z() >> 4) - around + planet.blown / wide;
-        if (haul != null && planet.blown >= planet.counted) {
+        if (haul != null && planet.blown >= planet.counted || planet.blown < planet.counted && !this.taken.isEmpty()) {
             if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
                 // its machines, chest minecarts and what lies around: they load a moment later than the blocks
                 for (int ahead = 0; ahead < 4; ahead++) {
@@ -1375,7 +1405,7 @@ public final class Galaxy {
         LevelChunk chunk = level.getChunk(cx, cz);
         if (planet.blown >= planet.counted) {
             if (haul != null) {
-                Salvage.collect(level, planet, chunk, haul);
+                Salvage.collect(level, planet, chunk, haul, this.taken);
             }
             planet.counted = planet.blown + 1;
         }

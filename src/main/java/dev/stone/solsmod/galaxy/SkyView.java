@@ -46,6 +46,7 @@ final class SkyView {
         boolean real;
         Vec3 sent;
         double sentScale;
+        int sentAt;
         float sentTurn;
         int next;
         int turns;
@@ -54,6 +55,8 @@ final class SkyView {
     /** A ball this many radiuses away is small enough for its simple look, and this many of the closest are sent more often. */
     private static final double SIMPLE = 16;
     private static final int OFTEN = 4;
+    private static final int EVERY = 5;
+    private static final int SELDOM = 16;
     /** How many of the closest things have their name over them. */
     static final int NAMES = 6;
     /** Their eyes are this much under where what rides on them is. */
@@ -126,11 +129,11 @@ final class SkyView {
                 d = this.make(p, t, boxes, real, says, reach, out);
                 this.drawn.put(t.key, d);
                 riders = true;
+                d.sentAt = now;
                 d.next = now + 1 + i % 5;
             } else if (now >= d.next) {
-                int every = i < OFTEN ? 4 : 12;
-                d.next = now + every;
-                this.move(p, t, d, reach, every, out);
+                d.next = now + EVERY;
+                this.move(t, d, reach, now, i < OFTEN, out);
             }
         }
         if (riders) {
@@ -218,23 +221,27 @@ final class SkyView {
         return d;
     }
 
-    private void move(ServerPlayer p, Thing t, Drawn d, double reach, int every, List<Packet<? super ClientGamePacketListener>> out) {
+    private void move(Thing t, Drawn d, double reach, int now, boolean often, List<Packet<? super ClientGamePacketListener>> out) {
         if (d.real) {
             if (d.sent.distanceToSqr(t.there) > 1.0E-4) {
                 d.sent = t.there;
                 out.add(new ClientboundEntityPositionSyncPacket(d.ids[0], new PositionMoveRotation(t.there, Vec3.ZERO, 0, 0), false));
             }
             if (++d.turns % 8 == 0) {
-                this.place(t, d, Vec3.ZERO, 1, every * 8, out);
+                this.place(t, d, Vec3.ZERO, 1, EVERY * 8, out);
             }
             return;
         }
         double distance = t.way.length();
         double scale = drawnAt(distance, reach) / distance;
         Vec3 dir = t.way.normalize();
-        // nobody sees a tenth of a degree
-        if (dir.distanceToSqr(d.sent) > 4.0E-6 || Math.abs(scale / d.sentScale - 1) > 0.01 || Math.abs(t.turn - d.sentTurn) > 0.12) {
-            this.place(t, d, middle(t, false, scale), scale, every, out);
+        double off = dir.distanceTo(d.sent);
+        double bigger = Math.abs(scale / d.sentScale - 1);
+        int ago = now - d.sentAt;
+        // nobody sees a tenth of a degree, and what's further away waits for a moment unless it's more than a degree and a half
+        if ((often || ago >= SELDOM) && (off > 0.002 || bigger > 0.01 || Math.abs(t.turn - d.sentTurn) > 0.12) || off > 0.026 || bigger > 0.05) {
+            this.place(t, d, middle(t, false, scale), scale, Math.clamp(ago, EVERY, SELDOM), out); // as long as it took, so it moves on evenly
+            d.sentAt = now;
             d.sent = dir;
             d.sentScale = scale;
         }

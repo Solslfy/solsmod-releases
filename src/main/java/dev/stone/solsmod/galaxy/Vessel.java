@@ -351,10 +351,19 @@ abstract class Vessel {
 
     private void missing() {
         for (Map.Entry<String, CompoundTag> e : List.copyOf(this.docked.entrySet())) {
-            RigType type = RigType.byId(e.getValue().getStringOr("type", ""));
+            String ship = e.getKey();
+            CompoundTag t = e.getValue();
+            RigType type = RigType.byId(t.getStringOr("type", ""));
+            // (wherever it is: there's never a second one)
+            if (type == null || Rig.all().stream().anyMatch(r -> r.ship().equals(ship)) || this.galaxy.shipStored(ship) || this.galaxy.outdated(ship, t.getIntOr("trips", 0))) {
+                continue;
+            }
+            UUID owner = Galaxy.uuid(t.getStringOr("owner", ""));
             BlockPos bay = this.bay(type);
-            if (type != null && bay != null && this.rigs().stream().noneMatch(r -> r.ship().equals(e.getKey()))) {
-                Rig.place(this.level(), type, this.at(bay).add(0, 0.05, 0), 0, Galaxy.uuid(e.getValue().getStringOr("owner", "")), e.getValue());
+            if (bay != null) {
+                Rig.place(this.level(), type, this.at(bay).add(0, 0.05, 0), 0, owner, t);
+            } else if (owner != null) {
+                this.galaxy.hangar.keep(ship, t.copy(), this.title());
             }
         }
     }
@@ -364,7 +373,7 @@ abstract class Vessel {
         return type == null ? null : this.plan().spots("bay").stream().filter(b -> this.rigs().stream().noneMatch(r -> r.position().distanceTo(this.at(b)) < 4.5 + type.half)).findFirst().orElse(null);
     }
 
-    private static CompoundTag packed(Rig r) {
+    static CompoundTag packed(Rig r) {
         CompoundTag t = r.state();
         t.putString("type", r.type.id());
         t.putString("owner", r.owner == null ? "" : r.owner.toString());
@@ -490,10 +499,31 @@ abstract class Vessel {
         rig.moveTo(this.at(this.plan().spot("bay")).add(0, 0.05, 0));
     }
 
-    /** Someone in its rooms: who falls out of them is put back. */
+    /** Whom its rooms weren't there for yet. */
+    private final Set<UUID> waited = new java.util.HashSet<>();
+
+    /**
+     * Its rooms are being made again: after a restart nobody knows if the world was saved with them. Mostly they're there,
+     * and nobody notices. Whoever has no floor stays at the way in until it's done.
+     */
+    void waits(ServerPlayer p) {
+        p.resetFallDistance();
+        if (!p.isPassenger() && this.level().noCollision(p, p.getBoundingBox().move(0, -1.5, 0))) {
+            this.waited.add(p.getUUID());
+            SubServers.teleportTo(p, this.level(), this.at(this.plan().spot("arrive")), p.getYRot(), 0);
+        }
+    }
+
+    /** Someone in its rooms: who falls out of them, or is in a wall, is put back. */
     void tick(ServerPlayer p, Civ c) {
         Vec3 at = this.in(p.position());
         Plan plan = this.plan();
+        BlockPos eye = BlockPos.containing(p.getEyePosition());
+        if (this.waited.remove(p.getUUID()) || this.age % 20 == 0 && !p.isPassenger() && this.level().getBlockState(eye).isSuffocating(this.level(), eye)) {
+            SubServers.teleportTo(p, this.level(), this.at(plan.spot("arrive")), p.getYRot(), 0);
+            p.resetFallDistance();
+            return;
+        }
         if (!p.isPassenger() && p.isAlive() && (at.y < -2 || at.z < 0.4 || at.z > plan.length + 2 || at.y > plan.height + 6 || Math.abs(at.x) > plan.half + 2)) {
             SubServers.teleportTo(p, this.level(), this.at(plan.spot("arrive")), 0, 0);
             p.resetFallDistance();
@@ -563,16 +593,17 @@ abstract class Vessel {
             this.out(p, why);
         }
         this.countIfLoaded();
+        Map<String, CompoundTag> ships = new LinkedHashMap<>(this.docked);
+        this.docked.clear();
+        this.rigs().forEach(Rig::remove); // (first: what's removed is forgotten everywhere)
         Set<UUID> owners = new java.util.HashSet<>();
-        for (CompoundTag t : this.docked.values()) {
+        for (CompoundTag t : ships.values()) {
             UUID owner = Galaxy.uuid(t.getStringOr("owner", ""));
             if (owner != null) {
                 this.galaxy.hangar.keep(t.getStringOr("ship", ""), t.copy(), this.title());
                 owners.add(owner);
             }
         }
-        this.docked.clear();
-        this.rigs().forEach(Rig::remove);
         this.hide();
         this.galaxy.vessels.remove(this);
         for (UUID who : owners) {

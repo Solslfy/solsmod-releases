@@ -412,10 +412,29 @@ public final class CrackerTest extends GalaxyPlay {
         this.t.onServer(() -> SubServers.join(this.p(back), NAME));
         this.ready(back);
         sleep(1000);
-        Cracker now = this.shipOf(a);
-        check(this.t.fromServer(() -> Vessels.aboard(this.p(back)) == now && this.p(back).position().distanceTo(stood) < 2), "after logging out aboard they're at " + this.t.fromServer(() -> this.p(back).position()));
-        check(this.t.fromServer(() -> now.title().equals("Old Betsy") && now.crewed(back.uuid()) && !now.can(this.p(back), Cracker.Role.ENGINEER) && now.cells == 2 && now.mode == Cracker.Mode.OFF && now.docked.containsKey(is)), "a restart forgot something about the ship");
+        Cracker still = this.shipOf(a);
+        check(this.t.fromServer(() -> Vessels.aboard(this.p(back)) == still && this.p(back).position().distanceTo(stood) < 2), "after logging out aboard they're at " + this.t.fromServer(() -> this.p(back).position()));
+        check(this.t.fromServer(() -> still.title().equals("Old Betsy") && still.crewed(back.uuid()) && !still.can(this.p(back), Cracker.Role.ENGINEER) && still.cells == 2 && still.mode == Cracker.Mode.OFF && still.docked.containsKey(is)), "a restart forgot something about the ship");
         check(this.t.fromServer(() -> Rig.all().stream().filter(r -> r.ship().equals(is)).count()) == 1, "after a restart the ship in the hangar is there " + this.t.fromServer(() -> Rig.all().stream().filter(r -> r.ship().equals(is)).count()) + " times");
+
+        check(this.t.fromServer(() -> !this.file().getCompoundOrEmpty("hangar").contains(is)), "the ship in the hangar is also on its way home");
+
+        // a crash: the world on the disk is from before the rooms were made, and before the ship flew in
+        this.t.onServer(() -> {
+            Rig.all().stream().filter(r -> r.ship().equals(is)).findFirst().orElseThrow().root.discard();
+            for (BlockPos pos : BlockPos.betweenClosed(still.block(new BlockPos(-15, 0, 0)), still.block(new BlockPos(15, 12, 30)))) {
+                still.level().setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+            }
+            still.built = 0;
+            still.builtSaved = 0;
+        });
+        this.reopen();
+        Cracker now = this.shipOf(a);
+        this.ready(now);
+        this.t.waitFor("the ship in the hangar to be back", () -> Rig.all().stream().filter(r -> r.ship().equals(is) && now.holds(r.root)).count() == 1);
+        sleep(1500);
+        check(this.t.fromServer(() -> Vessels.aboard(this.p(a)) == now && this.p(a).onGround() && this.p(a).isAlive() && Vessels.aboard(this.p(back)) == now), "a crash threw them out: " + this.t.fromServer(() -> this.p(a).position() + " " + this.p(back).position()));
+        check(this.t.fromServer(() -> Rig.all().stream().filter(r -> r.ship().equals(is)).count() == 1 && now.docked.containsKey(is) && now.level().getBlockState(now.block(new BlockPos(0, 2, 15))).is(PlanetType.block("blue_concrete").getBlock())), "after a crash the hangar isn't as it was");
 
         // home without a ship of your own
         this.click(back, now, Cracker.POD);

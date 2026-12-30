@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.sub.SubServers;
 import dev.stone.solsmod.sub.Vanish;
 import java.util.ArrayList;
 import java.util.List;
@@ -368,6 +369,8 @@ final class SpaceProgram {
         rig.more.putBoolean(key, true);
         rig.changed();
         held.consume(1, p);
+        Galaxy.around(rig.level()).hangar.secure(rig); // both right away: after a crash they'd have the engine in the ship or in their hand
+        SubServers.savePlayer(p);
         p.level().playSound(null, p.blockPosition(), SoundEvents.SMITHING_TABLE_USE, SoundSource.PLAYERS, 1.0F, 1.0F);
         Galaxy.say(p, engine == Gear.ION_DRIVE ? "Ion Drive built in: in space this ship flies 1.6 times as fast on half the fuel"
             : "Warp Drive built in: in space, open /galaxy map and right-click a planet to jump there", ChatFormatting.GREEN);

@@ -44,6 +44,7 @@ public final class SalvageTest extends GalaxyPlay {
     /** A planet with a house of GalB's on it is blown up: ore, blocks, chests, machines and what lies around are all in the boxes, once. */
     private void collected() throws Exception {
         TestClient a = this.join("SalvA");
+        java.util.UUID[] lay = new java.util.UUID[1];
         TestClient b = this.join("SalvB");
         Planet pb = this.home(b);
         BlockPos at = this.floor(b);
@@ -67,6 +68,7 @@ public final class SalvageTest extends GalaxyPlay {
             ItemEntity lost = new ItemEntity(level, at.getX() + 4.5, at.getY() + 0.5, at.getZ() - 3.5, new ItemStack(Items.TOTEM_OF_UNDYING));
             lost.setNeverPickUp();
             level.addFreshEntity(lost);
+            lay[0] = lost.getUUID();
             ArmorStand stand = EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.COMMAND);
             stand.snapTo(Vec3.atBottomCenterOf(at.offset(5, 0, 5)), 0, 0);
             stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.TURTLE_HELMET));
@@ -92,7 +94,7 @@ public final class SalvageTest extends GalaxyPlay {
         Haul haul = this.t.fromServer(() -> this.g.haulOf(pb));
         check(haul != null && haul.ship == -1, "nothing is collected");
         // halfway: the file already has what's counted, before the chunk it came from can be saved
-        this.t.waitFor("some of it to be blown up", () -> pb.blown > 100);
+        this.t.waitFor("some of it to be blown up", () -> pb.blown > 100 && this.g.taken.contains(lay[0]));
         this.t.onServer(() -> {
             CompoundTag file = this.file();
             CompoundTag saved = file.getListOrEmpty("planets").stream().map(e -> (CompoundTag) e).filter(p -> p.getIntOr("id", -1) == pb.id).findFirst().orElseThrow();
@@ -111,6 +113,12 @@ public final class SalvageTest extends GalaxyPlay {
                 level.setBlock(new BlockPos(cx * 16 + i % 16, 90, cz * 16 + i / 16), Blocks.BEACON.defaultBlockState(), 2);
             }
             pb.blown = back;
+            check(this.file().getLongArray("taken").orElse(new long[0]).length >= 4, "the file doesn't say what lay around");
+            // what lay around comes back as well, as it was: with the same id
+            ItemEntity again = new ItemEntity(level, cx * 16 + 8.5, 91, cz * 16 + 8.5, new ItemStack(Items.TOTEM_OF_UNDYING));
+            again.setUUID(lay[0]);
+            again.setNoGravity(true);
+            level.addFreshEntity(again);
             return haul.count(Items.BEACON);
         });
         check(before == 0, "beacons from nowhere");
@@ -118,6 +126,9 @@ public final class SalvageTest extends GalaxyPlay {
         System.out.println("SOLSTEST collecting a planet took " + (System.currentTimeMillis() - began) + " ms, " + this.t.fromServer(() -> haul.boxes().size()) + " boxes");
         this.t.onServer(() -> {
             check(haul.done && haul.count(Items.BEACON) == 0, "after a crash a chunk was counted twice");
+            check(level.getEntity(lay[0]) == null, "after a crash the totem is in the boxes and on the ground");
+            this.g.worldSaved(true);
+            check(this.g.taken.isEmpty(), "it never forgets what lay around");
             check(haul.count(Items.GOLD_BLOCK) == 9 && haul.count(Items.GLASS) >= 1 && haul.count(Items.IRON_DOOR) == 1, "blocks they had put there: " + haul.count(Items.GOLD_BLOCK) + " gold blocks, " + haul.count(Items.IRON_DOOR) + " doors");
             check(haul.count(Items.NETHER_STAR) == 5 && haul.count(Items.DIAMOND_SWORD) == 1 && haul.count(Items.SHULKER_BOX) == 1, "what was in the chest isn't there");
             check(haul.count(Items.TOTEM_OF_UNDYING) == 1 && haul.count(Items.TURTLE_HELMET) == 1 && haul.count(Items.ARMOR_STAND) == 1, "what lay around isn't there");

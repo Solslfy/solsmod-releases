@@ -251,12 +251,8 @@ final class Vessels {
                 v.tick();
             }
         }
-        for (Vessel v : this.all.values()) {
-            if (!v.ready()) {
-                v.buildMore();
-                break; // one at a time
-            }
-        }
+        // one at a time, and first where someone is waiting in there
+        this.all.values().stream().filter(v -> !v.ready()).min(java.util.Comparator.comparing(v -> v.aboard().isEmpty())).ifPresent(Vessel::buildMore);
         this.tickPods();
         if (this.untilWreck > 0) {
             this.untilWreck--;
@@ -286,14 +282,18 @@ final class Vessels {
         if (p.isCreative() || p.isSpectator() || !p.isAlive()) {
             return true;
         }
-        if (at == null || at.id != c.aboard || !at.ready()) {
+        if (at == null || at.id != c.aboard) {
             // it went while they were away, or a crash took them back in time
             c.aboard = -1;
             this.back(p, c);
             Galaxy.say(p, "The ship you were in is gone. You were brought " + (this.galaxy.home(c) != null ? "home" : "to the station"), ChatFormatting.YELLOW);
             return true;
         }
-        at.tick(p, c);
+        if (at.ready()) {
+            at.tick(p, c);
+        } else {
+            at.waits(p);
+        }
         return true;
     }
 
@@ -311,7 +311,7 @@ final class Vessels {
     /** Back in the galaxy: may they stay where they are? */
     boolean staysIn(ServerPlayer p, Civ c) {
         Vessel at = p.level() == this.galaxy.space.level() ? this.at(p.position()) : null;
-        return at != null && at.id == c.aboard && at.ready();
+        return at != null && at.id == c.aboard;
     }
 
     /** A ship out in space, or in one of these. False when it's somewhere else now. */
@@ -339,6 +339,28 @@ final class Vessels {
         return true;
     }
 
+    /** Is it in the rooms of a ship? That one remembers it then (`Vessel.docked`), not the `Hangar`. `now`: also what it's like now. */
+    boolean docks(Rig rig, boolean now) {
+        Vessel v = Vessel.slotAt(rig.position()) >= 0 && rig.level() == this.galaxy.space.level() ? this.at(rig.position()) : null;
+        if (v == null || v.gone) {
+            return false;
+        }
+        boolean known = v.docked.containsKey(rig.ship());
+        if (known ? now : v.ready() || !rig.players().isEmpty()) { // (what stands there while the rooms are made is from an earlier ship)
+            v.docked.put(rig.ship(), Vessel.packed(rig));
+            this.galaxy.changed();
+        }
+        return true;
+    }
+
+    /** It's taken out of the world: packed up, blown up, or gone with its pilot. */
+    void undock(Rig rig) {
+        Vessel v = rig.level() == this.galaxy.space.level() ? this.at(rig.position()) : null;
+        if (v != null && v.docked.remove(rig.ship()) != null) {
+            this.galaxy.changed();
+        }
+    }
+
     /** About to leave this galaxy or the server. */
     void leaving(ServerPlayer p) {
         Cracker at = Cracker.steers(p);
@@ -347,11 +369,6 @@ final class Vessels {
         }
         if (this.inPod(p)) {
             this.landPod(p);
-        }
-        Rig rig = Rig.under(p);
-        Vessel in = aboard(p);
-        if (in != null && rig != null && rig.pilot() == p && rig.players().size() == 1) {
-            in.docked.remove(rig.ship()); // it goes with them
         }
     }
 
