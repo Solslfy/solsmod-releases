@@ -1354,6 +1354,14 @@ public final class GalaxyTest {
                 check(GalaxyMenu.slot(gear) < 53, gear.title + " is under the Close button");
                 this.pay(this.a, gear.cost);
                 sleep(200);
+                if (gear.isShip()) {
+                    // only for who has been in space with their first rocket
+                    long paid = this.count(this.a, s -> !s.isEmpty());
+                    this.a.clickMenu(GalaxyMenu.slot(gear));
+                    sleep(300);
+                    check(this.count(this.a, s -> !s.isEmpty()) == paid && this.count(this.a, s -> Gear.of(s) == gear) == 0, gear.title + " can be built without ever having been in space");
+                    this.t.onServer(() -> this.civ(this.a).program = true);
+                }
                 this.a.clickMenu(GalaxyMenu.slot(gear));
                 this.t.waitFor("a " + gear.title, () -> this.count(this.a, s -> !s.isEmpty()) == (gear == Gear.POWER_ARMOR ? 4 : 1));
             }
