@@ -133,9 +133,9 @@ public final class GalaxyEvents {
             Aliens.Folk folk = f != null ? null : Aliens.folk(entity);
             Galaxy g = folk == null ? null : Galaxy.of(entity.level());
             if (f != null) {
-                f.fell(source.getEntity());
+                f.fell(Fighter.behind(source));
             } else if (g != null) {
-                g.aliens.folkFell(folk, source.getEntity());
+                g.aliens.folkFell(folk, Fighter.behind(source));
             }
             return f == null && g == null;
         });
@@ -154,8 +154,9 @@ public final class GalaxyEvents {
             if (Invasion.isTrooper(entity) && source.getEntity() != null) {
                 Invasion.trooperHurt(entity, source.getEntity());
             }
-            Galaxy g = source.getEntity() instanceof ServerPlayer && source.getEntity() != entity ? Galaxy.of(entity.level()) : null;
-            if (g != null && source.getEntity() instanceof ServerPlayer by) {
+            ServerPlayer by = Fighter.behind(source);
+            Galaxy g = by != null && by != entity ? Galaxy.of(entity.level()) : null;
+            if (g != null) {
                 if (entity instanceof ServerPlayer victim) {
                     Fighter.fought(by, victim);
                 } else if (Fighter.of(entity) != null) {
@@ -341,6 +342,12 @@ public final class GalaxyEvents {
 
     public static boolean staysAboard(ServerPlayer p) {
         return Rig.staysAboard(p);
+    }
+
+    /** Would this mob stop a player from sleeping, although it only looks after the place? */
+    public static boolean letsSleep(net.minecraft.world.entity.Entity e) {
+        Fighter f = Fighter.of(e);
+        return f != null && f.kind != Fighter.Kind.RAIDER;
     }
 
     /** True when this click was already handled (the same click again, as another packet). */

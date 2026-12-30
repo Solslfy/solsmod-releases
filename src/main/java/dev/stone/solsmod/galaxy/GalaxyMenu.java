@@ -466,7 +466,7 @@ final class GalaxyMenu extends ChestMenu {
             this.galaxy.save(true);
             SubServers.savePlayer(this.player);
             Galaxy.title(this.player, a.title, a.about, ChatFormatting.GOLD);
-            this.galaxy.announce(c.name() + " reached the " + a.title, ChatFormatting.GOLD);
+            this.galaxy.announce(this.galaxy.actor(c) + " reached the " + a.title, ChatFormatting.GOLD);
             this.player.level().playSound(null, this.player.blockPosition(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 1.0F, 1.0F);
             return;
         }

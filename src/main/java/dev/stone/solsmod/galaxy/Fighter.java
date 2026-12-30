@@ -30,6 +30,7 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
@@ -88,6 +89,8 @@ final class Fighter {
     private final int color;
     private final Set<UUID> angered = new HashSet<>();
     private int age;
+    /** The monsters around it, as it last looked. */
+    private List<Mob> monsters = List.of();
 
     private Fighter(Galaxy galaxy, Kind kind, Planet planet, People people, UUID side, Mob mob, Vec3 post, int color) {
         this.galaxy = galaxy;
@@ -252,7 +255,7 @@ final class Fighter {
         boolean invades = attack != null && attack.attacker.equals(who);
         return switch (this.kind) {
             case GUARD -> this.planet.owner == null ? this.galaxy.aliens.foe(this.planet, who)
-                : !who.equals(this.planet.owner) && (invades || p != null && this.galaxy.turretsShoot(this.planet, p));
+                : !who.equals(this.planet.owner) && (invades || this.feud(this.planet.owner, who) || p != null && this.galaxy.turretsShoot(this.planet, p));
             case HELPER -> invades;
             case RAIDER -> who.equals(this.side) || this.angered.contains(who);
             case SOLDIER -> {
@@ -260,9 +263,9 @@ final class Fighter {
                     yield false;
                 }
                 if (this.galaxy.empires.rules(this.side, this.planet)) {
-                    yield !who.equals(this.planet.owner) && (invades || p != null && this.galaxy.turretsShoot(this.planet, p) || p != null && this.grudge(who));
+                    yield p != null && this.feud(this.side, who) || !who.equals(this.planet.owner) && (invades || p != null && this.galaxy.turretsShoot(this.planet, p));
                 }
-                yield attack != null && attack.attacker.equals(this.side) && attack.defends(who) || this.grudge(who);
+                yield attack != null && attack.attacker.equals(this.side) && attack.defends(who) || this.feud(this.side, who);
             }
         };
     }
@@ -275,11 +278,28 @@ final class Fighter {
     /** Is it a danger for this player's planet, so their turrets shoot at it? */
     boolean attacks(UUID owner) {
         Invasion attack = this.galaxy.invasionOf(this.planet);
-        return this.kind == Kind.RAIDER ? owner.equals(this.side) : this.kind == Kind.SOLDIER && attack != null && attack.attacker.equals(this.side) && owner.equals(this.planet.owner);
+        return this.kind == Kind.RAIDER ? owner.equals(this.side) : this.kind == Kind.SOLDIER && !owner.equals(this.side)
+            && (this.feud(this.side, owner) || attack != null && attack.attacker.equals(this.side) && owner.equals(this.planet.owner));
     }
 
-    private boolean grudge(UUID who) {
-        return GRUDGES.getOrDefault(this.side, Map.of()).getOrDefault(who, 0) > this.galaxy.server.getTickCount();
+    /** Did these two players fight just now? */
+    private boolean feud(UUID a, UUID b) {
+        return GRUDGES.getOrDefault(a, Map.of()).getOrDefault(b, 0) > this.galaxy.server.getTickCount();
+    }
+
+    /** Is it on this player's side: theirs, or that of someone they're friends with or in one empire with? They can't hurt each other, unless they're fighting already. */
+    private boolean with(UUID who) {
+        Invasion attack = this.galaxy.invasionOf(this.planet);
+        boolean invades = attack != null && attack.attacker.equals(who);
+        UUID owner = this.planet.owner;
+        return switch (this.kind) {
+            case RAIDER -> false;
+            case HELPER -> who.equals(this.side) || !invades && owner != null && this.galaxy.lives(this.planet, who);
+            case GUARD -> owner == null ? who.equals(this.planet.town.lord)
+                : who.equals(owner) || !invades && !this.feud(owner, who) && (this.galaxy.lives(this.planet, who) || this.galaxy.empires.linked(owner, who));
+            case SOLDIER -> who.equals(this.side) || !invades && !this.feud(this.side, who) && !(attack != null && attack.attacker.equals(this.side) && attack.defends(who))
+                && (this.galaxy.empires.linked(this.side, who) || owner != null && this.galaxy.empires.rules(this.side, this.planet) && this.galaxy.lives(this.planet, who));
+        };
     }
 
     /** These two fight: for 15 seconds their soldiers join in. */
@@ -289,12 +309,14 @@ final class Fighter {
         GRUDGES.computeIfAbsent(b.getUUID(), k -> new HashMap<>()).put(a.getUUID(), until);
     }
 
-    /** Its shots go past everyone it doesn't fight, and a player's past their own soldiers. */
+    /** Its shots go past everyone it doesn't fight, and a player's (or their turret's) past everyone on their side. */
     static boolean friendly(Entity shooter, Entity target) {
         Fighter f = of(shooter);
         if (f == null) {
-            Fighter t = shooter instanceof ServerPlayer ? of(target) : null;
-            return t != null && (t.kind == Kind.SOLDIER || t.kind == Kind.HELPER) && shooter.getUUID().equals(t.side);
+            Fighter t = of(target);
+            Rig turret = t == null || shooter instanceof ServerPlayer ? null : Rig.of(shooter);
+            UUID who = shooter instanceof ServerPlayer ? shooter.getUUID() : turret == null ? null : turret.owner();
+            return t != null && who != null && t.with(who);
         }
         Rig rig = Rig.of(target);
         if (rig == null) {
@@ -317,44 +339,62 @@ final class Fighter {
 
     // ------------------------------------------------------------------ hurting them
 
-    /** Can this hurt it? Only what comes from someone does: they don't fall, drown or burn to death. */
+    /** The player behind this: who did it themselves, or whose pet did. Null for everyone and everything else. */
+    static ServerPlayer behind(DamageSource source) {
+        Entity by = source.getEntity();
+        return by instanceof ServerPlayer p ? p : by instanceof OwnableEntity pet && pet.getOwner() instanceof ServerPlayer p ? p : null;
+    }
+
+    /** Can this hurt it? Only what comes from someone it fights does: they don't fall, drown or burn to death, and nothing hurts them that they wouldn't shoot back at. */
     boolean mayHurt(DamageSource source) {
         if (source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             return true;
         }
         Entity by = source.getEntity();
-        if (by instanceof ServerPlayer p) {
-            UUID mine = this.kind == Kind.GUARD ? this.planet.owner != null ? this.planet.owner : this.planet.town.lord : this.kind == Kind.RAIDER ? null : this.side;
-            if (p.getUUID().equals(mine) && !p.isCreative()) {
-                p.sendOverlayMessage(Component.literal(this.kind == Kind.HELPER ? "They're here to help you" : "They're on your side").withStyle(ChatFormatting.GRAY));
-                return false;
+        ServerPlayer p = behind(source);
+        if (p != null) {
+            if (p.isCreative() || !this.with(p.getUUID())) {
+                return true;
             }
-            return true;
+            if (by == p) {
+                p.sendOverlayMessage(Component.literal(this.kind == Kind.HELPER && p.getUUID().equals(this.side) ? "They're here to help you" : "They're on your side").withStyle(ChatFormatting.GRAY));
+            }
+            return false;
         }
-        return by instanceof LivingEntity && by != this.mob && (of(by) == null && !Invasion.isTrooper(by) || this.foe(by));
+        Rig turret = Rig.of(by); // one whose owner is away shoots by itself
+        return turret != null ? turret.owner() != null && this.attacks(turret.owner()) : by instanceof LivingEntity && this.foe(by);
     }
 
     /** Someone hurt it. */
     void hurtBy(ServerPlayer p) {
-        this.angered.add(p.getUUID());
+        this.answer(p);
         if (this.kind == Kind.GUARD) {
             this.galaxy.aliens.wronged(p, this.planet, 3, "You hurt a guard", true);
-        } else if (this.kind == Kind.SOLDIER) {
-            ServerPlayer lord = this.galaxy.online(this.side);
-            if (lord != null && lord != p) {
-                fought(lord, p);
-            }
+        }
+    }
+
+    /** Whoever it fights for knows who hurt or killed it. */
+    private void answer(ServerPlayer p) {
+        this.angered.add(p.getUUID());
+        if (this.kind == Kind.GUARD || this.kind == Kind.HELPER || this.kind == Kind.SOLDIER && this.galaxy.empires.rules(this.side, this.planet)) {
+            this.galaxy.attacked(p, this.mob.position()); // the same as hurting someone who lives there
+        }
+        ServerPlayer lord = this.kind == Kind.SOLDIER ? this.galaxy.online(this.side) : null;
+        if (lord != null && lord != p) {
+            fought(lord, p);
         }
     }
 
     /** It's dead. Nothing drops: there's always a next one, and it would never end. */
-    void fell(Entity by) {
+    void fell(ServerPlayer p) {
+        if (p != null) {
+            this.answer(p);
+        }
         ALL.remove(this.mob.getUUID());
         ServerLevel level = this.galaxy.level();
         level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, this.mob.getX(), this.mob.getY(0.5), this.mob.getZ(), 20, 0.3, 0.6, 0.3, 0.03);
         level.playSound(null, this.mob.blockPosition(), SoundEvents.SKELETON_DEATH, SoundSource.HOSTILE, 1.0F, 0.8F);
         this.mob.discard();
-        ServerPlayer p = by instanceof ServerPlayer x ? x : null;
         switch (this.kind) {
             case GUARD -> this.galaxy.aliens.guardFell(this, p);
             case RAIDER -> this.galaxy.aliens.raiderFell(this);
@@ -464,8 +504,9 @@ final class Fighter {
             all.addAll(attack.troops());
         }
         if (this.kind != Kind.RAIDER && this.age % 20 == 0) {
-            all.addAll(level.getEntitiesOfClass(Mob.class, AABB.ofSize(this.mob.position(), 32, 16, 32), e -> e instanceof Enemy && of(e) == null && !Invasion.isTrooper(e)));
+            this.monsters = level.getEntitiesOfClass(Mob.class, AABB.ofSize(this.mob.position(), 32, 16, 32), e -> e instanceof Enemy && of(e) == null && !Invasion.isTrooper(e));
         }
+        all.addAll(this.monsters); // (it only shoots at who's still alive and there)
         return all;
     }
 }

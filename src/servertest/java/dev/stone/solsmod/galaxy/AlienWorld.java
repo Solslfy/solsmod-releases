@@ -74,10 +74,13 @@ class AlienWorld {
                 if (p.town != null) {
                     p.town.dead.clear();
                     p.town.used.clear();
+                    p.town.unrest = 0;
+                    p.town.alone = 0;
                 }
             }
             Fighter.all().forEach(Fighter::leave);
             this.g.aliens.raids.clear();
+            this.g.empires.asks.clear();
         });
         for (TestClient c : who) {
             this.t.onServer(() -> SubServers.join(this.p(c), NAME));

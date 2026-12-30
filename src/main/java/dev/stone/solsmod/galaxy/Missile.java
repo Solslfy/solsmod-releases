@@ -150,9 +150,7 @@ final class Missile {
 
     /** The name they show now: a disguise put on or taken off halfway counts too. */
     private String attackerName() {
-        ServerPlayer by = this.galaxy.server.getPlayerList().getPlayer(this.attacker);
-        Civ c = this.galaxy.civ(this.attacker);
-        return by != null && Vanish.is(by) ? "Someone" : c == null ? this.savedName : c.name();
+        return this.galaxy.actor(this.attacker, this.savedName);
     }
 
     String target() {

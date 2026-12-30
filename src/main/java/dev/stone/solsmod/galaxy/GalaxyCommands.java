@@ -119,8 +119,10 @@ public final class GalaxyCommands {
             .then(Commands.literal("release").then(Commands.argument("player", StringArgumentType.word())
                 .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
                 .executes(c -> here(c, (p, g, civ) -> g.empires.release(p, civ, find(p, g, StringArgumentType.getString(c, "player"))) ? 1 : 0))))
-            .then(Commands.literal("accept").executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, true) ? 1 : 0)))
-            .then(Commands.literal("refuse").executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, false) ? 1 : 0)))
+            .then(Commands.literal("accept").executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, true, 0) ? 1 : 0))
+                .then(Commands.argument("offer", IntegerArgumentType.integer(1)).executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, true, IntegerArgumentType.getInteger(c, "offer")) ? 1 : 0))))
+            .then(Commands.literal("refuse").executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, false, 0) ? 1 : 0))
+                .then(Commands.argument("offer", IntegerArgumentType.integer(1)).executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, false, IntegerArgumentType.getInteger(c, "offer")) ? 1 : 0))))
             .then(Commands.literal("submit").executes(c -> here(c, (p, g, civ) -> g.empires.submit(p, civ) ? 1 : 0)))
             .then(Commands.literal("spare").executes(c -> here(c, (p, g, civ) -> g.empires.spare(p, civ) ? 1 : 0)))
             .then(Commands.literal("leave").executes(c -> here(c, (p, g, civ) -> g.empires.leave(p, civ) ? 1 : 0)));

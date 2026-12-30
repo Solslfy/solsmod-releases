@@ -149,8 +149,7 @@ final class Invasion {
 
     /** The name they show now: a disguise put on or taken off halfway counts too. */
     private String attackerName() {
-        Civ c = this.galaxy.civ(this.attacker);
-        return c == null ? this.savedName : c.name();
+        return this.galaxy.actor(this.attacker, this.savedName);
     }
 
     static void start(Galaxy g, ServerPlayer p, Planet planet, boolean crack, Vec3 at) {

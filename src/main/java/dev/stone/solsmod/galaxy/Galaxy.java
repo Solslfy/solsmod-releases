@@ -352,6 +352,18 @@ public final class Galaxy {
         return c != null ? c.name() : p.alien() ? "the " + p.aliens.title : "nobody";
     }
 
+    /** Their name in what others are told about something they did: never that of someone who's vanished. */
+    String actor(Civ c) {
+        return this.actor(c.id, c.realName);
+    }
+
+    /** The same for someone this galaxy may not know (any more). */
+    String actor(UUID who, String otherwise) {
+        ServerPlayer p = this.server.getPlayerList().getPlayer(who);
+        Civ c = this.civ(who);
+        return p != null && dev.stone.solsmod.sub.Vanish.is(p) ? "Someone" : c == null ? otherwise : c.name();
+    }
+
     /** The same for whoever gets there or looks at it. */
     String whose(Planet p) {
         return p.owner != null ? this.ownerName(p) + "'s planet" : p.alien() ? "home of the " + p.aliens.title : "nobody's planet";
@@ -388,7 +400,7 @@ public final class Galaxy {
 
     /** Do this planet's turrets shoot at this player? Also at a guest or op who started to break things here. */
     boolean turretsShoot(Planet p, ServerPlayer who) {
-        return p.owner != null && !this.welcome(p, who) && (!this.mayVisit(p, who) || this.hostile.getOrDefault(who.getUUID(), 0) > this.server.getTickCount());
+        return p.owner != null && !this.welcome(p, who) && (!this.mayVisit(p, who) && !this.empires.linked(p.owner, who.getUUID()) || this.hostile.getOrDefault(who.getUUID(), 0) > this.server.getTickCount());
     }
 
     static boolean op(ServerPlayer p) {
@@ -842,7 +854,7 @@ public final class Galaxy {
         this.lost(planet, "was conquered by " + winnerName);
         planet.owner = winner;
         this.aliens.changedHands(planet);
-        this.nuclear.forget(planet.id);
+        this.nuclear.changedHands(planet.id);
         Civ w = this.civs.get(winner);
         if (w != null && this.home(w) == null) {
             // their last planet fell while their troops were still fighting for this one: they live on here
@@ -933,7 +945,7 @@ public final class Galaxy {
         wipe(p);
         SubServers.teleportTo(p, this.level(), station(), p.getYRot(), 0.0F);
         SubServers.savePlayer(p);
-        this.announce(c.name() + " gave up and starts over on " + home.name, ChatFormatting.YELLOW);
+        this.announce(this.actor(c) + " gave up and starts over on " + home.name, ChatFormatting.YELLOW);
         say(p, home.name + " is being made new again. Wait here on the station: it usually takes less than a minute.", ChatFormatting.GREEN);
         return true;
     }

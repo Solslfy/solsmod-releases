@@ -38,8 +38,18 @@ final class Empires {
     static final List<Cost> SOLDIER = List.of(new Cost("iron_ingot", 6), new Cost("redstone", 2), new Cost("gold_ingot", 1));
 
     private final Galaxy galaxy;
-    /** Who was asked to become whose vassal (by who was asked), until they answer or the server restarts. */
-    private final Map<UUID, UUID> asked = new HashMap<>();
+    /** An open question to someone to become a vassal: who asks, its number (the buttons in chat only answer their own question), and until when (server ticks). */
+    private record Ask(UUID by, int number, int until) {
+    }
+
+    private static final int ASK_LASTS = 20 * 60 * 2;
+    /** The same player can only be asked again by the same lord after this long, in ticks. */
+    private static final int ASK_AGAIN = 20 * 60 * 5;
+    /** By who was asked, until they answer or the server restarts. */
+    private final Map<UUID, Ask> asked = new HashMap<>();
+    /** When someone can ask someone again, by both their ids (server ticks). */
+    final Map<String, Integer> asks = new HashMap<>();
+    private int number;
 
     Empires(Galaxy galaxy) {
         this.galaxy = galaxy;
@@ -90,6 +100,13 @@ final class Empires {
         return Math.min(MOST_SOLDIERS, 4 + 2 * this.galaxy.ownedBy(lord).size() + 2 * this.vassalCount(lord) + (this.citadel(lord) ? 6 : 0));
     }
 
+    /** Do these two belong to one empire: a lord and their vassal, or two vassals of the same lord? */
+    boolean linked(UUID a, UUID b) {
+        Civ x = this.galaxy.civ(a);
+        Civ y = this.galaxy.civ(b);
+        return x != null && y != null && (a.equals(y.lord) || b.equals(x.lord) || x.lord != null && x.lord.equals(y.lord));
+    }
+
     /** Why these two can't attack each other, or null when they can. */
     String bound(Civ by, Planet planet) {
         if (planet.owner == null) {
@@ -122,7 +139,7 @@ final class Empires {
         c.empire = new Empire(clean, color);
         this.galaxy.changed();
         this.galaxy.save(true);
-        this.galaxy.players().forEach(x -> x.sendSystemMessage(Component.literal(c.name() + " founded an empire: ").withStyle(ChatFormatting.GOLD).append(named(c.empire))));
+        this.galaxy.players().forEach(x -> x.sendSystemMessage(Component.literal(this.galaxy.actor(c) + " founded an empire: ").withStyle(ChatFormatting.GOLD).append(named(c.empire))));
         Galaxy.title(p, c.empire.name, "Your empire begins. Recruit soldiers in /galaxy empire", ChatFormatting.GOLD);
         p.level().playSound(null, p.blockPosition(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 1.0F, 1.0F);
         return true;
@@ -137,8 +154,8 @@ final class Empires {
         c.lord = null;
         c.sworn = 0;
         this.asked.remove(c.id);
-        this.asked.values().removeIf(c.id::equals);
-        this.vassals(c.id).forEach(v -> this.free(v, c.name() + "'s empire fell"));
+        this.asked.values().removeIf(a -> a.by.equals(c.id));
+        this.vassals(c.id).forEach(v -> this.free(v, this.galaxy.actor(c) + "'s empire fell"));
         for (Planet p : this.galaxy.planets()) {
             if (p.aliens != null && c.id.equals(p.town.lord)) {
                 p.town.lord = null;
@@ -177,10 +194,21 @@ final class Empires {
             }
             return false;
         }
-        this.asked.put(other.id, c.id);
-        them.sendSystemMessage(Component.literal(c.name() + " asks you to become a vassal of ").withStyle(ChatFormatting.YELLOW).append(named(c.empire))
+        int now = this.galaxy.server.getTickCount();
+        Ask open = this.asked.get(other.id);
+        int again = this.asks.getOrDefault(c.id + " " + other.id, 0) - now;
+        if (open != null && open.until > now || again > 0) {
+            Galaxy.say(p, open != null && open.until > now ? open.by.equals(c.id) ? "You asked " + other.name() + " already: wait for their answer" : other.name() + " is still thinking about someone else's offer. Try again in 2 minutes"
+                : "You asked " + other.name() + " a moment ago. You can ask again in " + Galaxy.minutes(again), ChatFormatting.RED);
+            return false;
+        }
+        Ask ask = new Ask(c.id, ++this.number, now + ASK_LASTS);
+        this.asked.put(other.id, ask);
+        this.asks.values().removeIf(t -> t <= now);
+        this.asks.put(c.id + " " + other.id, now + ASK_AGAIN);
+        them.sendSystemMessage(Component.literal(this.galaxy.actor(c) + " asks you to become a vassal of ").withStyle(ChatFormatting.YELLOW).append(named(c.empire))
             .append(Component.literal(". You keep your planets and everything on them, you can't attack each other, and their soldiers help to guard you. They get a small tribute for the time you play: nothing is taken from you. ").withStyle(ChatFormatting.GRAY))
-            .append(button("[Accept]", ChatFormatting.GREEN, "/galaxy vassal accept")).append(" ").append(button("[No]", ChatFormatting.RED, "/galaxy vassal refuse")));
+            .append(button("[Accept]", ChatFormatting.GREEN, "/galaxy vassal accept " + ask.number)).append(" ").append(button("[No]", ChatFormatting.RED, "/galaxy vassal refuse " + ask.number)));
         Galaxy.say(p, "You asked " + other.name() + " to become your vassal. They have to accept it", ChatFormatting.GREEN);
         return true;
     }
@@ -189,8 +217,18 @@ final class Empires {
         return Component.literal(text).withStyle(s -> s.withColor(color).withBold(true).withClickEvent(new ClickEvent.RunCommand(command)));
     }
 
-    boolean answer(ServerPlayer p, Civ c, boolean yes) {
-        Civ lord = this.galaxy.civ(this.asked.get(c.id));
+    /** `number` is the question they answer, or 0 for whichever is open. */
+    boolean answer(ServerPlayer p, Civ c, boolean yes, int number) {
+        Ask ask = this.asked.get(c.id);
+        if (ask != null && ask.until <= this.galaxy.server.getTickCount()) {
+            this.asked.remove(c.id);
+            ask = null;
+        }
+        if (number != 0 && (ask == null || ask.number != number)) {
+            Galaxy.say(p, "That offer isn't open any more", ChatFormatting.RED);
+            return false;
+        }
+        Civ lord = ask == null ? null : this.galaxy.civ(ask.by);
         this.asked.remove(c.id);
         if (lord == null || lord.empire == null) {
             Galaxy.say(p, "Nobody asked you to become a vassal", ChatFormatting.RED);
@@ -200,7 +238,7 @@ final class Empires {
         if (!yes) {
             Galaxy.say(p, "You said no to " + lord.name(), ChatFormatting.YELLOW);
             if (them != null) {
-                Galaxy.say(them, c.name() + " doesn't want to be your vassal", ChatFormatting.YELLOW);
+                Galaxy.say(them, this.galaxy.actor(c) + " doesn't want to be your vassal", ChatFormatting.YELLOW);
             }
             return true;
         }
@@ -216,10 +254,10 @@ final class Empires {
         c.lord = lord.id;
         c.sworn = sworn;
         // whatever the two were doing to each other ends with it
-        this.galaxy.invasions.stream().filter(i -> this.galaxy.civ(i.attacker) != null && this.bound(this.galaxy.civ(i.attacker), i.planet) != null).toList().forEach(i -> i.settle(c.name() + " serves " + lord.name() + " now"));
+        this.galaxy.invasions.stream().filter(i -> this.galaxy.civ(i.attacker) != null && this.bound(this.galaxy.civ(i.attacker), i.planet) != null).toList().forEach(i -> i.settle(this.galaxy.actor(c) + " serves " + this.galaxy.actor(lord) + " now"));
         this.galaxy.changed();
         this.galaxy.save(true);
-        this.galaxy.players().forEach(x -> x.sendSystemMessage(Component.literal(c.name() + " is a vassal of ").withStyle(ChatFormatting.GOLD).append(named(lord.empire)).append(Component.literal(" now").withStyle(ChatFormatting.GOLD))));
+        this.galaxy.players().forEach(x -> x.sendSystemMessage(Component.literal(this.galaxy.actor(c) + " is a vassal of ").withStyle(ChatFormatting.GOLD).append(named(lord.empire)).append(Component.literal(" now").withStyle(ChatFormatting.GOLD))));
         ServerPlayer p = this.galaxy.online(c.id);
         if (p != null) {
             Galaxy.say(p, sworn > 0 ? "You can break free after " + Galaxy.minutes(sworn) + " of playing: /galaxy vassal leave" : "You can break free whenever you want: /galaxy vassal leave", ChatFormatting.GRAY);
@@ -236,7 +274,7 @@ final class Empires {
             return false;
         }
         Civ lord = this.galaxy.civ(attack.attacker);
-        attack.settle(c.name() + " gave in and keeps " + attack.planet.name);
+        attack.settle(this.galaxy.actor(c) + " gave in and keeps " + attack.planet.name);
         this.swear(c, lord, SWORN);
         return true;
     }
@@ -245,8 +283,10 @@ final class Empires {
     void threatened(Invasion attack) {
         Civ owner = this.galaxy.civ(attack.planet.owner);
         ServerPlayer p = owner == null ? null : this.galaxy.online(owner.id);
+        ServerPlayer by = this.galaxy.server.getPlayerList().getPlayer(attack.attacker);
+        boolean hidden = by != null && Vanish.is(by); // its name would say who they are
         if (p != null && !attack.crack && this.of(attack.attacker) != null && owner.empire == null && owner.lord == null) {
-            p.sendSystemMessage(Component.literal("Don't want to fight? Give in: you keep your planet and become a vassal of ").withStyle(ChatFormatting.GRAY).append(named(this.of(attack.attacker)))
+            p.sendSystemMessage(Component.literal("Don't want to fight? Give in: you keep your planet and become a vassal of ").withStyle(ChatFormatting.GRAY).append(hidden ? Component.literal("their empire") : named(this.of(attack.attacker)))
                 .append(Component.literal(". ").withStyle(ChatFormatting.GRAY)).append(button("[Give in]", ChatFormatting.YELLOW, "/galaxy vassal submit")));
         }
         ServerPlayer lord = this.galaxy.online(owner != null ? owner.lord : attack.planet.town != null ? attack.planet.town.lord : null);
@@ -264,7 +304,7 @@ final class Empires {
         c.lord = null;
         this.galaxy.changed();
         this.galaxy.save(true);
-        this.galaxy.announce(c.name() + " broke free from " + (lord == null ? "their lord" : lord.empire == null ? lord.name() : lord.empire.name) + "!", ChatFormatting.GOLD);
+        this.galaxy.announce(this.galaxy.actor(c) + " broke free from " + (lord == null ? "their lord" : lord.empire == null ? this.galaxy.actor(lord) : lord.empire.name) + "!", ChatFormatting.GOLD);
         return true;
     }
 
@@ -274,7 +314,7 @@ final class Empires {
             Galaxy.say(p, vassal == null ? "No such player here" : vassal.name() + " isn't your vassal", ChatFormatting.RED);
             return false;
         }
-        this.free(vassal, c.name() + " let you go");
+        this.free(vassal, this.galaxy.actor(c) + " let you go");
         this.galaxy.save(true);
         Galaxy.say(p, vassal.name() + " is free again", ChatFormatting.YELLOW);
         return true;
@@ -284,12 +324,11 @@ final class Empires {
         if (!planet.alien() || !c.id.equals(planet.town.lord)) {
             return false;
         }
-        planet.town.lord = null;
-        planet.town.unrest = 0;
+        planet.town.lord = null; // (their unrest stays: letting them go for a moment doesn't calm anyone)
+        planet.town.alone = this.galaxy.level().getGameTime() + Town.ALONE;
         this.galaxy.changed();
         this.galaxy.save(true);
-        this.galaxy.aliens.change(c, planet.aliens, 5, "You let them go");
-        Galaxy.say(p, "The " + planet.aliens.title + " of " + planet.name + " are free again", ChatFormatting.YELLOW);
+        Galaxy.say(p, "The " + planet.aliens.title + " of " + planet.name + " are free again. They want to be on their own for " + Galaxy.minutes(Town.ALONE), ChatFormatting.YELLOW);
         return true;
     }
 
@@ -297,7 +336,8 @@ final class Empires {
     String cantJoin(Civ c, Planet planet) {
         return !planet.alien() ? "Nobody lives there on their own" : c.empire == null ? "You need an empire first: /galaxy empire" : planet.town.lord != null ? c.id.equals(planet.town.lord) ? "They're your vassals already" : "They belong to another empire"
             : this.galaxy.invasionOf(planet) != null ? "Not during an attack" : this.vassalCount(c.id) >= MOST_VASSALS ? "You have " + MOST_VASSALS + " vassals: that's as many as an empire can hold"
-            : this.galaxy.aliens.standing(c, planet.aliens).mood() != Standing.Mood.ALLY ? "Only allies join you: become better friends first" : null;
+            : this.galaxy.aliens.standing(c, planet.aliens).mood() != Standing.Mood.ALLY ? "Only allies join you: become better friends first"
+            : planet.town.alone(this.galaxy.level().getGameTime()) > 0 ? "They want to be on their own for " + Galaxy.minutes(planet.town.alone(this.galaxy.level().getGameTime())) + " more" : null;
     }
 
     boolean join(ServerPlayer p, Civ c, Planet planet) {
@@ -312,7 +352,7 @@ final class Empires {
 
     private void take(Civ c, Planet planet) {
         planet.town.lord = c.id;
-        planet.town.unrest = 0;
+        planet.town.unrest = Math.min(planet.town.unrest, Town.UPRISING / 2 - 60); // so it's always said before they rise up
         this.galaxy.changed();
         this.galaxy.save(true);
         this.galaxy.players().forEach(x -> x.sendSystemMessage(Component.literal("The " + planet.aliens.title + " of " + planet.name + " joined ").withStyle(ChatFormatting.GOLD).append(named(c.empire))));
@@ -337,7 +377,8 @@ final class Empires {
             Galaxy.say(p, no, ChatFormatting.RED);
             return false;
         }
-        attack.settle("The " + attack.planet.aliens.title + " gave in to " + c.name());
+        attack.settle("The " + attack.planet.aliens.title + " gave in to " + this.galaxy.actor(c));
+        attack.planet.town.unrest = 0;
         Standing s = this.galaxy.aliens.standing(c, attack.planet.aliens);
         this.galaxy.aliens.change(c, attack.planet.aliens, -s.points, "Peace");
         s.until = 0;
@@ -477,8 +518,10 @@ final class Empires {
             if (plays && c.lord != null) {
                 this.serves(p, c);
             }
-            if (plays) {
+            if (plays && this.galaxy.aliens.on) {
                 this.unrest(p, c);
+            } else { // it goes on when they're back
+                this.galaxy.planets().stream().filter(x -> x.town != null && x.town.uprising > 0 && c.id.equals(x.owner)).forEach(x -> this.rebels(x).forEach(Fighter::leave));
             }
             if (c.empire != null) {
                 if (plays && (c.empire.since += 20) >= TRIBUTE_EVERY) {
@@ -552,9 +595,10 @@ final class Empires {
         if (planet.owner == null) {
             town.lord = null;
             town.unrest = 0;
+            town.alone = this.galaxy.level().getGameTime() + Town.ALONE;
             this.galaxy.changed();
             this.galaxy.aliens.change(c, planet.aliens, -25, "Uprising");
-            this.galaxy.announce("The " + planet.aliens.title + " of " + planet.name + " broke free from " + c.name() + "!", ChatFormatting.GOLD);
+            this.galaxy.announce("The " + planet.aliens.title + " of " + planet.name + " broke free from " + this.galaxy.actor(c) + "!", ChatFormatting.GOLD);
             return;
         }
         town.uprising = UPRISING_LASTS;
@@ -594,11 +638,11 @@ final class Empires {
         }
         planet.owner = null;
         this.galaxy.aliens.changedHands(planet);
-        this.galaxy.nuclear.forget(planet.id);
+        this.galaxy.nuclear.changedHands(planet.id);
         this.galaxy.changed();
         this.galaxy.save(true);
         this.galaxy.aliens.change(c, planet.aliens, -25, "Uprising");
-        this.galaxy.announce("The " + planet.aliens.title + " took " + planet.name + " back from " + c.name() + "!", ChatFormatting.GOLD);
+        this.galaxy.announce("The " + planet.aliens.title + " took " + planet.name + " back from " + this.galaxy.actor(c) + "!", ChatFormatting.GOLD);
     }
 
     private List<Fighter> rebels(Planet planet) {

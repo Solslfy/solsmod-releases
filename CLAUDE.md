@@ -147,7 +147,7 @@ Before you call anything done, go through who can meet it, and test the ones it 
   planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
 - **Galaxy's Nuclear Age** (`Nuclear`, `Missile`, `Reactor`, `Machines`, `Suit`, `Kit`): `galaxy.nuclear` holds and saves radiation, craters and missiles;
-  whatever makes a planet new or takes it away calls `nuclear.forget`. A rig that's used up for good (launched, melted down) goes through `nuclear.spend`, or a
+  whatever makes a planet new or takes it away calls `nuclear.forget`, and one that only gets another owner `nuclear.changedHands` (its craters are finished). A rig that's used up for good (launched, melted down) goes through `nuclear.spend`, or a
   crash brings it back. What a machine keeps is in `Rig.more` (saved, and packed up with it), and a rig's `age` runs twice as fast while a reactor runs
   (`Reactor.powers`): time real seconds with the game time. `RigType.WARHEAD` has the same gear as `MISSILE` and must stay after it. A power armor's
   `Gear` is only its icon in the workshop: the pieces come from `Suit.pieces` (`Gear.stacks`), with their own tag (`Gear.of` is null for them), power and modules
@@ -157,9 +157,10 @@ Before you call anything done, go through who can meet it, and test the ones it 
   `Village`, `People` or an alien `Land` changes planets that exist). `Planet.alien()` = they still have it themselves: `owner` is null then too, so "nobody's planet" is
   `owner == null && !alien()`. Their planets' ids begin at `Galaxy.ALIENS`, so which planet a new player gets never depends on them.
   Who lives there, guards, raiders and soldiers (`Fighter`) are never saved (`Rig.TEMP`): only who's dead (`Town.dead`), how many soldiers there are and how many rebels are
-  left, and they're made again when a player is there. A new kind of fighter needs a side in `Fighter.fights`, `mayHurt` and `attacks` (turrets). Nothing they do drops anything.
+  left, and they're made again when a player is there. A new kind of fighter needs a side in `Fighter.fights`, `with` and `attacks` (turrets). Nothing they do drops anything.
   Before a planet gets another owner or is reset, call `Aliens.changedHands`. What the traders sell can never be made into what one of them buys (a test looks at every recipe):
-  keep that when you add a `Deal`. Tribute is made for time played, never taken from anyone. `Empires.bound` says who can't attack whom.
+  keep that when you add a `Deal`. Tribute is made for time played, never taken from anyone. `Empires.bound` says who can't attack whom. Who may hurt a guard or soldier is
+  `Fighter.with` and `foe`: nothing hurts them that they wouldn't shoot back at. What others are told about someone's doing names them with `Galaxy.actor` ("Someone" while vanished).
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved

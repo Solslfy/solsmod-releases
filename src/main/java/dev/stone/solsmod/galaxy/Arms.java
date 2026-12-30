@@ -263,7 +263,11 @@ final class Arms {
             return;
         }
         hit.invulnerableTime = 0; // every bullet counts, not only the first of each half second
-        hit.hurtServer(level, source(level, by), damage);
+        DamageSource source = source(level, by);
+        if (source.getEntity() == null && Fighter.of(hit) != null) {
+            source = new DamageSource(source.typeHolder(), by); // a turret whose owner is away: soldiers look at who shoots them
+        }
+        hit.hurtServer(level, source, damage);
         hit.invulnerableTime = 0;
     }
 
