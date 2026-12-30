@@ -245,6 +245,8 @@ final class Aliens {
             this.galaxy.level().sendParticles(net.minecraft.core.particles.ParticleTypes.HAPPY_VILLAGER, f.mob.getX(), f.mob.getY(1), f.mob.getZ(), 8, 0.4, 0.5, 0.4, 0);
             f.mob.makeSound(SoundEvents.VILLAGER_YES);
             this.change(c, people, worth, "A gift");
+            this.galaxy.save(true); // both together: after a crash they'd have the gift back, and still be thanked for it
+            SubServers.savePlayer(p);
         }
     }
 
