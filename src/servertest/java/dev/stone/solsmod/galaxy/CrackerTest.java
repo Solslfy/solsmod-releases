@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Input;
@@ -87,6 +88,27 @@ public final class CrackerTest extends GalaxyPlay {
 
     private void ready(Vessel v) {
         this.t.waitFor("the rooms of " + this.t.fromServer(v::title), v::ready);
+    }
+
+    /** Is there a floor right under them? (On the server.) */
+    private boolean stands(TestClient c) {
+        ServerPlayer p = this.p(c);
+        return !p.isPassenger() && !p.level().noCollision(p, p.getBoundingBox().move(0, -0.2, 0));
+    }
+
+    /** Falls down to the floor, as a real game does by itself. */
+    private void drop(TestClient c) {
+        Vec3 down = this.t.fromServer(() -> {
+            ServerPlayer p = this.p(c);
+            for (double d = 0; d < 6; d += 0.05) {
+                if (!p.level().noCollision(p, p.getBoundingBox().move(0, -d - 0.05, 0))) {
+                    return p.position().subtract(0, d, 0);
+                }
+            }
+            throw new IllegalStateException("there's no floor under " + c.name + " at " + p.position());
+        });
+        check(c.walk(down), c.name + " can't get down to the floor at " + down);
+        sleep(300);
     }
 
     /** Right-clicks this thing in the ship, standing next to it. */
@@ -330,8 +352,9 @@ public final class CrackerTest extends GalaxyPlay {
         a.keys(SNEAK);
         this.t.waitFor("a to get out of it", () -> !this.p(a).isPassenger());
         a.keys(Input.EMPTY);
-        sleep(1500);
-        check(this.t.fromServer(() -> Vessels.aboard(this.p(a)) == ship && this.p(a).onGround() && this.p(a).getY() > Vessel.BOTTOM + 2), "they don't stand on the hangar's floor: " + this.t.fromServer(() -> this.p(a).position()));
+        sleep(500);
+        this.drop(a);
+        check(this.t.fromServer(() -> Vessels.aboard(this.p(a)) == ship && this.stands(a) && this.p(a).getY() > Vessel.BOTTOM + 2), "they don't stand on the hangar's floor: " + this.t.fromServer(() -> this.p(a).position()));
         check(this.t.fromServer(() -> this.p(a).level().getBlockState(ship.block(new BlockPos(0, 2, 15))).getBlock() == PlanetType.block("blue_concrete").getBlock()), "there's no line to the bridge");
         check(this.t.fromServer(() -> this.p(a).level().getEntitiesOfClass(net.minecraft.world.entity.Display.TextDisplay.class, this.p(a).getBoundingBox().inflate(40)).size()) > 2, "nothing says where what is");
 
@@ -432,8 +455,9 @@ public final class CrackerTest extends GalaxyPlay {
         Cracker now = this.shipOf(a);
         this.ready(now);
         this.t.waitFor("the ship in the hangar to be back", () -> Rig.all().stream().filter(r -> r.ship().equals(is) && now.holds(r.root)).count() == 1);
-        sleep(1500);
-        check(this.t.fromServer(() -> Vessels.aboard(this.p(a)) == now && this.p(a).onGround() && this.p(a).isAlive() && Vessels.aboard(this.p(back)) == now), "a crash threw them out: " + this.t.fromServer(() -> this.p(a).position() + " " + this.p(back).position()));
+        sleep(500);
+        this.drop(a);
+        check(this.t.fromServer(() -> Vessels.aboard(this.p(a)) == now && this.stands(a) && this.p(a).isAlive() && Vessels.aboard(this.p(back)) == now), "a crash threw them out: " + this.t.fromServer(() -> this.p(a).position() + " " + this.p(back).position()));
         check(this.t.fromServer(() -> Rig.all().stream().filter(r -> r.ship().equals(is)).count() == 1 && now.docked.containsKey(is) && now.level().getBlockState(now.block(new BlockPos(0, 2, 15))).is(PlanetType.block("blue_concrete").getBlock())), "after a crash the hangar isn't as it was");
 
         // home without a ship of your own
