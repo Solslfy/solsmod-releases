@@ -169,7 +169,7 @@ final class Invasion {
             : who + "'s fleet is invading " + planet.name + "!", ChatFormatting.RED);
         if (planet.alien()) {
             g.aliens.attackedBy(c, planet, crack);
-            Galaxy.say(p, crack ? "Stay near it: the " + planet.aliens.title + "' guards shoot at your Planet Cracker, and its countdown only goes on while you're close"
+            Galaxy.say(p, crack ? "Stay near it: the " + planet.aliens.title + "' guards shoot at your Planet Cracker, and its countdown only goes on while you're close (it's gone when nobody is for a minute)"
                 : "Beat the " + planet.aliens.title + "' guards: they shoot at your beacon, and time stands still while they're next to it", ChatFormatting.YELLOW);
         }
         g.empires.threatened(i);
@@ -292,9 +292,13 @@ final class Invasion {
         }
         if (this.planet.alien()) {
             this.waits = 0; // its guards are always there
-            if (!loaded) {
-                return; // nobody's near enough for them to do anything about it
+            if (!loaded) { // nobody's near enough for them to do anything about it
+                if (++this.absent >= GIVE_UP) {
+                    this.fail("Nobody stayed near the Planet Cracker over " + this.planet.name + ": it's gone");
+                }
+                return;
             }
+            this.absent = 0;
         }
         if (this.waits > 0) {
             ServerPlayer owner = this.galaxy.online(this.planet.owner);
