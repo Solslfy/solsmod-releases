@@ -1,5 +1,5 @@
 {
-  "textures": {"particle":"minecraft:block/quartz_block_bottom","t0":"minecraft:block/quartz_block_bottom","t1":"minecraft:block/gray_concrete","t2":"minecraft:block/red_concrete","t3":"minecraft:block/iron_block","t4":"minecraft:block/emerald_block"},
+  "textures": {"particle":"minecraft:block/quartz_block_bottom","t0":"minecraft:block/quartz_block_bottom","t1":"minecraft:block/gray_concrete","t2":"minecraft:block/green_concrete","t3":"minecraft:block/iron_block","t4":"minecraft:block/emerald_block"},
   "elements": [
     {"from":[0.763,1.421,5.276],"to":[15.237,11.947,11.066],"faces":{"north":{"uv":[0.763,2.737,15.237,13.263],"texture":"#t0"},"south":{"uv":[0.763,2.737,15.237,13.263],"texture":"#t0"},"east":{"uv":[5.105,2.737,10.895,13.263],"texture":"#t0"},"west":{"uv":[5.105,2.737,10.895,13.263],"texture":"#t0"},"up":{"uv":[0.763,5.105,15.237,10.895],"texture":"#t0"},"down":{"uv":[0.763,5.105,15.237,10.895],"texture":"#t0"}}},
     {"from":[0.5,6.421,5.013],"to":[15.5,7.474,11.329],"faces":{"north":{"uv":[0.5,7.474,15.5,8.526],"texture":"#t1"},"south":{"uv":[0.5,7.474,15.5,8.526],"texture":"#t1"},"east":{"uv":[4.842,7.474,11.158,8.526],"texture":"#t1"},"west":{"uv":[4.842,7.474,11.158,8.526],"texture":"#t1"},"up":{"uv":[0.5,4.842,15.5,11.158],"texture":"#t1"},"down":{"uv":[0.5,4.842,15.5,11.158],"texture":"#t1"}}},
