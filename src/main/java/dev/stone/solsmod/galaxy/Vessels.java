@@ -218,6 +218,7 @@ final class Vessels {
             : slot < 0 ? "There are " + CRACKERS + " Planet Crackers in this galaxy already"
             : at.distanceTo(Orbit.SUN) < SolarSystem.HOT + 60 ? "Too close to the sun"
             : this.galaxy.space.near(at, 45) != null || at.distanceTo(this.galaxy.space.station()) < 60 ? "Too close to " + (this.galaxy.space.near(at, 45) != null ? this.galaxy.space.near(at, 45).name : "the station") + ": fly a bit further out into space"
+            : this.galaxy.space.orbitals().stream().anyMatch(o -> o.middle().distanceTo(at) < 60) ? "Too close to a station: fly a bit further out into space"
             : this.all.values().stream().anyMatch(v -> v.pos.distanceTo(at) < 90) ? "Too close to another ship" : null;
         if (no != null) {
             p.sendOverlayMessage(Component.literal(no).withStyle(ChatFormatting.RED));

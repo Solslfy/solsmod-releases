@@ -144,6 +144,10 @@ public final class GalaxyEvents {
         Vessels.registerClicks();
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> {
             Galaxy g = Galaxy.of(level);
+            if (player instanceof ServerPlayer p && Orbital.keepsOut(p, level, pos)) {
+                tell(p, Orbital.KEEPS_OUT);
+                return false;
+            }
             if (g == null || !(player instanceof ServerPlayer p)) {
                 return true;
             }
@@ -157,6 +161,14 @@ public final class GalaxyEvents {
         // nobody builds a bridge over a shielded planet to drop things on it
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             Galaxy g = Galaxy.of(level);
+            if (player instanceof ServerPlayer p && Orbital.keepsOut(p, level, hit.getBlockPos()) && !p.isSpectator() && !parksShip(p, hand)
+                && (!p.getItemInHand(hand).isEmpty() || level.getBlockEntity(hit.getBlockPos()) instanceof net.minecraft.world.Container)) {
+                if (hand == InteractionHand.MAIN_HAND || !p.getItemInHand(hand).isEmpty()) {
+                    tell(p, Orbital.KEEPS_OUT);
+                }
+                p.inventoryMenu.sendAllDataToRemote();
+                return InteractionResult.FAIL;
+            }
             if (g == null || !(player instanceof ServerPlayer p)) {
                 return InteractionResult.PASS;
             }
@@ -178,8 +190,8 @@ public final class GalaxyEvents {
         });
         UseItemCallback.EVENT.register((player, level, hand) -> {
             Galaxy g = Galaxy.of(level);
-            return g != null && player instanceof ServerPlayer p && p.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BucketItem
-                && g.keepsOut(p, p.blockPosition()) ? InteractionResult.FAIL : InteractionResult.PASS;
+            return player instanceof ServerPlayer p && p.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BucketItem
+                && (g != null && g.keepsOut(p, p.blockPosition()) || Orbital.keepsOut(p, level, p.blockPosition())) ? InteractionResult.FAIL : InteractionResult.PASS;
         });
         AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
             Rig rig = level.isClientSide() ? null : Rig.of(entity);
@@ -213,7 +225,7 @@ public final class GalaxyEvents {
             Gear g = Gear.of(held);
             if (g != null && hand == InteractionHand.MAIN_HAND && Galaxy.is(level)) {
                 boolean aboard = rig != null && Rig.under(p) == rig;
-                boolean shoots = Arms.isGun(g) || g == Gear.GRENADE || g == Gear.DESIGNATOR;
+                boolean shoots = Arms.isGun(g) || g == Gear.GRENADE || g == Gear.DESIGNATOR || g == Gear.STATION;
                 if (shoots && (rig == null || aboard || rig.invasion != null || !p.getUUID().equals(rig.owner()))) {
                     use(p, g, held, null);
                     return InteractionResult.SUCCESS;
@@ -339,12 +351,12 @@ public final class GalaxyEvents {
             }
             return;
         }
-        if (Rig.under(p) != null && g != Gear.DESIGNATOR) {
+        if (Rig.under(p) != null && g != Gear.DESIGNATOR && g != Gear.STATION) {
             tell(p, "Get out first");
             return;
         }
         boolean out = p.level() != galaxy.level();
-        if (out && g != Gear.AMMO && g != Gear.ROCKET && !Vessels.parks(p, g)) {
+        if (out && g != Gear.AMMO && g != Gear.ROCKET && g != Gear.STATION && !Vessels.parks(p, g) && !(g.isShip() && galaxy.space.orbital(p.position()) != null)) {
             tell(p, "You need a planet for that");
             return;
         }
@@ -352,6 +364,7 @@ public final class GalaxyEvents {
             case AMMO, ROCKET -> tell(p, g == Gear.AMMO ? "Keep it in your inventory: your guns take it from there" : "Keep them in your inventory: the Rocket Launcher takes them from there");
             case DESIGNATOR -> bombard(p, galaxy, held);
             case INVASION -> invade(p, galaxy, held, hit);
+            case STATION -> Orbital.use(p, galaxy, held);
             case EXPLORER -> SpaceProgram.put(p, held, hit == null ? p.position() : hit.getLocation());
             case ION_DRIVE, WARP_DRIVE -> tell(p, "Right-click your ship with it");
             default -> place(p, galaxy, g, held, hit);

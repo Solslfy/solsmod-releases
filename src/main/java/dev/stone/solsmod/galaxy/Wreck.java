@@ -61,7 +61,7 @@ final class Wreck extends Vessel {
             double a = r.nextDouble() * Math.PI * 2;
             double up = (r.nextBoolean() ? 1 : -1) * (AWAY + r.nextDouble() * 14);
             Vec3 at = Orbit.SUN.add(Math.cos(a) * far, up, Math.sin(a) * far);
-            boolean free = g.space.near(at, 90) == null && at.distanceTo(g.space.station()) > 90 && to.all().stream().allMatch(v -> v.pos.distanceTo(at) > 120)
+            boolean free = g.space.near(at, 90) == null && at.distanceTo(g.space.station()) > 90 && g.space.orbitals().stream().allMatch(o -> o.middle().distanceTo(at) > 90) && to.all().stream().allMatch(v -> v.pos.distanceTo(at) > 120)
                 && g.space.level().players().stream().allMatch(p -> p.position().distanceTo(at) > 200);
             if (free) {
                 WreckRooms.Kind kind = WreckRooms.Kind.values()[r.nextInt(3)];

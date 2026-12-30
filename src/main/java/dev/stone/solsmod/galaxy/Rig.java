@@ -594,6 +594,10 @@ final class Rig {
             SpaceProgram.install(p, this, held, mine);
             return InteractionResult.SUCCESS;
         }
+        if (this.type == RigType.THRUSTER && Galaxy.of(this.root.level()) != null) {
+            Galaxy.of(this.root.level()).space.collision.push(p, this, held);
+            return InteractionResult.SUCCESS;
+        }
         if (gear == Gear.EXPLORER && this.type == RigType.PAD && Galaxy.of(this.root.level()) != null) {
             SpaceProgram.put(p, held, this.position());
             return InteractionResult.SUCCESS;
@@ -783,7 +787,7 @@ final class Rig {
                 this.turn(pilot.getYRot(), pilot.getXRot(), 9.0F);
             } else {
                 Galaxy g = Galaxy.of(this.root.level());
-                if (g != null && !this.onGround) {
+                if (!this.onGround && (g != null || space != null && space.space.orbital(this.middle()) != null)) {
                     want = new Vec3(0, -0.25, 0); // nobody in it: it settles on the planet, and just drifts in space
                 }
                 this.turn(this.root.getYRot(), 0.0F, 3.0F);
@@ -798,6 +802,15 @@ final class Rig {
             double yaw = Math.toRadians(this.root.getYRot());
             double grip = this.onGround ? 0.18 : 0.03;
             this.velocity = new Vec3(Mth.lerp(grip, this.velocity.x, -Math.sin(yaw) * speed), Math.max(-2.0, this.velocity.y - 0.08), Mth.lerp(grip, this.velocity.z, Math.cos(yaw) * speed));
+        }
+        if (this.hold > 0 && this.type.flies && this.velocity.lengthSqr() > 0.05 && Galaxy.of(this.root.level()) != null) {
+            // coming in from space: the air burns around it
+            Vec3 m = this.middle().add(this.velocity.scale(3));
+            this.level().sendParticles(ParticleTypes.FLAME, true, true, m.x, m.y, m.z, 14, this.type.half * 0.7, this.type.height * 0.4, this.type.half * 0.7, 0.06);
+            this.level().sendParticles(ParticleTypes.CLOUD, true, true, m.x, m.y, m.z, 4, this.type.half * 0.7, 0.4, this.type.half * 0.7, 0.05);
+            if (this.hold % 8 == 0) {
+                this.level().playSound(null, m.x, m.y, m.z, SoundEvents.FIRE_AMBIENT, SoundSource.PLAYERS, 2.0F, 0.6F);
+            }
         }
         if (this.velocity.lengthSqr() < 1.0E-6) {
             this.velocity = Vec3.ZERO;
@@ -921,6 +934,7 @@ final class Rig {
         Galaxy g = Galaxy.around(this.root.level());
         Civ c = g == null ? null : g.civ(pilot.getUUID());
         if (this.type.flies && c != null) {
+            Orbital station = c.course == Orbital.COURSE && g.level() != this.root.level() ? g.space.orbital(c.id) : null;
             Planet to = g.planet(c.course);
             if (to == null || to.destroyed) {
                 to = g.home(c);
@@ -932,17 +946,24 @@ final class Rig {
             String seeks = here == null ? g.vessels.course(pilot, c) : null;
             if (seeks != null) {
                 text += "  " + seeks;
+            } else if (station != null && this.type != RigType.EXPLORER) {
+                text += station.holds(this.middle()) ? "  At your station" : "  " + way(pilot, station.middle()) + " your station " + Math.round(station.middle().distanceTo(this.position())) + "m";
             } else if (to != null && here == to) {
                 text += "  At " + to.name;
             } else if (to != null && g.level() == this.root.level()) {
                 text += "  Fly up into space, then on to " + to.name;
             } else if (to != null) {
                 Vec3 ball = g.space.at(to);
-                double up = Math.toDegrees(Math.atan2(ball.y - pilot.getEyeY(), Math.max(1, ball.subtract(pilot.getEyePosition()).horizontalDistance()))) + pilot.getXRot();
-                text += "  " + arrow(pilot, ball) + (up > 20 ? " higher" : up < -20 ? " lower" : "") + " " + to.name + " " + Math.round(Math.max(0, ball.distanceTo(this.position()) - g.space.radius(to))) + "m";
+                text += "  " + way(pilot, ball) + " " + to.name + " " + Math.round(Math.max(0, ball.distanceTo(this.position()) - g.space.radius(to))) + "m";
             }
         }
         pilot.sendOverlayMessage(Component.literal(text).withStyle(this.fuel < 15 ? ChatFormatting.RED : ChatFormatting.AQUA));
+    }
+
+    /** Which way to turn to look at a spot in space, and whether it's higher or lower. */
+    private static String way(ServerPlayer p, Vec3 to) {
+        double up = Math.toDegrees(Math.atan2(to.y - p.getEyeY(), Math.max(1, to.subtract(p.getEyePosition()).horizontalDistance()))) + p.getXRot();
+        return arrow(p, to) + (up > 20 ? " higher" : up < -20 ? " lower" : "");
     }
 
     /** Which way to turn to look at a spot. */

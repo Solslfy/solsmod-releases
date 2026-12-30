@@ -419,7 +419,7 @@ final class Arms {
         breaks &= !Vessels.zone(level, at); // the rooms of ships stay whole
         exploding = true;
         try {
-            level.explode(who, level.damageSources().explosion(who, who), null, at.x, at.y, at.z, power, false, breaks ? Level.ExplosionInteraction.TNT : Level.ExplosionInteraction.NONE);
+            level.explode(who, level.damageSources().explosion(who, who), null, at.x, at.y, at.z, power, false, breaks && galaxy == Galaxy.around(level) ? Level.ExplosionInteraction.TNT : Level.ExplosionInteraction.NONE);
         } finally {
             exploding = false;
         }

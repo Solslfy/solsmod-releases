@@ -76,6 +76,11 @@ record Orbit(int ring, double distance, double turn, double start, double stretc
         return b == 0 ? a : gcd(b, a % b);
     }
 
+    /** 1st, 2nd, 3rd, ... */
+    static String nth(int n) {
+        return n + (n % 100 / 10 == 1 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th");
+    }
+
     Vec3 at(double clock) {
         double a = this.start + this.turn * clock;
         double out = this.distance + this.stretch * Math.cos(a - this.stretchAt);

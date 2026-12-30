@@ -37,8 +37,13 @@ final class SolarSystem {
     private long clock;
     private final Map<Integer, Orbit> orbits = new HashMap<>();
     private final Orbit station;
+    /** People's own stations. */
+    private final List<Orbital> orbitals = new ArrayList<>();
+    final Collision collision;
     /** What each player in space sees of all this. */
     private final Map<UUID, SkyView> views = new HashMap<>();
+    /** The same for who's on a planet that another one is coming at. */
+    private final Map<UUID, SkyView> skies = new HashMap<>();
     /** How many ticks someone has been out here without a ship. */
     private final Map<UUID, Integer> floating = new HashMap<>();
     /** How many of those they can take. */
@@ -47,6 +52,7 @@ final class SolarSystem {
     SolarSystem(Galaxy galaxy) {
         this.galaxy = galaxy;
         this.station = Orbit.station(galaxy.seed);
+        this.collision = new Collision(galaxy);
     }
 
     /** The galaxy whose space this world is, or null (Galaxy.of is the world with the planets). */
@@ -68,12 +74,47 @@ final class SolarSystem {
 
     void save(CompoundTag t) {
         t.putLong("space_clock", this.clock);
+        t.put("collisions", this.collision.save());
+        net.minecraft.nbt.ListTag stations = new net.minecraft.nbt.ListTag();
+        this.orbitals.forEach(o -> stations.add(o.save()));
+        t.put("stations", stations);
     }
 
     /** After the planets are read. Those from before there was a solar system get the free places around the sun, the oldest first. */
     void load(CompoundTag t) {
         this.clock = t.getLongOr("space_clock", 0L);
         this.galaxy.planets().forEach(this::place);
+        this.collision.load(t.getCompoundOrEmpty("collisions"));
+        for (var e : t.getListOrEmpty("stations")) {
+            Orbital o = e instanceof CompoundTag tag ? Orbital.load(tag) : null;
+            if (o != null) {
+                this.orbitals.add(o);
+            }
+        }
+    }
+
+    List<Orbital> orbitals() {
+        return this.orbitals;
+    }
+
+    /** This player's own station, or null. */
+    Orbital orbital(UUID owner) {
+        return this.orbitals.stream().filter(o -> o.owner.equals(owner)).findFirst().orElse(null);
+    }
+
+    /** The station this is at, or null. */
+    Orbital orbital(Vec3 at) {
+        return this.orbitals.stream().filter(o -> o.holds(at)).findFirst().orElse(null);
+    }
+
+    /** They start over: their station goes, too. */
+    void forget(UUID owner) {
+        Orbital o = this.orbital(owner);
+        if (o != null) {
+            this.orbitals.remove(o);
+            o.clear(this.level());
+            this.galaxy.changed();
+        }
     }
 
     /** Gives a planet its own way around the sun, unless it has one. */
@@ -91,7 +132,7 @@ final class SolarSystem {
 
     // ------------------------------------------------------------------ where everything is
 
-    private Orbit orbit(int slot) {
+    Orbit orbit(int slot) {
         return this.orbits.computeIfAbsent(slot, s -> Orbit.of(s, this.galaxy.seed));
     }
 
@@ -105,7 +146,8 @@ final class SolarSystem {
     }
 
     Vec3 at(Planet p, double clock) {
-        return this.orbit(p).at(clock);
+        Vec3 leaving = this.collision.at(p, clock);
+        return leaving != null ? leaving : this.orbit(p).at(clock);
     }
 
     /** How big its ball is there, in blocks. */
@@ -145,6 +187,9 @@ final class SolarSystem {
         }
         Vec3 out = deck || from == null ? at.subtract(Galaxy.station()) : at.subtract(from.center());
         out = out.lengthSqr() < 0.01 ? new Vec3(0, 1, 0) : out.normalize();
+        ServerLevel sky = rig.level();
+        sky.sendParticles(ParticleTypes.CLOUD, true, true, at.x, at.y, at.z, 40, rig.type.half, 1, rig.type.half, 0.15);
+        sky.playSound(null, at.x, at.y, at.z, SoundEvents.FIREWORK_ROCKET_LARGE_BLAST_FAR, SoundSource.PLAYERS, 4.0F, 0.6F);
         Vec3 ball = from == null ? this.station() : this.at(from);
         double size = from == null ? STATION_RADIUS : this.radius(from);
         rig.travel(this.level(), ball.add(out.scale(size + 9 + rig.type.half)), out.scale(0.5), rig.root.getYRot(), rig.root.getXRot());
@@ -234,6 +279,10 @@ final class SolarSystem {
 
     void tick() {
         this.clock++;
+        if (this.clock % 20 == 0) {
+            this.orbitals.forEach(o -> o.again(this.level()));
+        }
+        this.collision.tick();
         this.look(this.galaxy.server.getTickCount());
     }
 
@@ -249,6 +298,13 @@ final class SolarSystem {
                 gravity.removeModifier(WEIGHTLESS);
             }
         }
+    }
+
+    /** How far this planet's ground is from a player, through space. */
+    double from(ServerPlayer p, Planet to) {
+        Planet on = this.galaxy.on(p);
+        Vec3 here = p.level() == this.level() ? p.position() : on != null ? this.at(on) : this.station();
+        return on == to ? 0 : Math.max(0, here.distanceTo(this.at(to)) - this.radius(to));
     }
 
     /** What every player who's in a galaxy's worlds, or just left them, sees and feels of its space. */
@@ -270,10 +326,40 @@ final class SolarSystem {
             }
             view.show(p, this.around(p, now), now);
         }
+        this.coming(now);
+    }
+
+    /** On the two planets of a collision: the other one in the sky, closer and closer. */
+    private void coming(int now) {
+        ServerLevel level = this.galaxy.level();
+        this.skies.entrySet().removeIf(e -> {
+            ServerPlayer p = this.galaxy.server.getPlayerList().getPlayer(e.getKey());
+            boolean there = p != null && p.level() == level;
+            boolean sees = there && this.collision.other(this.galaxy.on(p)) != null;
+            if (there && !sees) {
+                e.getValue().hide(p);
+            }
+            return !sees;
+        });
+        for (ServerPlayer p : level.players()) {
+            Planet here = this.galaxy.on(p);
+            Planet other = this.collision.other(here);
+            if (other != null) {
+                double size = this.radius(other);
+                double far = Math.max(size * 1.3, this.at(other).distanceTo(this.at(here)) - this.radius(here) * 0.6);
+                this.skies.computeIfAbsent(p.getUUID(), id -> new SkyView()).show(p, List.of(new SkyView.Thing(other.id + "", BallLook.of(other, false), this.sky(p, this.at(other)).scale(far), size, null,
+                    other.name, ChatFormatting.RED, (float) (this.clock * 0.002 % (Math.PI * 2)))), now);
+            }
+        }
     }
 
     SkyView view(ServerPlayer p) {
         return this.views.get(p.getUUID());
+    }
+
+    /** What they see in the sky of a planet, or null. */
+    SkyView sky(ServerPlayer p) {
+        return this.skies.get(p.getUUID());
     }
 
     /** Everything there is to see from where they are, the closest first. */
@@ -292,9 +378,17 @@ final class SolarSystem {
             boolean course = c != null && c.course == planet.id;
             boolean shielded = !planet.destroyed && this.galaxy.shielded(planet);
             all.add(new SkyView.Thing(planet.id + (planet.destroyed ? "x" : shielded ? "s" : planet.generator != null ? "g" : ""), BallLook.of(planet, shielded), at.subtract(eye), this.radius(planet), at,
-                planet.destroyed ? "What's left of " + planet.name : planet.name, course ? ChatFormatting.YELLOW : mine ? ChatFormatting.GREEN : planet.destroyed ? ChatFormatting.DARK_GRAY : ChatFormatting.WHITE,
+                planet.destroyed ? "What's left of " + planet.name : planet.name + (this.collision.coming(planet) ? " (collides in " + this.collision.left() + ")" : ""), this.collision.coming(planet) ? ChatFormatting.RED : course ? ChatFormatting.YELLOW : mine ? ChatFormatting.GREEN : planet.destroyed ? ChatFormatting.DARK_GRAY : ChatFormatting.WHITE,
                 (float) ((this.clock * (0.0008 + planet.id % 5 * 0.0002)) % (Math.PI * 2))));
         }
+        double blocks = Math.min(this.galaxy.server.getPlayerList().getViewDistance(), p.requestedViewDistance()) * 16 - 24; // closer than that they see its real blocks
+        this.orbitals.stream().filter(o -> o.middle().distanceTo(eye) > blocks)
+            .sorted(java.util.Comparator.comparingDouble(o -> o.owner.equals(p.getUUID()) ? 0 : o.middle().distanceToSqr(eye))).limit(6).forEach(o -> {
+                boolean mine = o.owner.equals(p.getUUID());
+                Civ owner = this.galaxy.civ(o.owner);
+                all.add(new SkyView.Thing("o" + o.at.asLong(), BallLook.STATION, o.middle().subtract(eye), STATION_RADIUS, null,
+                    mine ? "Your station" : (owner == null ? "Someone" : owner.name()) + "'s station", mine ? c != null && c.course == Orbital.COURSE ? ChatFormatting.YELLOW : ChatFormatting.GREEN : ChatFormatting.WHITE, 0));
+            });
         all.sort(java.util.Comparator.comparingDouble(t -> t.way().lengthSqr()));
         return in == null ? all : in.seen(all);
     }
@@ -302,6 +396,13 @@ final class SolarSystem {
     /** Someone who's out here. On foot that goes well for a moment only. */
     void tick(ServerPlayer p, Civ c) {
         boolean walks = !p.isPassenger() && !p.isCreative() && !p.isSpectator() && p.isAlive();
+        Orbital on = walks ? this.orbital(p.position()) : null;
+        if (on != null) {
+            weightless(p, false);
+            this.floating.remove(p.getUUID());
+            on.walks(p);
+            return;
+        }
         weightless(p, walks);
         if (!walks) {
             this.floating.remove(p.getUUID());
@@ -366,7 +467,7 @@ final class SolarSystem {
     /** The server stops: ships with nobody in them are taken in, so they're at home after it. */
     void closing() {
         for (Rig rig : Rig.all()) {
-            if (rig.root.level() == this.level() && rig.players().isEmpty() && !Vessels.zone(this.level(), rig.position())) { // (in a hangar they stay)
+            if (rig.root.level() == this.level() && rig.players().isEmpty() && this.orbital(rig.middle()) == null && !Vessels.zone(this.level(), rig.position())) { // (in a hangar they stay)
                 this.galaxy.hangar.take(rig);
             }
         }
@@ -380,7 +481,7 @@ final class SolarSystem {
     private static final double BOTTOM = 10;
 
     /** The end of the known world: a good way past the last planet's orbit. */
-    private double edge() {
+    double edge() {
         return this.galaxy.planets().stream().mapToDouble(p -> this.orbit(p).distance()).max().orElse(Orbit.FIRST) + 150;
     }
 
@@ -418,6 +519,19 @@ final class SolarSystem {
     boolean tick(Rig rig) {
         Vec3 at = rig.middle();
         List<ServerPlayer> crew = rig.players();
+        if (rig.type == RigType.EXPLORER) {
+            SpaceProgram.leash(this.galaxy, rig);
+        } else if (!SpaceProgram.tickWarp(this.galaxy, rig)) {
+            return false;
+        }
+        if (this.orbital(at) != null) {
+            rig.alone = 0;
+            this.galaxy.hangar.forget(rig);
+            if (this.clock % 20 == 0) {
+                Orbital.service(rig);
+            }
+            return true;
+        }
         if (crew.isEmpty()) {
             if (!this.empty(rig)) {
                 return false;
@@ -428,11 +542,6 @@ final class SolarSystem {
         }
         double sun = at.distanceTo(Orbit.SUN);
         if (sun < WARM && !this.burns(rig, sun)) {
-            return false;
-        }
-        if (rig.type == RigType.EXPLORER) {
-            SpaceProgram.leash(this.galaxy, rig);
-        } else if (!SpaceProgram.tickWarp(this.galaxy, rig)) {
             return false;
         }
         Planet near = this.near(at, 60);

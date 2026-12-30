@@ -686,6 +686,9 @@ final class Cracker extends Vessel {
         }
         next = this.keepOff(next, Orbit.SUN, SolarSystem.HOT + 40);
         next = this.keepOff(next, this.galaxy.space.station(), 60);
+        for (Orbital o : this.galaxy.space.orbitals()) {
+            next = this.keepOff(next, o.middle(), 50);
+        }
         for (Vessel v : this.galaxy.vessels.all()) {
             if (v != this) {
                 next = this.keepOff(next, v.pos, v.size() + 34);
