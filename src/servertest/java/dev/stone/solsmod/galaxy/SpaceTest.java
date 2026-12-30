@@ -36,6 +36,7 @@ public final class SpaceTest {
         tests.put("space: the first rocket", t -> new SpaceTest(t).rocket());
         tests.put("space: better engines", t -> new SpaceTest(t).engines());
         tests.put("space: a station of your own", t -> new SpaceTest(t).station());
+        tests.put("space: nuclear things stay on their planet", t -> new SpaceTest(t).fallout());
         tests.put("space: the map", t -> new SpaceTest(t).map());
         tests.put("space: two planets collide", t -> new SpaceTest(t).collide());
         tests.put("space: a thruster pushes a planet away", t -> new SpaceTest(t).thruster());
@@ -1097,6 +1098,28 @@ public final class SpaceTest {
         });
         this.a = this.t.join("SpaceA");
         this.b = this.t.join("SpaceB");
+    }
+
+    /** A blast and its radiation are in the planets' world: whoever is at the same spot out in space only sees a flash. Kits open there, too. */
+    private void fallout() {
+        this.in(this.a);
+        Rig ship = this.ship(RigType.FIGHTER, this.a);
+        this.launch(ship, this.a);
+        float health = this.t.fromServer(() -> {
+            this.g.nuclear.explode(this.home(this.a), ship.position(), 6, null, 30, 2400);
+            return this.p(this.a).getHealth();
+        });
+        sleep(3500);
+        check(!this.a.wasTold("Radiation!") && this.a.overlays().stream().noneMatch(x -> x.contains("Radiation")), "there's radiation in space");
+        check(this.t.fromServer(() -> this.p(this.a).getHealth()) == health && this.t.fromServer(() -> Rig.under(this.p(this.a))) == ship, "the blast hurt someone in space");
+        this.a.command("galaxy kits");
+        this.t.waitFor("the kits", () -> this.p(this.a).containerMenu != this.p(this.a).inventoryMenu);
+        sleep(1000);
+        check(this.t.fromServer(() -> this.p(this.a).containerMenu != this.p(this.a).inventoryMenu), "the kits closed again in space");
+        this.t.onServer(() -> {
+            this.p(this.a).closeContainer();
+            this.g.nuclear.forget(this.home(this.a).id);
+        });
     }
 
     /** What a big galaxy costs: entities on one player's screen, and packets while they fly through it. */
