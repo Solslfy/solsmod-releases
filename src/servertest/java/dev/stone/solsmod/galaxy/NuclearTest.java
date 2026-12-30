@@ -681,10 +681,17 @@ public final class NuclearTest {
         this.hears(this.b, 0, "was shot down over " + pb.name);
         check(this.t.fromServer(() -> this.g.nuclear.missiles.isEmpty() && this.g.nuclear.zones.isEmpty() && this.rig(RigType.WARHEAD) == null), "a missile that was shot down still did something");
         this.t.onServer(() -> Rig.all().stream().filter(r -> r.type == RigType.TURRET && r.root.level() == this.g.level()).forEach(Rig::remove));
-        // so does a Shield Generator that's built while it flies
+        // so does a Shield Generator that's built while it flies, and nobody hears that it's from someone who's vanished
+        this.t.command("op NucA");
+        this.a.command("vanish");
+        this.t.waitFor("NucA to vanish", () -> dev.stone.solsmod.sub.Vanish.is(this.p(this.a)));
         this.launch(at);
+        this.hears(this.b, 0, "Someone launched a nuclear missile at " + pb.name);
         this.t.onServer(() -> Rig.place(this.g.level(), RigType.GENERATOR, this.g.standOn(pb), 0, this.b.uuid(), null));
-        this.hears(this.b, 0, "The Shield Generator on " + pb.name + " held");
+        this.hears(this.b, 0, "The Shield Generator on " + pb.name + " held: Someone's missile did nothing");
+        this.a.command("vanish");
+        this.t.waitFor("NucA to be back", () -> !dev.stone.solsmod.sub.Vanish.is(this.p(this.a)));
+        this.t.command("deop NucA");
         check(this.t.fromServer(() -> this.g.nuclear.zones.isEmpty() && this.g.nuclear.missiles.isEmpty()), "it went through a Shield Generator");
         this.t.onServer(() -> this.rig(RigType.GENERATOR).remove());
         // and an op
