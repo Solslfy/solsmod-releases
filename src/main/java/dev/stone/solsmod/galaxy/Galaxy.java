@@ -119,6 +119,7 @@ public final class Galaxy {
         Galaxy g = ALL.remove(name);
         if (g != null) {
             g.invasions.forEach(Invasion::hide);
+            g.space.collision.hide();
         }
     }
 

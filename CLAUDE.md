@@ -146,6 +146,15 @@ Before you call anything done, go through who can meet it, and test the ones it 
   someone home. Players are shown `Civ.name()` (the disguise, also offline); `Civ.realName` is only for ops. A shield is seen as particles (`ShieldDome`). Who may be on a
   planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
+- **Space in a galaxy** (`SolarSystem`, the galaxy's `_end` world): `Galaxy.of(level)` is only the planets' world, `SolarSystem.of(level)` only space,
+  `Galaxy.around(level)` either. Where something is comes from the saved clock alone (`space.at(planet, clock)`: its `Orbit`, or `Collision` while two
+  planets are leaving theirs), never store it. A planet's `orbit` number is its own: two planets may never share one. The sun and the balls are only on each player's
+  screen (`SkyView`, looks in `BallLook`): what's further than they can see is drawn closer and smaller, riding on them.
+  A ship goes from one world to the other with `Rig.travel` only, on a new entity (`Rig.root` changes). `Galaxy.trips` knows how often each went, so any copy from before a crash is thrown
+  away; `Hangar` keeps ships nobody is in. Nothing may stay in space: whoever floats there is taken home after 15 seconds, except at an `Orbital` (someone's own station, real blocks at
+  y 200, over every orbit). The Explorer Rocket (`SpaceProgram`) flies in stages kept in `Rig.more`, and gets shorter (`Rig.lift`, `Rig.height`); only who has been in space (`Civ.program`) can build ships.
+  A `Collision` never touches ground that isn't `wild` (like the planet was made, far from houses, beds and rigs). Hurt someone before you move them to another world, not after: nothing hurts a player who's changing worlds.
+- **Someone leaves**: use `PlayerLeaves.EVENT`, never `ServerPlayConnectionEvents.DISCONNECT`: Fabric calls that on the network's thread when the player's game closes the connection.
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved

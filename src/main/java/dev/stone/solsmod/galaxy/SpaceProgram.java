@@ -163,8 +163,11 @@ final class SpaceProgram {
                 }
             }
             case CLIMBS -> {
-                if (pilot == null) {
-                    drop(rig); // nobody flies it any more (they died): down again
+                if (pilot == null || time > 20 && rig.velocity.y <= 0) {
+                    if (!capsule(rig)) {
+                        drop(rig);
+                    }
+                    // nobody flies it any more (they died), or something was built over it: down again
                     stage(rig, FALLS);
                     rig.build();
                     return;

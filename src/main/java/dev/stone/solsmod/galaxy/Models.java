@@ -511,9 +511,9 @@ final class Models {
     static List<Part> parachute() {
         List<Part> m = new ArrayList<>();
         m.add(box("orange_wool", 0, 11.2, 0, 3.2, 0.3, 3.2));
-        pair(m, turned("white_wool", 2.1, 10.75, 0, 1.5, 0.28, 3.2, 0, 0, -38));
-        m.add(turned("white_wool", 0, 10.75, 2.1, 3.2, 0.28, 1.5, 0, 38, 0));
-        m.add(turned("white_wool", 0, 10.75, -2.1, 3.2, 0.28, 1.5, 0, -38, 0));
+        pair(m, turned("white_wool", 2.1, 10.75, 0, 1.5, 0.28, 3.16, 0, 0, -38));
+        m.add(turned("white_wool", 0, 10.75, 2.1, 3.16, 0.28, 1.5, 0, 38, 0));
+        m.add(turned("white_wool", 0, 10.75, -2.1, 3.16, 0.28, 1.5, 0, -38, 0));
         for (int i = 0; i < 4; i++) {
             double a = Math.PI / 2 * i + Math.PI / 4;
             m.add(beam("light_gray_concrete", Math.sin(a) * 0.4, 5.9, Math.cos(a) * 0.4, Math.sin(a) * 2.7, 10.5, Math.cos(a) * 2.7, 0.06));

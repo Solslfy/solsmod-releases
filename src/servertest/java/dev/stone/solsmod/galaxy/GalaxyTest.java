@@ -1633,7 +1633,10 @@ public final class GalaxyTest {
         sleep(200);
         this.a.keys(FORWARD);
         Planet home = this.t.fromServer(() -> this.home(this.a));
-        this.t.waitFor("the ship to reach space", () -> this.p(this.a).getY() > home.spawn().getY() + 40);
+        this.t.waitFor("the ship to reach space", () -> this.p(this.a).level() == this.g.space.level());
+        this.a.keys(Input.EMPTY);
+        this.t.waitFor("GalA's game to be there", () -> this.a.dimension().equals("solsmod:sub_" + NAME + "_end") && ship.holds() == 0);
+        check(this.t.fromServer(() -> this.g.space.near(ship.position(), 40)) == home, "space is somewhere else than next to their planet");
         check(this.t.fromServer(() -> Rig.under(this.p(this.a)) == ship && ship.fuel < 100), "should still be flying and have used fuel");
         // sneaking doesn't throw you out
         this.a.keys(new Input(false, false, false, false, false, true, false));
@@ -1664,18 +1667,18 @@ public final class GalaxyTest {
             Rig r = Rig.under(this.p(this.a));
             float health = this.p(this.a).getHealth();
             float hull = r.health;
-            Arms.explode(this.g.level(), null, r.middle().add(0, 3, 0), 2, false);
+            Arms.explode(r.level(), null, r.middle().add(0, 3, 0), 2, false);
             check(r.health < hull, "the explosion didn't hurt the ship");
             this.p(this.a).invulnerableTime = 0;
-            this.p(this.a).hurtServer(this.g.level(), this.g.level().damageSources().mobAttack(EntityTypes.ZOMBIE.create(this.g.level(), EntitySpawnReason.COMMAND)), 5);
+            this.p(this.a).hurtServer(r.level(), r.level().damageSources().mobAttack(EntityTypes.ZOMBIE.create(r.level(), EntitySpawnReason.COMMAND)), 5);
             check(this.p(this.a).getHealth() == health, "the pilot was hurt inside the ship");
         });
         // land at home, get out, and see that it's still there after its chunk was unloaded and loaded again
         this.t.onServer(() -> {
             Rig r = Rig.under(this.p(this.a));
-            r.velocity = Vec3.ZERO;
-            r.moveTo(Vec3.atBottomCenterOf(at.offset(0, 1, 0)));
+            r.travel(this.g.level(), Vec3.atBottomCenterOf(at.offset(0, 1, 0)), Vec3.ZERO, 0, 0);
         });
+        this.t.waitFor("GalA's game to be home", () -> this.a.dimension().equals("solsmod:sub_" + NAME) && Rig.under(this.p(this.a)).holds() == 0);
         this.a.look(0, 40);
         sleep(1500);
         this.a.keys(new Input(false, false, false, false, false, true, false));
@@ -1785,8 +1788,17 @@ public final class GalaxyTest {
         this.t.onServer(() -> this.civ(this.a).shield = 72000);
         long own = this.dots(this.a, pa, 0x55FFFF);
         check(own >= 800, "the owner doesn't see their whole shield: " + own + " dots");
-        long other = this.dots(this.b, pa, 0x55FFFF);
-        check(other > 0, "a neighbour doesn't see the shield");
+        // others see it out in space, around the planet's ball
+        this.t.onServer(() -> {
+            this.p(this.b).setGameMode(GameType.CREATIVE);
+            SubServers.teleportTo(this.p(this.b), this.g.space.level(), this.g.space.at(pa).add(50, 0, 0), 90, 0);
+        });
+        this.t.waitFor("a neighbour in space to see the shield", () -> this.g.space.view(this.p(this.b)) != null
+            && this.g.space.view(this.p(this.b)).ids(pa.id + "s").length > 0 && this.b.blockDisplay(this.g.space.view(this.p(this.b)).ids(pa.id + "s")[0]) != null);
+        this.t.onServer(() -> {
+            this.p(this.b).setGameMode(GameType.SURVIVAL);
+            this.g.toHome(this.p(this.b), this.civ(this.b));
+        });
         this.t.onServer(() -> this.civ(this.a).shield = 0);
         long off = this.dots(this.a, pa, 0x55FFFF);
         check(off == 0, "a shield that's off is still drawn: " + off + " dots");
