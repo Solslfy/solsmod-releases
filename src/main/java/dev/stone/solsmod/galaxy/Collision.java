@@ -236,7 +236,8 @@ final class Collision {
     /** Sends two planets at each other, `a` and `b` if they're given. Says why not, or null when they're on their way. */
     String start(Planet a, Planet b, int warning) {
         if (this.event != null) {
-            return "Two planets are already on their way: " + this.galaxy.planet(this.event.a).name + " and " + this.galaxy.planet(this.event.b).name;
+            String two = this.galaxy.planet(this.event.a).name + " and " + this.galaxy.planet(this.event.b).name;
+            return this.event.over || this.event.missed ? two + " are still flying back to their orbits: try again in a few minutes" : two + " are already on their way to each other";
         }
         for (Planet p : new Planet[]{a, b}) {
             if (p != null && this.cant(p) != null) {
@@ -391,7 +392,8 @@ final class Collision {
         if (!e.over && !e.missed) {
             String no = this.cant(a) != null ? this.cant(a) : this.cant(b);
             if (e.push >= 1) {
-                Civ c = this.pusher == null ? null : this.galaxy.civ(this.pusher);
+                ServerPlayer hero = this.galaxy.online(this.pusher);
+                Civ c = hero == null || Vanish.is(hero) ? null : this.galaxy.civ(this.pusher);
                 this.miss(e, clock, c == null ? "The thrusters pushed them apart" : c.name() + " pushed them apart in time");
             } else if (no != null && clock < e.hit - 1) {
                 this.miss(e, clock, "They passed each other");
@@ -567,6 +569,7 @@ final class Collision {
                     Arms.removeProp(m.prop);
                 }
                 this.falling.remove(m);
+                m.planet = this.galaxy.planet(m.planet.id); // (another one when its owner gave up meanwhile)
                 if (this.cant(m.planet) == null) {
                     this.crater(m);
                 }

@@ -27,6 +27,7 @@
     "PolymerBlocksAccessor",
     "ConnectionAccessor",
     "EntityFlagInvoker",
+    "PlayerLeavesMixin",
     "NpcNoPushMixin",
     "NpcPeacefulDamageMixin",
     "CrowdNpcMixin",

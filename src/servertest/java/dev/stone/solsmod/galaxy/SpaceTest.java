@@ -27,6 +27,7 @@ public final class SpaceTest {
         tests.put("space: two in a ship", t -> new SpaceTest(t).crew());
         tests.put("space: a shielded planet refuses", t -> new SpaceTest(t).refused());
         tests.put("space: logging out and in again", t -> new SpaceTest(t).logsOut());
+        tests.put("space: quitting the game in a ship", t -> new SpaceTest(t).quits());
         tests.put("space: on foot", t -> new SpaceTest(t).onFoot());
         tests.put("space: the sun burns", t -> new SpaceTest(t).sun());
         tests.put("space: an empty ship comes home", t -> new SpaceTest(t).emptyShip());
@@ -267,6 +268,29 @@ public final class SpaceTest {
         this.t.waitFor("SpaceA to be back in the ship", () -> Rig.under(this.p(this.a)) != null && this.a.dimension().equals(SPACE));
         sleep(500);
         check(this.t.fromServer(() -> Rig.under(this.p(this.a)).fuel) == fuel && this.t.fromServer(() -> Rig.all().stream().filter(r -> r.type == RigType.DROPSHIP).count()) == 1, "it came back with other fuel, or twice");
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger ELSEWHERE = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * When a player's game closes the connection, Fabric says so on the network's thread. Taking their ship out of the
+     * world there broke the world's list of entities now and then: the player was never removed, and couldn't join any more.
+     */
+    private void quits() {
+        this.in(this.a);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_UNLOAD.register((e, level) -> {
+            if (!level.getServer().isSameThread()) {
+                ELSEWHERE.incrementAndGet();
+            }
+        });
+        for (int i = 0; i < 3; i++) {
+            Rig ship = this.ship(RigType.FIGHTER, this.a);
+            this.t.leave(this.a);
+            check(ship.root.isRemoved(), "the ship stayed behind");
+            check(ELSEWHERE.get() == 0, ELSEWHERE.get() + " entities were taken out of the world by another thread");
+            this.a = this.t.join("SpaceA");
+            this.in(this.a);
+        }
     }
 
     private void onFoot() {

@@ -14,7 +14,6 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -117,7 +116,7 @@ public final class SoundRange {
                 }
             }
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> hide(handler.player.getUUID()));
+        PlayerLeaves.EVENT.register((handler, server) -> hide(handler.player.getUUID()));
         // ghosts never outlive the session (e.g. after a crash they'd be saved in the world)
         ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
             if (!spawning && e instanceof Display && e.entityTags().contains(TAG) && !isLive(e)) {

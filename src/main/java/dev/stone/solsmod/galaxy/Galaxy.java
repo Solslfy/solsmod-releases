@@ -128,6 +128,7 @@ public final class Galaxy {
         if (g != null) {
             g.invasions.forEach(Invasion::hide);
             g.vessels.hide();
+            g.space.collision.hide();
         }
     }
 
