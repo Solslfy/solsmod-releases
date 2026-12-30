@@ -212,7 +212,7 @@ public final class AliensTest extends AlienWorld {
         });
         sleep(2000);
         this.t.onServer(() -> {
-            check(grower.mob().getVillagerData().profession().is(net.minecraft.world.entity.npc.villager.VillagerProfession.FARMER) && grower.mob().getOffers().isEmpty(), "an alien took a job");
+            check(grower.mob().getVillagerData().profession().is(net.minecraft.world.entity.npc.villager.VillagerProfession.FARMER) && !grower.mob().getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.JOB_SITE), "an alien took a job: " + grower.mob().getVillagerData());
             this.g.level().setBlockAndUpdate(grower.mob().blockPosition().above(3), Blocks.AIR.defaultBlockState());
         });
         check(this.everyone(same) == 13, "they had a child");
@@ -302,7 +302,7 @@ public final class AliensTest extends AlienWorld {
         this.trade(this.b, 0);
         this.close(this.b);
         check(this.count(this.b, Items.IRON_INGOT) == 16, "AlienB couldn't buy iron without the resource pack");
-        // goods for emeralds, and what lies in the screen when it closes is given back
+        // goods for emeralds (5 bread for an ally), and what lies in the screen when it closes is given back
         this.give(this.b, Items.BREAD, 10);
         this.trades(this.b, this.one(same, Village.Role.GROWER));
         int before = this.count(this.b, Items.EMERALD);
@@ -310,7 +310,7 @@ public final class AliensTest extends AlienWorld {
         this.b.chooseTrade(0);
         sleep(200);
         this.close(this.b);
-        check(this.count(this.b, Items.EMERALD) == before + 1 && this.count(this.b, Items.BREAD) == 2, "bread for emeralds went wrong: " + this.count(this.b, Items.EMERALD) + ", " + this.count(this.b, Items.BREAD));
+        check(this.count(this.b, Items.EMERALD) == before + 1 && this.count(this.b, Items.BREAD) == 5, "bread for emeralds went wrong: " + this.count(this.b, Items.EMERALD) + ", " + this.count(this.b, Items.BREAD));
         // things only they have
         MerchantOffers rare = this.trades(this.b, this.one(same, Village.Role.KEEPER));
         check(rare.stream().anyMatch(o -> o.getResult().getHoverName().getString().equals("Heart of the Glowcaps")) && rare.stream().anyMatch(o -> Gear.of(o.getResult()) == Gear.TURRET), "an ally isn't offered their best things");
@@ -344,6 +344,9 @@ public final class AliensTest extends AlienWorld {
             while (size != made.size()) {
                 size = made.size();
                 for (var recipe : this.t.server.getRecipeManager().getRecipes()) {
+                    if (recipe.value() instanceof net.minecraft.world.item.crafting.SmithingTrimRecipe) {
+                        continue; // it only decorates what's there already
+                    }
                     boolean with = recipe.value().placementInfo().ingredients().stream().anyMatch(i -> i.items().anyMatch(x -> made.contains(x.value())));
                     if (with) {
                         recipe.value().display().forEach(d -> d.result().resolveForStacks(context).forEach(s -> made.add(s.getItem())));

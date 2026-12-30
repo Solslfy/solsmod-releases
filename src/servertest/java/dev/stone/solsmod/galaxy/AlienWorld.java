@@ -240,7 +240,11 @@ class AlienWorld {
 
     void open(TestClient c, String command, Class<?> menu) {
         c.command(command);
-        this.t.waitFor(c.name + "'s menu after /" + command, () -> menu.isInstance(this.p(c).containerMenu) && c.menu() == this.p(c).containerMenu.containerId);
+        for (long until = System.currentTimeMillis() + 20000; !this.t.fromServer(() -> menu.isInstance(this.p(c).containerMenu) && c.menu() == this.p(c).containerMenu.containerId); ) {
+            check(System.currentTimeMillis() < until, "/" + command + " opened " + this.t.fromServer(() -> this.p(c).containerMenu.getClass().getSimpleName() + " " + this.p(c).containerMenu.containerId) + ", and " + c.name + " sees "
+                + c.menu() + " and was told " + this.lately(c));
+            sleep(50);
+        }
         sleep(300);
     }
 
@@ -249,10 +253,14 @@ class AlienWorld {
         sleep(200);
     }
 
+    private List<String> lately(TestClient c) {
+        return c.chat().stream().map(net.minecraft.network.chat.Component::getString).skip(Math.max(0, c.chat().size() - 6)).toList();
+    }
+
     void told(TestClient c, String what) {
         for (long until = System.currentTimeMillis() + 10000; !c.wasTold(what) && System.currentTimeMillis() < until; ) {
             sleep(50);
         }
-        check(c.wasTold(what), c.name + " wasn't told \"" + what + "\", only " + c.chat().stream().map(net.minecraft.network.chat.Component::getString).skip(Math.max(0, c.chat().size() - 6)).toList());
+        check(c.wasTold(what), c.name + " wasn't told \"" + what + "\", only " + this.lately(c));
     }
 }

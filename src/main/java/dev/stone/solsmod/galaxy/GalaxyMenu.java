@@ -213,8 +213,8 @@ final class GalaxyMenu extends ChestMenu {
             lore.add(Gear.line((p.aliens != null ? p.aliens.kind.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + p.aliens.kind.substring(1) : p.type.title) + ", " + p.radius * 2 + " blocks wide", ChatFormatting.GRAY));
             List<Land> lands = p.destroyed ? List.of() : p.lands();
             for (int from = 0; from < lands.size(); from += 3) {
-                String line = lands.subList(from, from + 3).stream().map(l -> l.title).collect(java.util.stream.Collectors.joining(", "));
-                lore.add(Gear.line(from == 0 ? Character.toUpperCase(line.charAt(0)) + line.substring(1) + "," : line, ChatFormatting.DARK_GREEN));
+                String line = lands.subList(from, Math.min(from + 3, lands.size())).stream().map(l -> l.title).collect(java.util.stream.Collectors.joining(", "));
+                lore.add(Gear.line(from == 0 ? Character.toUpperCase(line.charAt(0)) + line.substring(1) + (lands.size() > 3 ? "," : "") : line, ChatFormatting.DARK_GREEN));
             }
             lore.add(Gear.line(mine ? c.home == p.id ? "Your home" : "Yours" : alien ? "Home of the " + p.aliens.title : p.owner == null ? "Nobody lives here" : "Owner: " + this.galaxy.ownerName(p), mine ? ChatFormatting.GREEN : alien ? p.aliens.color : ChatFormatting.WHITE));
             if (alien) {

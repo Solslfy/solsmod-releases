@@ -637,7 +637,7 @@ final class LandShape extends HomeShape {
 
     /** Sugar cane needs water right next to the block it stands on. */
     private boolean cane(int x, int y, int z) {
-        if (!this.atWater(x, z, 3) || !this.soil(x, z) && !this.sandy(x, z)) {
+        if (!this.atWater(x, z, 3) || !this.soil(x, z) && !this.sandy(x, z) || this.skin[this.index(x, z)].is(Blocks.WARPED_NYLIUM)) {
             return false;
         }
         for (Direction side : Direction.Plane.HORIZONTAL) {
