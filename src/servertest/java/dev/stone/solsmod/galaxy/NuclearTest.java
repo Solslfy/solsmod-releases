@@ -601,6 +601,23 @@ public final class NuclearTest {
             Missile again = Missile.load(this.g, m.save());
             check(again.planet == pb.id && again.left == m.left && again.waits > 0 && again.attacker.equals(this.a.uuid()), "a missile isn't saved right");
         });
+        // after a crash the world can still have the missile on its pad: it's thrown away, but any other one stays
+        for (boolean copy : new boolean[] {true, false}) {
+            Entity old = this.t.fromServer(() -> {
+                CompoundTag data = new CompoundTag();
+                data.putString("type", "missile");
+                data.putString("ship", copy ? pad.ship() : "another one");
+                data.putString("owner", this.a.uuid().toString());
+                var root = net.minecraft.world.entity.EntityTypes.ITEM_DISPLAY.create(this.g.level(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                root.addTag(Rig.TAG);
+                root.setComponent(DataComponents.CUSTOM_DATA, CustomData.of(data));
+                root.snapTo(at.getX() + 3.5, at.getY(), at.getZ() + 3.5, 0, 0);
+                this.g.level().addFreshEntity(root);
+                return root;
+            });
+            sleep(500);
+            check(this.t.fromServer(old::isRemoved) == copy, copy ? "a launched missile is back on its pad after a crash" : "a missile was thrown away for nothing");
+        }
         // over NucB's planet it falls out of the sky, and hits the spot
         int[] spot = MissileMenu.square(pb, 4, 4);
         int top = this.t.fromServer(() -> pb.shape().top(spot[0], spot[1]));
@@ -740,10 +757,21 @@ public final class NuclearTest {
         this.hold(this.a, Gear.MODULE_JETS.stack());
         this.a.use();
         this.t.waitFor("the jets to be in it", () -> this.count(this.a, is(Gear.MODULE_JETS)) == 0);
+        // with both feet on the ground space is only a jump; the server works out by itself whether they stand on something
+        Vec3 ground = this.t.fromServer(() -> this.p(this.a).position());
         this.a.keys(JUMP);
+        sleep(1000);
+        check(!this.t.fromServer(() -> this.p(this.a).hasEffect(MobEffects.LEVITATION)), "the jets fire on the ground");
+        this.a.keys(Input.EMPTY);
+        this.high(ground, 40);
+        this.a.keys(JUMP);
+        sleep(1000);
+        check(!this.t.fromServer(() -> this.p(this.a).hasEffect(MobEffects.LEVITATION)), "the jets fire 40 blocks above the ground");
+        this.high(ground, 6);
         this.t.waitFor("the jets to lift them", () -> this.p(this.a).hasEffect(MobEffects.LEVITATION));
         this.a.keys(Input.EMPTY);
         this.t.waitFor("the jets to stop", () -> !this.p(this.a).hasEffect(MobEffects.LEVITATION));
+        this.high(ground, 0);
         // one piece off, or out of the galaxy, and it's all gone
         this.t.onServer(() -> this.p(this.a).setHealth(40));
         ItemStack boots = this.t.fromServer(() -> this.p(this.a).getItemBySlot(EquipmentSlot.FEET).copy());
@@ -753,6 +781,10 @@ public final class NuclearTest {
         this.t.waitFor("the armor to work again", () -> this.p(this.a).getMaxHealth() == 40);
         this.t.onServer(() -> SubServers.toLobby(this.p(this.a)));
         this.t.waitFor("nothing of it in the lobby", () -> this.p(this.a).getMaxHealth() == 20 && this.p(this.a).getAttributeValue(Attributes.ATTACK_DAMAGE) == plain);
+    }
+
+    private void high(Vec3 ground, int up) {
+        this.t.onServer(() -> SubServers.teleportTo(this.p(this.a), this.p(this.a).level(), ground.add(0, up, 0), 0, 0));
     }
 
     /** What the workshop gave before 1.101.0 for Power Armor: netherite with a name and enchantments, and no tag. */

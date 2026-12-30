@@ -396,7 +396,14 @@ public final class GalaxyTest {
     }
 
     private void waitGrown(Planet p) {
-        this.t.waitFor(p.name + " to finish growing", () -> !p.growing());
+        // a planet grows a few milliseconds each tick: on a busy machine that takes long, but it never stands still
+        int before = -1;
+        while (this.t.fromServer(p::growing)) {
+            int now = this.t.fromServer(() -> p.grown * 256 + p.column);
+            check(now != before, p.name + " doesn't grow anymore, at chunk " + p.grown);
+            before = now;
+            sleep(5000);
+        }
     }
 
     /**
