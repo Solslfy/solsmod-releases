@@ -128,7 +128,7 @@ final class SkyView {
                 riders = true;
                 d.next = now + 1 + i % 5;
             } else if (now >= d.next) {
-                int every = i < OFTEN ? 4 : 12;
+                int every = i < OFTEN ? 5 : 16;
                 d.next = now + every;
                 this.move(p, t, d, reach, every, out);
             }

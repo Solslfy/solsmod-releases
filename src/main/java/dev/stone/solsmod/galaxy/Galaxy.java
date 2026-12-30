@@ -778,6 +778,11 @@ public final class Galaxy {
             c.flying = null;
             g.changed();
         }
+        Rig in = Rig.under(p);
+        if (in != null) {
+            in.outOfTheRock(); // they were saved in it (the server crashed), and go on where they were
+            return;
+        }
         Vec3 at = p.position();
         boolean stuck = p.level().getBlockState(BlockPos.containing(p.getEyePosition())).isSuffocating(p.level(), BlockPos.containing(p.getEyePosition())); // the planet grew there meanwhile
         if ((g.on(p) == null && !onStation(p) && !(p.level() == g.space.level() && g.space.orbital(at) != null) || stuck) && !p.isCreative() && !p.isSpectator()) {
@@ -1247,6 +1252,7 @@ public final class Galaxy {
 
     /** The world is on the disk now, so what grew, blew up or was reset before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
     void worldSaved(boolean forced) {
+        this.hangar.worldSaved(forced);
         if (this.level().noSave && !forced) {
             return;
         }

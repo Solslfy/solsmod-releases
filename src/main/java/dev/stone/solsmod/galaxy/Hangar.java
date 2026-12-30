@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.sub.SubServers;
 import dev.stone.solsmod.SolsMod;
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -40,13 +41,51 @@ final class Hangar {
 
     // ------------------------------------------------------------------ taking them in
 
-    /** It's in space with nobody in it: known here from now on, so it can't be forgotten out there. */
+    /**
+     * A ship that went to another world is in no file yet: only with exactly one player in it, in that player's own. So it's
+     * known here too until the world is saved with it, or a crash would lose it (the copy where it came from is an old one).
+     */
+    void watch(Rig rig) {
+        if (rig.trips() == 0 && rig.level() == this.galaxy.level()) {
+            return; // it's still where it was made
+        }
+        List<ServerPlayer> crew = rig.players();
+        if (crew.size() != 1) {
+            if (!rig.kept) {
+                this.adrift(rig);
+            }
+        } else if (this.ships.containsKey(rig.ship())) {
+            SubServers.savePlayer(crew.getFirst());
+            this.forget(rig);
+            this.galaxy.save(true);
+        }
+    }
+
+    /** Does the world itself keep it where it is? In space only a station does. */
+    private boolean parked(Rig rig) {
+        return rig.level() == this.galaxy.level() || this.galaxy.space.orbital(rig.middle()) != null;
+    }
+
+    /** Every ship that stands somewhere is in the world's files now. */
+    void worldSaved(boolean forced) {
+        for (Rig rig : Rig.all()) {
+            if (rig.type.vehicle() && Galaxy.around(rig.level()) == this.galaxy && (forced || !rig.level().noSave) && this.parked(rig)) {
+                rig.kept = rig.players().size() != 1;
+                if (rig.kept) {
+                    this.forget(rig);
+                }
+            }
+        }
+    }
+
+    /** It's out there with nobody (or more than one) in it: known here from now on, so it can't be forgotten. */
     void adrift(Rig rig) {
         if (rig.type.vehicle() && rig.owner() != null && rig.invasion == null && !this.ships.containsKey(rig.ship())) {
             CompoundTag t = tag(rig);
             t.putBoolean("out", true);
             this.ships.put(rig.ship(), t);
             this.galaxy.changed();
+            this.galaxy.save(true);
         }
     }
 
@@ -57,8 +96,12 @@ final class Hangar {
         }
     }
 
-    /** Its chunk was unloaded, empty as it was: the copy that's saved there is an old one from now on. */
+    /** Its chunk was unloaded. In the middle of space it's taken in: the copy that's saved there is an old one from now on. */
     void unloaded(Rig rig) {
+        if (this.parked(rig)) {
+            this.forget(rig);
+            return;
+        }
         CompoundTag t = this.ships.get(rig.ship());
         if (t != null && t.getBooleanOr("out", false)) {
             this.takeIn(rig.ship(), t);
@@ -111,7 +154,7 @@ final class Hangar {
                 SpaceProgram.ready(t.getCompoundOrEmpty("more"));
                 Vec3 at = this.parking(home, type);
                 Rig.place(this.galaxy.level(), type, at, p.getYRot(), p.getUUID(), t);
-                Galaxy.say(p, "Your " + type.gear.title + " drifted off with nobody in it. It's back: at " + Math.round(at.x) + ", " + Math.round(at.y) + ", " + Math.round(at.z), ChatFormatting.GREEN);
+                Galaxy.say(p, "Your " + type.gear.title + " came home by itself: it's at " + Math.round(at.x) + ", " + Math.round(at.y) + ", " + Math.round(at.z), ChatFormatting.GREEN);
             }
             this.galaxy.changed();
             this.galaxy.save(true);

@@ -89,6 +89,8 @@ final class Rig {
     private int noted;
     /** Ticks it has been in space with nobody in it or near it. */
     int alone;
+    /** Its chunk was saved since it came to this world (`Hangar.watch`). */
+    boolean kept;
     /** What only some have, saved with it: better engines, and how far the Explorer Rocket's flight is. */
     CompoundTag more = new CompoundTag();
     List<BlockPos> ores;
@@ -246,6 +248,7 @@ final class Rig {
             return;
         }
         RIGS.put(root.getUUID(), rig);
+        rig.kept = rig.players().isEmpty(); // (or it came with that player)
         if (g != null) {
             g.knows(rig.ship, rig.trips);
         }
@@ -271,9 +274,9 @@ final class Rig {
         BY_PART.remove(e.getUUID());
         Rig rig = RIGS.remove(e.getUUID());
         if (rig != null) {
-            Galaxy space = SolarSystem.of(e.level());
-            if (space != null) {
-                space.hangar.unloaded(rig);
+            Galaxy g = Galaxy.around(e.level());
+            if (g != null) {
+                g.hangar.unloaded(rig);
             }
             rig.store();
             // not right now: the game is going through this chunk's entities, and taking some out would crash it
@@ -408,9 +411,9 @@ final class Rig {
     }
 
     void remove() {
-        Galaxy space = SolarSystem.of(this.root.level());
-        if (space != null) {
-            space.hangar.forget(this);
+        Galaxy g = Galaxy.around(this.root.level());
+        if (g != null) {
+            g.hangar.forget(this);
         }
         this.guard(false);
         this.clearLooks();
@@ -465,6 +468,7 @@ final class Rig {
         this.aim = yaw;
         this.velocity = speed;
         this.trips++;
+        this.kept = false;
         this.hold = crew.isEmpty() ? 0 : HOLD;
         this.store();
         RIGS.put(this.root.getUUID(), this);
@@ -755,6 +759,10 @@ final class Rig {
         }
         if (this.noted > 0) {
             this.noted--;
+        }
+        Galaxy around = Galaxy.around(this.root.level());
+        if (around != null) {
+            around.hangar.watch(this);
         }
         Galaxy space = SolarSystem.of(this.root.level());
         if (space != null && !space.space.tick(this)) {

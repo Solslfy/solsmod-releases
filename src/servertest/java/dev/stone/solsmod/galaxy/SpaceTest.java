@@ -41,6 +41,7 @@ public final class SpaceTest {
         tests.put("space: a thruster pushes a planet away", t -> new SpaceTest(t).thruster());
         tests.put("space: a restart", t -> new SpaceTest(t).restart());
         tests.put("space: a crash", t -> new SpaceTest(t).crash());
+        tests.put("space: a crash with two in a ship", t -> new SpaceTest(t).crashWithTwo());
         tests.put("space: fifty planets", t -> new SpaceTest(t).crowded());
     }
 
@@ -347,7 +348,7 @@ public final class SpaceTest {
         this.a.respawn();
         this.t.waitFor("SpaceA to wake up at home", () -> this.p(this.a).isAlive() && this.g.on(this.p(this.a)) == this.home(this.a));
         this.t.waitFor("the ship to be home too", () -> this.ships(RigType.FIGHTER) == 1 && this.g.on(this.one(RigType.FIGHTER).root) == this.home(this.a));
-        check(this.t.fromServer(() -> this.one(RigType.FIGHTER).fuel) == 44 && this.a.wasTold("It's back"), "it came back with other fuel, or without a word");
+        check(this.t.fromServer(() -> this.one(RigType.FIGHTER).fuel) == 44 && this.a.wasTold("came home by itself"), "it came back with other fuel, or without a word");
         check(this.t.fromServer(() -> this.one(RigType.FIGHTER).position().distanceTo(Vec3.atCenterOf(this.home(this.a).spawn()))) < 60, "it came back far from the house");
         // its copy out there, if the game saved one, is an old one
         this.t.onServer(() -> {
@@ -988,6 +989,59 @@ public final class SpaceTest {
         } finally {
             this.t.command("solsmod-sub lobby on");
         }
+    }
+
+    /** With two in it, it's in neither one's file. And right after landing and getting out, it's in no file of the world yet. */
+    private void crashWithTwo() throws Exception {
+        this.in(this.a, this.b);
+        this.t.command("solsmod-sub lobby off");
+        try {
+            Rig ship = this.ship(RigType.DROPSHIP, this.a, this.b);
+            this.launch(ship, this.a);
+            this.t.waitFor("SpaceB to be in it too", () -> ship.players().size() == 2);
+            sleep(200);
+            this.crashNow(ship);
+            this.t.waitFor("everyone to be at home", () -> this.g.on(this.p(this.a)) == this.home(this.a) && this.g.on(this.p(this.b)) == this.home(this.b));
+            this.t.waitFor("the ship to be home too", () -> this.ships(RigType.DROPSHIP) == 1 && this.g.on(this.one(RigType.DROPSHIP).root) == this.home(this.a));
+            // it came back a moment ago, with nobody in it
+            sleep(200);
+            this.crashNow(this.one(RigType.DROPSHIP));
+            this.t.waitFor("the ship to be home again", () -> this.ships(RigType.DROPSHIP) == 1 && this.g.on(this.one(RigType.DROPSHIP).root) == this.home(this.a));
+            // once the world is saved, that's where it is
+            this.t.command("save-all");
+            sleep(500);
+            check(this.t.fromServer(() -> this.one(RigType.DROPSHIP).kept), "it isn't in the world's files after saving");
+        } finally {
+            this.t.command("solsmod-sub lobby on");
+        }
+    }
+
+    /** Everything that wasn't on the disk is lost: the files of now come back after everyone left, and the ship that was only in the world is gone. */
+    private void crashNow(Rig ship) throws Exception {
+        java.nio.file.Path file = SubServers.dimensionDir(this.t.server, NAME, "").resolve("solsmod_galaxy.dat");
+        java.util.Map<java.nio.file.Path, byte[]> files = new java.util.HashMap<>();
+        for (java.nio.file.Path f : List.of(this.find(this.a.uuid() + ".dat"), this.find(this.b.uuid() + ".dat"), file)) {
+            files.put(f, java.nio.file.Files.readAllBytes(f));
+        }
+        this.t.leave(this.a);
+        this.t.leave(this.b);
+        this.t.onServer(() -> {
+            if (!ship.root.isRemoved()) {
+                ship.remove();
+            }
+            this.g.save(true);
+            files.forEach((f, was) -> {
+                try {
+                    java.nio.file.Files.write(f, was);
+                } catch (java.io.IOException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            Galaxy.open(this.t.server, NAME, this.g.seed);
+            this.g = Galaxy.named(NAME);
+        });
+        this.a = this.t.join("SpaceA");
+        this.b = this.t.join("SpaceB");
     }
 
     /** What a big galaxy costs: entities on one player's screen, and packets while they fly through it. */

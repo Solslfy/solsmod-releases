@@ -470,6 +470,7 @@ final class SolarSystem {
                 this.galaxy.hangar.take(rig);
             }
         }
+        this.galaxy.hangar.worldSaved(true); // it's about to be
     }
 
     /** How close to the sun's middle someone is told to turn around. */
@@ -525,7 +526,6 @@ final class SolarSystem {
         }
         if (this.orbital(at) != null) {
             rig.alone = 0;
-            this.galaxy.hangar.forget(rig);
             if (this.clock % 20 == 0) {
                 Orbital.service(rig);
             }
@@ -537,7 +537,6 @@ final class SolarSystem {
             }
         } else {
             rig.alone = 0;
-            this.galaxy.hangar.forget(rig);
         }
         double sun = at.distanceTo(Orbit.SUN);
         if (sun < WARM && !this.burns(rig, sun)) {
