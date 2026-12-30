@@ -53,6 +53,7 @@ public final class ServerTests implements ModInitializer {
         CopycatProtectTest.register(TESTS);
         NpcNameTagTest.register(TESTS);
         GalaxyTest.register(TESTS);
+        dev.stone.solsmod.galaxy.NuclearTest.register(TESTS);
         SpaceTest.register(TESTS);
         CodeAgentTest.register(TESTS);
         RankTest.register(TESTS);

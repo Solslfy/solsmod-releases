@@ -28,23 +28,23 @@ final class Models {
         }
     }
 
-    private static Part box(String block, double x, double y, double z, double w, double h, double d) {
+    static Part box(String block, double x, double y, double z, double w, double h, double d) {
         return new Part(block, (float) x, (float) y, (float) z, (float) w, (float) h, (float) d, 0, 0, 0, false);
     }
 
     /** A block turned around all three axes. */
-    private static Part turned(String block, double x, double y, double z, double w, double h, double d, double yaw, double pitch, double roll) {
+    static Part turned(String block, double x, double y, double z, double w, double h, double d, double yaw, double pitch, double roll) {
         return new Part(block, (float) x, (float) y, (float) z, (float) w, (float) h, (float) d, (float) yaw, (float) pitch, (float) roll, false);
     }
 
     /** The same part on both sides. */
-    private static void pair(List<Part> to, Part p) {
+    static void pair(List<Part> to, Part p) {
         to.add(p);
         to.add(p.mirrored());
     }
 
     /** A straight beam from one point to another. */
-    private static Part beam(String block, double x, double y, double z, double toX, double toY, double toZ, double thick) {
+    static Part beam(String block, double x, double y, double z, double toX, double toY, double toZ, double thick) {
         double dx = toX - x;
         double dy = toY - y;
         double dz = toZ - z;
@@ -54,13 +54,13 @@ final class Models {
     }
 
     /** A piece fixed to another one: moved from its middle along its own sides, and turned the same way. */
-    private static Part on(Part base, String block, double right, double up, double forward, double w, double h, double d) {
+    static Part on(Part base, String block, double right, double up, double forward, double w, double h, double d) {
         Vector3f at = turn(base).transform(new Vector3f((float) right, (float) up, (float) forward)).add(base.x(), base.y(), base.z());
         return new Part(block, at.x, at.y, at.z, (float) w, (float) h, (float) d, base.yaw(), base.pitch(), base.roll(), base.head());
     }
 
     /** A six-sided barrel lying along z, `across` from side to side. */
-    private static void barrel(List<Part> to, String block, double x, double y, double z, double across, double length) {
+    static void barrel(List<Part> to, String block, double x, double y, double z, double across, double length) {
         for (int i = 0; i < 3; i++) {
             // a hair shorter each time, so the ends don't flicker through each other
             to.add(turned(block, x, y, z, across, across * 0.577, length - i * 0.012, 0, 0, i * 60 + 30));
@@ -68,7 +68,7 @@ final class Models {
     }
 
     /** The same standing up. */
-    private static void column(List<Part> to, String block, double x, double y, double z, double across, double height) {
+    static void column(List<Part> to, String block, double x, double y, double z, double across, double height) {
         for (int i = 0; i < 3; i++) {
             to.add(turned(block, x, y, z, across, height - i * 0.012, across * 0.577, i * 60, 0, 0));
         }
@@ -78,7 +78,7 @@ final class Models {
      * A flat hull that narrows evenly from back to front: a beam along both edges, and boxes that fill the middle.
      * `half` is half its width there.
      */
-    private static void wedge(List<Part> to, String block, double y, double h, double back, double halfBack, double front, double halfFront, int fill) {
+    static void wedge(List<Part> to, String block, double y, double h, double back, double halfBack, double front, double halfFront, int fill) {
         double run = front - back;
         double angle = Math.atan2(halfBack - halfFront, run);
         double thick = halfFront * 2 * Math.cos(angle);

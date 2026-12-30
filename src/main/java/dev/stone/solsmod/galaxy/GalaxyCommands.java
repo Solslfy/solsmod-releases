@@ -34,6 +34,14 @@ public final class GalaxyCommands {
                 return 1;
             })))
             .then(Commands.literal("station").executes(c -> here(c, Orbital::course)))
+            .then(Commands.literal("kits").executes(c -> here(c, (p, g, civ) -> {
+                Kit.open(p, g);
+                return 1;
+            })))
+            .then(Commands.literal("armor").executes(c -> here(c, (p, g, civ) -> {
+                Suit.open(p);
+                return 1;
+            })))
             .then(Commands.literal("visitors").executes(c -> here(c, (p, g, civ) -> {
                 GalaxyMenu.open(p, g, GalaxyMenu.Page.VISITORS);
                 return 1;
@@ -77,7 +85,7 @@ public final class GalaxyCommands {
                         Galaxy.say(p, no, ChatFormatting.RED);
                         return 0;
                     }
-                    Galaxy.say(p, "Start over? " + g.home(civ).name + " is made new again. Everything you built there, everything you carry, your ender chest, experience and age are gone for good. Type /galaxy giveup confirm", ChatFormatting.RED);
+                    Galaxy.say(p, "Start over? " + g.home(civ).name + " is made new again. Everything you built there, everything you carry, your ender chest, experience and age are gone for good. Only the kits you bought stay yours. Type /galaxy giveup confirm", ChatFormatting.RED);
                     Galaxy.say(p, "Only stranded? /galaxy stuck gets you home and your planet stays as it is", ChatFormatting.YELLOW);
                     return 1;
                 }))
@@ -280,7 +288,10 @@ public final class GalaxyCommands {
                         .then(planet("other").executes(c -> collide(c, StringArgumentType.getString(c, "planet"), StringArgumentType.getString(c, "other")))))))
             .then(Commands.literal("offlineraids")
                 .then(Commands.literal("on").executes(c -> op(c, g -> offlineRaids(g, true))))
-                .then(Commands.literal("off").executes(c -> op(c, g -> offlineRaids(g, false))))));
+                .then(Commands.literal("off").executes(c -> op(c, g -> offlineRaids(g, false)))))
+            .then(Commands.literal("nukes")
+                .then(Commands.literal("on").executes(c -> op(c, g -> nukes(g, true))))
+                .then(Commands.literal("off").executes(c -> op(c, g -> nukes(g, false))))));
     }
 
     private static String collisions(Galaxy g, double hours) {
@@ -320,6 +331,11 @@ public final class GalaxyCommands {
     private static String offlineRaids(Galaxy g, boolean on) {
         g.offlineRaids = on;
         g.changed();
+        return "";
+    }
+
+    private static String nukes(Galaxy g, boolean on) {
+        g.nuclear.allow(on);
         return "";
     }
 
@@ -368,7 +384,8 @@ public final class GalaxyCommands {
         String more = change.apply(g);
         long planets = g.planets().stream().filter(p -> !p.destroyed).count();
         String text = g.name + ": " + g.civs().size() + " players, " + planets + " planets, " + g.invasions.size() + " attacks going on. New players are shielded for "
-            + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|<minutes>)." + more + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off). " + g.space.collision.about();
+            + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|<minutes>)." + more + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off). Nuclear missiles are "
+            + (g.nuclear.nukes ? "on: they and reactors that melt down leave craters and radiation" : "off, and reactors only stop when they overheat") + " (nukes on|off). " + g.space.collision.about();
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
         return 1;
     }

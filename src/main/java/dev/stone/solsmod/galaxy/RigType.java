@@ -18,6 +18,13 @@ enum RigType {
     TURRET(Gear.TURRET, Models.turret(), 120, 0.7, 1.9, 0, 0, false, new double[0][]),
     GENERATOR(Gear.GENERATOR, Models.generator(), 400, 0.95, 3.0, 0, 0, false, new double[0][]),
     FORGE(Gear.FORGE, Models.forge(), 160, 0.95, 2.3, 0, 0, false, new double[0][]),
+    EXTRACTOR(Gear.EXTRACTOR, NuclearModels.extractor(), 80, 0.95, 2.2, 0, 0, false, new double[0][]),
+    CENTRIFUGE(Gear.CENTRIFUGE, NuclearModels.centrifuge(), 80, 0.95, 2.4, 0, 0, false, new double[0][]),
+    REACTOR(Gear.REACTOR, NuclearModels.reactor(), 200, 1.35, 3.2, 0, 0, false, new double[0][]),
+    FUSION(Gear.FUSION, NuclearModels.fusion(), 160, 1.3, 2.9, 0, 0, false, new double[0][]),
+    MISSILE(Gear.MISSILE, NuclearModels.missile(), 120, 1.2, 5.0, 0, 0, false, new double[0][]),
+    /** The same missile on its way down (`Missile` makes it), turned so its nose points at the ground. */
+    WARHEAD(Gear.MISSILE, NuclearModels.warhead(), 90, 0.7, 4.6, 2.3, 0, false, new double[0][]),
     BEACON(Gear.INVASION, Models.beacon(), 250, 1.1, 6.2, 0, 0, false, new double[0][]),
     CRACKER(Gear.CRACKER, Models.cracker(), 200, 4.6, 6.4, 0, 0, false, new double[0][]);
 

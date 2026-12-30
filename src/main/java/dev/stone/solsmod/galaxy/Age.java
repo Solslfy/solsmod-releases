@@ -11,15 +11,17 @@ enum Age {
         new Cost("cobblestone", 64), new Cost("coal", 16), new Cost("iron_ingot", 16)),
     MILITARY("Military Age", Items.NETHERITE_HELMET, "Guns, explosives, combat armor, turrets and a tank",
         new Cost("iron_ingot", 40), new Cost("copper_ingot", 32), new Cost("redstone", 24)),
+    NUCLEAR("Nuclear Age", Items.DYE.pick(net.minecraft.world.item.DyeColor.LIME), "Uranium, reactors, the first power armor and a nuclear missile",
+        new Cost("iron_ingot", 56), new Cost("copper_ingot", 40), new Cost("redstone", 32), new Cost("gold_ingot", 8), new Cost("diamond", 2)),
     SPACE("Space Age", Items.FIREWORK_ROCKET, "A rocket, your own space station, and ships to other planets",
         new Cost("iron_ingot", 64), new Cost("copper_ingot", 48), new Cost("redstone", 48), new Cost("gold_ingot", 16), new Cost("diamond", 3)),
-    GALACTIC("Galactic Age", Items.NETHER_STAR, "Faster ships, plasma guns, orbital fire, invasions and the Planet Cracker",
+    GALACTIC("Galactic Age", Items.NETHER_STAR, "Faster ships, plasma guns, invasions, Vanguard armor and the Planet Cracker",
         new Cost("iron_ingot", 96), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("lapis_lazuli", 16), new Cost("diamond", 8)),
     QUANTUM("Quantum Age", Items.AMETHYST_SHARD, "Warp Drives, the Railgun, and a drill that empties a planet",
         new Cost("iron_ingot", 128), new Cost("redstone", 96), new Cost("gold_ingot", 48), new Cost("quartz", 48), new Cost("diamond", 12)),
     STELLAR("Stellar Age", Items.BEACON, "Battlecruisers, and a generator that shields your planet for good",
         new Cost("iron_ingot", 192), new Cost("copper_ingot", 128), new Cost("gold_ingot", 64), new Cost("quartz", 96), new Cost("emerald", 8), new Cost("diamond", 16)),
-    INFINITY("Infinity Age", Items.HEART_OF_THE_SEA, "Power Armor, and a forge that makes ore out of nothing",
+    INFINITY("Infinity Age", Items.HEART_OF_THE_SEA, "Titan Power Armor, and a forge that makes ore out of nothing",
         new Cost("iron_ingot", 256), new Cost("gold_ingot", 96), new Cost("quartz", 128), new Cost("diamond", 24), new Cost("netherite_scrap", 12));
 
     final String title;

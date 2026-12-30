@@ -85,6 +85,7 @@ public final class GalaxyEvents {
             });
             Galaxy.tickAll();
             Rig.tickAll();
+            Suit.tickAll(s);
             Arms.tickAll();
             SpaceProgram.tickAll();
             Invasion.tickCalled();
@@ -102,6 +103,7 @@ public final class GalaxyEvents {
             Rig.clearAll();
             Arms.clear();
             SpaceProgram.clear();
+            Suit.clear();
             Invasion.clearAll();
             CLICKED.clear();
             ARRIVING.clear();
@@ -162,6 +164,12 @@ public final class GalaxyEvents {
             g.attacked(p, Vec3.atCenterOf(pos));
             return true;
         });
+        PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, be) -> {
+            Galaxy g = Galaxy.of(level);
+            if (g != null && player instanceof ServerPlayer p) {
+                Machines.dug(g, p, pos, state);
+            }
+        });
         // nobody builds a bridge over a shielded planet to drop things on it
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             Galaxy g = Galaxy.of(level);
@@ -208,7 +216,7 @@ public final class GalaxyEvents {
             if (Rig.under(p) == rig) {
                 return InteractionResult.FAIL;
             }
-            if (rig.invasion == null && p.getUUID().equals(rig.owner())) {
+            if (rig.invasion == null && rig.missile == null && p.getUUID().equals(rig.owner())) {
                 p.sendOverlayMessage(Component.literal("Yours. Sneak and right-click to pick it up").withStyle(ChatFormatting.GRAY));
                 return InteractionResult.FAIL;
             }
@@ -230,7 +238,7 @@ public final class GalaxyEvents {
             if (g != null && hand == InteractionHand.MAIN_HAND && Galaxy.is(level)) {
                 boolean aboard = rig != null && Rig.under(p) == rig;
                 boolean shoots = Arms.isGun(g) || g == Gear.GRENADE || g == Gear.DESIGNATOR || g == Gear.STATION;
-                if (shoots && (rig == null || aboard || rig.invasion != null || !p.getUUID().equals(rig.owner()))) {
+                if (shoots && (rig == null || aboard || rig.invasion != null || rig.missile != null || !p.getUUID().equals(rig.owner()))) {
                     use(p, g, held, null);
                     return InteractionResult.SUCCESS;
                 }
@@ -363,6 +371,7 @@ public final class GalaxyEvents {
             case STATION -> Orbital.use(p, galaxy, held);
             case EXPLORER -> SpaceProgram.put(p, held, hit == null ? p.position() : hit.getLocation());
             case ION_DRIVE, WARP_DRIVE -> tell(p, "Right-click your ship with it");
+            case MODULE_VISOR, MODULE_SERVOS, MODULE_JETS, MODULE_MEDIC -> Suit.install(p, g, held);
             default -> place(p, galaxy, g, held, hit);
         }
     }
@@ -454,6 +463,10 @@ public final class GalaxyEvents {
                 tell(p, "It takes calm to start up: stop the attack on this planet first");
                 return;
             }
+            if (type == RigType.REACTOR && there >= 1) {
+                tell(p, "This planet already has a Nuclear Reactor: one powers every machine on it");
+                return;
+            }
             if (there >= 16) {
                 tell(p, "A planet holds up to 16 of these");
                 return;
@@ -471,11 +484,11 @@ public final class GalaxyEvents {
         if (!level.getBlockState(pos).canBeReplaced() ) {
             pos = pos.relative(hit.getDirection());
         }
-        double half = type.vehicle() ? type.half : 0.45; // a machine may stand right against a wall or its chest
+        double half = type.vehicle() || type.half > 1.1 ? type.half : 0.45; // a small machine may stand right against a wall or its chest
         double push = hit.getDirection().getAxis().isHorizontal() ? half - 0.5 : 0; // against a wall: far enough from it
         Direction d = hit.getDirection();
         Vec3 at = Vec3.atBottomCenterOf(pos).add(d.getStepX() * Math.max(0, push), 0, d.getStepZ() * Math.max(0, push));
-        AABB box = new AABB(at.x - half, at.y, at.z - half, at.x + half, at.y + Math.min(type.height, 3), at.z + half).deflate(0.05);
+        AABB box = new AABB(at.x - half, at.y, at.z - half, at.x + half, at.y + (type == RigType.MISSILE ? type.height : Math.min(type.height, 3)), at.z + half).deflate(0.05);
         // uneven ground: a big one may stand up to 2 higher than where they clicked
         for (int up = 0; up <= 2; up++) {
             AABB b = box.move(0, up, 0);

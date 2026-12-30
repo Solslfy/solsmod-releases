@@ -45,6 +45,24 @@ enum Gear {
         new Cost("iron_ingot", 24), new Cost("redstone", 12), new Cost("gold_ingot", 4)),
     TANK("Tank", Age.MILITARY, Items.FURNACE_MINECART, 1, "W drives where you look, Space fires the cannon.|Takes the hits for whoever is inside",
         new Cost("iron_ingot", 64), new Cost("redstone", 16), new Cost("coal", 32)),
+    HAZMAT("Hazmat Suit", Age.NUCLEAR, Items.LEATHER_CHESTPLATE, 1, "A full set that keeps radiation out",
+        new Cost("iron_ingot", 12), new Cost("coal", 16), new Cost("glass", 2)),
+    EXTRACTOR("Uranium Extractor", Age.NUCLEAR, Items.STONECUTTER, 1, "Place it next to a chest: makes 1 Uranium|out of every 16 cobblestone in it",
+        new Cost("iron_ingot", 32), new Cost("copper_ingot", 16), new Cost("redstone", 16)),
+    CENTRIFUGE("Centrifuge", Age.NUCLEAR, Items.BREWING_STAND, 1, "Place it next to a chest: makes 1 Fuel Rod|out of every 2 Uranium in it",
+        new Cost("iron_ingot", 32), new Cost("copper_ingot", 24), new Cost("redstone", 24), new Cost("gold_ingot", 4)),
+    REACTOR("Nuclear Reactor", Age.NUCLEAR, Items.BEACON, 1, "Every machine on the planet works twice as fast. Needs|a Fuel Rod and a water bucket every 5 minutes: put them|in the chest next to it. Without water it melts down!",
+        new Cost("iron_ingot", 64), new Cost("copper_ingot", 48), new Cost("redstone", 32), new Cost("gold_ingot", 8), new Cost("diamond", 4)),
+    MISSILE("Nuclear Missile", Age.NUCLEAR, Items.TNT_MINECART, 1, "Place it on your planet, right-click it and choose where|on someone's planet it comes down. Everyone is warned,|and turrets can shoot it down",
+        new Cost("iron_ingot", 48), new Cost("redstone", 32), new Cost("gold_ingot", 12), new Cost("diamond", 6), Cost.part("fuel_rod", 8)),
+    BULWARK("Bulwark Power Armor", Age.NUCLEAR, Items.IRON_CHESTPLATE, 1, "You hit harder, jump higher, fall without getting hurt|and radiation stays out. Runs on Fuel Rods. 2 modules",
+        new Cost("iron_ingot", 64), new Cost("copper_ingot", 32), new Cost("gold_ingot", 8), new Cost("diamond", 8), Cost.part("fuel_rod", 4)),
+    MODULE_VISOR("Night Visor", Age.NUCLEAR, Items.TURTLE_HELMET, 1, "A module for power armor: see in the dark.|Wear the armor and right-click with this",
+        new Cost("iron_ingot", 8), new Cost("redstone", 16), new Cost("glass", 4)),
+    MODULE_SERVOS("Leg Servos", Age.NUCLEAR, Items.PISTON, 1, "A module for power armor: run faster and walk up blocks.|Wear the armor and right-click with this",
+        new Cost("iron_ingot", 24), new Cost("copper_ingot", 16), new Cost("redstone", 16)),
+    URANIUM("Uranium", Age.NUCLEAR, Items.DYE.pick(net.minecraft.world.item.DyeColor.LIME), 1, "One in 3 deepslate ores you or a drill digs out|has some with it. A Uranium Extractor makes more"),
+    FUEL_ROD("Fuel Rod", Age.NUCLEAR, Items.BREEZE_ROD, 1, "A Centrifuge makes one out of 2 Uranium.|For the Nuclear Reactor and the Bulwark Power Armor"),
     PAD("Launch Pad", Age.SPACE, Items.HEAVY_WEIGHTED_PRESSURE_PLATE, 1, "Step 1 to space. Place it on your planet:|your first rocket starts from here",
         new Cost("iron_ingot", 24), new Cost("copper_ingot", 16), new Cost("redstone", 8)),
     EXPLORER("Explorer Rocket", Age.SPACE, Items.END_ROD, 1, "Step 2. Put it on your Launch Pad, get in and press Space.|It only reaches space near your own planet, and after|that flight you can build ships that go anywhere",
@@ -57,30 +75,39 @@ enum Gear {
         new Cost("iron_ingot", 96), new Cost("copper_ingot", 32), new Cost("redstone", 24), new Cost("gold_ingot", 8), new Cost("glass", 16)),
     THRUSTER("Planet Thruster", Age.SPACE, Items.SMOKER, 1, "Place it on your planet. When another planet comes at|yours, right-click it with coal: it pushes yours aside",
         new Cost("iron_ingot", 48), new Cost("copper_ingot", 24), new Cost("redstone", 24)),
+    FUSION("Fusion Reactor", Age.SPACE, Items.SEA_LANTERN, 1, "Place it next to a chest: makes 1 Fusion Core|out of 2 Fuel Rods and 4 nether quartz",
+        new Cost("iron_ingot", 96), new Cost("copper_ingot", 64), new Cost("redstone", 48), new Cost("gold_ingot", 24), new Cost("quartz", 32), new Cost("diamond", 8), Cost.part("fuel_rod", 4)),
+    MODULE_JETS("Jump Jets", Age.SPACE, Items.FIREWORK_STAR, 1, "A module for power armor: hold Space in the air to rise.|Wear the armor and right-click with this",
+        new Cost("iron_ingot", 24), new Cost("redstone", 24), new Cost("gold_ingot", 8), Cost.part("fuel_rod", 4)),
+    FUSION_CORE("Fusion Core", Age.SPACE, Items.HEART_OF_THE_SEA, 1, "A Fusion Reactor makes one out of 2 Fuel Rods|and 4 nether quartz. For the strongest things"),
     ION_DRIVE("Ion Drive", Age.GALACTIC, Items.PRISMARINE_CRYSTALS, 1, "Right-click your parked ship with it: in space|it flies 1.6 times as fast, on half the fuel",
         new Cost("copper_ingot", 48), new Cost("redstone", 32), new Cost("gold_ingot", 16), new Cost("diamond", 2)),
     PLASMA("Plasma Rifle", Age.GALACTIC, Items.GOLDEN_HOE, 1, "Hold right-click. No ammo, it only has to cool down",
         new Cost("iron_ingot", 16), new Cost("redstone", 16), new Cost("gold_ingot", 8), new Cost("diamond", 2)),
     DESIGNATOR("Bombardment Beacon", Age.GALACTIC, Items.REDSTONE_TORCH, 1, "Right-click a spot up to 128 blocks away:|5 turbolaser shots from orbit. Used up",
         new Cost("redstone", 16), new Cost("gold_ingot", 6), new Cost("diamond", 1)),
+    VANGUARD("Vanguard Power Armor", Age.GALACTIC, Items.CHAINMAIL_CHESTPLATE, 1, "Like the Bulwark, but stronger and faster, with 4 more|hearts. Runs on Fusion Cores. 3 modules",
+        new Cost("iron_ingot", 96), new Cost("gold_ingot", 24), new Cost("quartz", 32), new Cost("diamond", 16), new Cost("netherite_scrap", 4), Cost.part("fusion_core", 2)),
+    MODULE_MEDIC("Medic Kit", Age.GALACTIC, Items.GLISTERING_MELON_SLICE, 1, "A module for power armor: heals you all the time.|Wear the armor and right-click with this",
+        new Cost("redstone", 24), new Cost("gold_ingot", 16), new Cost("lapis_lazuli", 16), new Cost("diamond", 2), Cost.part("fusion_core", 1)),
     INVASION("Invasion Beacon", Age.GALACTIC, Items.CONDUIT, 1, "Place it on someone's planet: your fleet arrives.|Hold the planet for 4 minutes and it's yours",
         new Cost("iron_ingot", 48), new Cost("redstone", 32), new Cost("gold_ingot", 16), new Cost("diamond", 3)),
     CRACKER("Planet Cracker", Age.GALACTIC, Items.END_CRYSTAL, 1, "Use it on or near someone's planet: unless they shoot|it down in 90 seconds, the planet is gone for good",
         new Cost("iron_ingot", 128), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("obsidian", 16), new Cost("diamond", 10)),
     WARP_DRIVE("Warp Drive", Age.QUANTUM, Items.ECHO_SHARD, 1, "Right-click your parked ship with it. In space,|right-click a planet on the galaxy map to jump there",
-        new Cost("iron_ingot", 48), new Cost("quartz", 48), new Cost("gold_ingot", 16), new Cost("lapis_lazuli", 16), new Cost("diamond", 6)),
+        new Cost("iron_ingot", 48), new Cost("quartz", 48), new Cost("gold_ingot", 16), new Cost("lapis_lazuli", 16), new Cost("diamond", 6), Cost.part("fusion_core", 1)),
     RAILGUN("Railgun", Age.QUANTUM, Items.DIAMOND_SHOVEL, 1, "One huge hit from up to 200 blocks away.|No ammo, it charges for 3 seconds",
         new Cost("iron_ingot", 48), new Cost("quartz", 24), new Cost("gold_ingot", 8), new Cost("diamond", 4)),
     QUANTUM_DRILL("Quantum Drill", Age.QUANTUM, Items.LODESTONE, 1, "Place it: a Drill Rig that's 4 times as fast|and reaches almost twice as far",
-        new Cost("iron_ingot", 64), new Cost("redstone", 48), new Cost("quartz", 32), new Cost("diamond", 6)),
+        new Cost("iron_ingot", 64), new Cost("redstone", 48), new Cost("quartz", 32), new Cost("diamond", 6), Cost.part("fusion_core", 1)),
     BATTLESHIP("Battlecruiser", Age.STELLAR, Items.NAUTILUS_SHELL, 1, "A flying fortress: 6 seats, a very thick hull,|and Space fires heavy twin lasers",
         new Cost("iron_ingot", 192), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("quartz", 32), new Cost("glass", 24), new Cost("diamond", 8)),
     GENERATOR("Shield Generator", Age.STELLAR, Items.RESPAWN_ANCHOR, 1, "Place it: until someone shoots it down, nobody can|bomb, invade or crack this planet. 1 per planet",
-        new Cost("iron_ingot", 96), new Cost("gold_ingot", 32), new Cost("quartz", 64), new Cost("lapis_lazuli", 32), new Cost("diamond", 8)),
-    POWER_ARMOR("Power Armor", Age.INFINITY, Items.NETHERITE_CHESTPLATE, 1, "A full set, stronger than netherite",
-        new Cost("iron_ingot", 128), new Cost("gold_ingot", 32), new Cost("diamond", 24), new Cost("netherite_scrap", 8)),
+        new Cost("iron_ingot", 96), new Cost("gold_ingot", 32), new Cost("quartz", 64), new Cost("lapis_lazuli", 32), new Cost("diamond", 8), Cost.part("fusion_core", 2)),
+    POWER_ARMOR("Titan Power Armor", Age.INFINITY, Items.NETHERITE_CHESTPLATE, 1, "Stronger than netherite, with 10 more hearts and the most|strength and speed. Runs on Fusion Cores. 4 modules",
+        new Cost("iron_ingot", 128), new Cost("gold_ingot", 32), new Cost("diamond", 24), new Cost("netherite_scrap", 8), Cost.part("fusion_core", 4)),
     FORGE("Matter Forge", Age.INFINITY, Items.ENCHANTING_TABLE, 1, "Place it: makes a random ore every 5 seconds, forever,|and puts it in the chest next to it",
-        new Cost("iron_ingot", 128), new Cost("redstone", 128), new Cost("quartz", 64), new Cost("diamond", 16), new Cost("netherite_scrap", 4));
+        new Cost("iron_ingot", 128), new Cost("redstone", 128), new Cost("quartz", 64), new Cost("diamond", 16), new Cost("netherite_scrap", 4), Cost.part("fusion_core", 4));
 
     private static final String KEY = "solsmod_galaxy";
     final String title;
@@ -126,10 +153,15 @@ enum Gear {
     }
 
     /** The ids of what's only there to build other things with (`Cost.part`): it does nothing when it's clicked. */
-    private static final java.util.Set<String> MATERIALS = java.util.Set.of();
+    private static final java.util.Set<String> MATERIALS = java.util.Set.of("uranium", "fuel_rod", "fusion_core");
 
     boolean material() {
         return MATERIALS.contains(this.id());
+    }
+
+    /** Can the workshop build it? What costs nothing there comes from somewhere else, which its description says. */
+    boolean built() {
+        return !this.cost.isEmpty();
     }
 
     boolean isVehicle() {
@@ -176,7 +208,7 @@ enum Gear {
             s.remove(DataComponents.MAX_DAMAGE);
             s.remove(DataComponents.DAMAGE);
         }
-        s.set(DataComponents.MAX_STACK_SIZE, this.amount > 1 ? 64 : 1);
+        s.set(DataComponents.MAX_STACK_SIZE, this.amount > 1 || this.material() ? 64 : 1);
         return s;
     }
 
@@ -187,13 +219,16 @@ enum Gear {
 
     /** Puts a new one in the player's inventory (or on the ground when it's full). */
     void give(ServerPlayer p) {
-        if (this == ARMOR || this == POWER_ARMOR) {
-            armor(p, this == POWER_ARMOR).forEach(s -> give(p, s));
-            return;
+        this.stacks(p.registryAccess()).forEach(s -> give(p, s));
+    }
+
+    /** What building one gets you: one stack, or the four pieces of an armor. */
+    List<ItemStack> stacks(net.minecraft.core.HolderLookup.Provider registries) {
+        if (this == ARMOR) {
+            return armor(registries);
         }
-        ItemStack s = this.stack();
-        s.setCount(this.amount);
-        give(p, s);
+        Suit suit = Suit.of(this);
+        return suit != null ? suit.pieces(registries) : List.of(this.stack().copyWithCount(this.amount));
     }
 
     static void give(ServerPlayer p, ItemStack s) {
@@ -202,23 +237,17 @@ enum Gear {
         }
     }
 
-    private static List<ItemStack> armor(ServerPlayer p, boolean power) {
-        var protection = p.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(net.minecraft.world.item.enchantment.Enchantments.PROTECTION);
-        var unbreaking = p.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(net.minecraft.world.item.enchantment.Enchantments.UNBREAKING);
+    private static List<ItemStack> armor(net.minecraft.core.HolderLookup.Provider registries) {
+        var protection = registries.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(net.minecraft.world.item.enchantment.Enchantments.PROTECTION);
         List<ItemStack> out = new ArrayList<>();
-        Object[][] parts = power ? new Object[][] {{Items.NETHERITE_HELMET, "Power Helmet", EquipmentSlot.HEAD}, {Items.NETHERITE_CHESTPLATE, "Power Vest", EquipmentSlot.CHEST},
-            {Items.NETHERITE_LEGGINGS, "Power Greaves", EquipmentSlot.LEGS}, {Items.NETHERITE_BOOTS, "Power Boots", EquipmentSlot.FEET}}
-            : new Object[][] {{Items.DIAMOND_HELMET, "Combat Helmet", EquipmentSlot.HEAD}, {Items.DIAMOND_CHESTPLATE, "Combat Vest", EquipmentSlot.CHEST},
+        Object[][] parts = {{Items.DIAMOND_HELMET, "Combat Helmet", EquipmentSlot.HEAD}, {Items.DIAMOND_CHESTPLATE, "Combat Vest", EquipmentSlot.CHEST},
             {Items.DIAMOND_LEGGINGS, "Combat Greaves", EquipmentSlot.LEGS}, {Items.DIAMOND_BOOTS, "Combat Boots", EquipmentSlot.FEET}};
         for (Object[] part : parts) {
             ItemStack s = new ItemStack((Item) part[0]);
             s.set(DataComponents.CUSTOM_NAME, line((String) part[1], ChatFormatting.GOLD));
             // worn, it looks like dark plating instead of diamond
             s.set(DataComponents.EQUIPPABLE, Equippable.builder((EquipmentSlot) part[2]).setAsset(EquipmentAssets.NETHERITE).build());
-            s.enchant(protection, power ? 4 : 1);
-            if (power) {
-                s.enchant(unbreaking, 3);
-            }
+            s.enchant(protection, 1);
             out.add(s);
         }
         return out;

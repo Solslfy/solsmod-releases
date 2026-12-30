@@ -21,7 +21,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `FastHoppers.java`, `ItemPassMemory.java`, and packages: `sub/` (sub servers, lobby, ranks, homes, `/rtp`,
   `/tpa`, backups, disguise, vanish, world export/import, per-sub settings), `pearl/` (Pearl Drop, NPCs),
   `copycat/`, `sorter/` (sorter hopper), `autodropper/`, `sensor/`, `glass/`, `guardian/`, `pulse/`,
-  `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions),
+  `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions, nuclear things, power armor, kits),
   `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players),
   `agent/` (`/agent`: the owner talks to their code agent from the game, only the account Solslfy).
 - `dev/stone/eventdetector/`: Event Detector. `com/stone/wirelessredstone/`: Wireless Redstone (`FrequencyData` knows every
@@ -155,6 +155,13 @@ Before you call anything done, go through who can meet it, and test the ones it 
   y 200, over every orbit). The Explorer Rocket (`SpaceProgram`) flies in stages kept in `Rig.more`, and gets shorter (`Rig.lift`, `Rig.height`); only who has been in space (`Civ.program`) can build ships.
   A `Collision` never touches ground that isn't `wild` (like the planet was made, far from houses, beds and rigs). Hurt someone before you move them to another world, not after: nothing hurts a player who's changing worlds.
 - **Someone leaves**: use `PlayerLeaves.EVENT`, never `ServerPlayConnectionEvents.DISCONNECT`: Fabric calls that on the network's thread when the player's game closes the connection.
+- **Galaxy's Nuclear Age** (`Nuclear`, `Missile`, `Reactor`, `Machines`, `Suit`, `Kit`): `galaxy.nuclear` holds and saves radiation, craters and missiles;
+  whatever makes a planet new or takes it away calls `nuclear.forget`. A rig that's used up for good (launched, melted down) goes through `nuclear.spend`, or a
+  crash brings it back. What a machine keeps is in `Rig.more` (saved, and packed up with it), and a rig's `age` runs twice as fast while a reactor runs
+  (`Reactor.powers`): time real seconds with the game time. `RigType.WARHEAD` has the same gear as `MISSILE` and must stay after it. A power armor's
+  `Gear` is only its icon in the workshop: the pieces come from `Suit.pieces` (`Gear.stacks`), with their own tag (`Gear.of` is null for them), power and modules
+  on the chest piece, and boosts that are never saved (transient modifiers). A material with no cost (`Gear.built`) can't be built. A kit has
+  nothing from a later age and no diamonds. A new item look goes in `SolsPolymer.LOOKS_SINCE`.
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved
