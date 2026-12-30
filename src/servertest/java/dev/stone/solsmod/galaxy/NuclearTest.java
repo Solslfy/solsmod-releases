@@ -47,6 +47,8 @@ public final class NuclearTest {
         tests.put("nuclear: the reactor", t -> new NuclearTest(t).reactor());
         tests.put("nuclear: radiation", t -> new NuclearTest(t).radiation());
         tests.put("nuclear: a missile", t -> new NuclearTest(t).missile());
+        tests.put("nuclear: a crash after a launch", t -> new NuclearTest(t).launchCrash());
+        tests.put("nuclear: a crash after an explosion", t -> new NuclearTest(t).craterCrash());
         tests.put("nuclear: missiles that are stopped", t -> new NuclearTest(t).stopped());
         tests.put("nuclear: power armor", t -> new NuclearTest(t).armor());
         tests.put("nuclear: power armor from before", t -> new NuclearTest(t).oldArmor());
@@ -643,6 +645,56 @@ public final class NuclearTest {
             this.g.nuclear.forget(pb.id);
             check(this.g.nuclear.zones.isEmpty(), "radiation stays on a planet that's made new");
         });
+    }
+
+    /** What's saved of a player who launched a missile doesn't have it in their hand any more: a crash would give it back. */
+    private void launchCrash() throws Exception {
+        this.in(Age.NUCLEAR, this.a, this.b);
+        BlockPos at = this.floor(this.a);
+        java.nio.file.Path file = this.t.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.PLAYER_DATA_DIR).resolve(this.a.uuid() + ".dat");
+        this.hold(this.a, Gear.MISSILE.stack());
+        this.t.onServer(() -> SubServers.savePlayer(this.p(this.a))); // the last time they were saved, they still held it
+        check(this.savedWithMissile(file), "the test looks in the wrong place");
+        Missile m = this.launch(at);
+        boolean still = this.savedWithMissile(file);
+        this.t.onServer(m::end);
+        check(!still, "after a crash they'd have the missile they launched again");
+    }
+
+    private boolean savedWithMissile(java.nio.file.Path file) throws Exception {
+        return net.minecraft.nbt.NbtIo.readCompressed(file, net.minecraft.nbt.NbtAccounter.unlimitedHeap()).getListOrEmpty("Inventory").toString().contains("\"missile\"");
+    }
+
+    /** A crater counts as blown out only once the world has saved it: after a crash before that it's blown out again. */
+    private void craterCrash() {
+        this.in(Age.NUCLEAR, this.a, this.b);
+        this.t.onServer(() -> {
+            Planet pb = this.home(this.b);
+            Nuclear n = this.g.nuclear;
+            BlockPos ground = new BlockPos(pb.x() + 40, pb.shape().top(40, 0), pb.z());
+            n.explode(pb, Vec3.atCenterOf(ground.above()), 6, null, 5, 100);
+            this.digAll(n);
+            check(this.g.level().getBlockState(ground).isAir(), "there's no crater");
+            // a crash: the ground is back, and what was saved of the galaxy is read again
+            CompoundTag saved = n.save();
+            this.g.level().setBlockAndUpdate(ground, Blocks.STONE.defaultBlockState());
+            Nuclear after = new Nuclear(this.g);
+            after.load(saved);
+            check(after.digging(), "after a crash the crater is forgotten, or left half done");
+            this.digAll(after);
+            check(this.g.level().getBlockState(ground).isAir(), "after a crash there's a hole missing in the crater");
+            // once the world is saved it's done for good
+            n.closing();
+            check(n.save().getListOrEmpty("blasts").isEmpty(), "a crater that's saved is blown out again after a restart");
+            n.forget(pb.id);
+        });
+    }
+
+    private void digAll(Nuclear n) {
+        for (int i = 0; i < 2000 && n.digging(); i++) {
+            n.tick();
+        }
+        check(!n.digging(), "the crater is never done");
     }
 
     /** Launches one without the menu, at the middle of NucB's planet, and lets it nearly arrive. */

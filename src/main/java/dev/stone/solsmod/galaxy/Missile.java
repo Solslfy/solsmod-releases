@@ -119,6 +119,7 @@ final class Missile {
         g.changed();
         g.save(true); // before the missile on the pad is gone: after a crash in between that one is thrown away
         from.remove();
+        SubServers.savePlayer(p); // what's saved of them can still have the missile in their hand
         m.rising = Arms.prop(g.level(), NuclearModels.rising(), pad, 4.0F, 3);
         g.level().playSound(null, pad.x, pad.y, pad.z, SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.BLOCKS, 4.0F, 0.5F);
         g.level().playSound(null, pad.x, pad.y, pad.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 2.0F, 0.6F);

@@ -61,18 +61,28 @@ final class Nuclear {
         }
     }
 
-    /** A crater that's being blown out, from the middle to its rim. `done` counts its columns. */
-    private static final class Blast {
+    /** A crater that's being blown out, from the middle to its rim. `done` counts its columns, `saved` only those the world has saved too: after a crash the rest is blown out again. */
+    static final class Blast {
         final int planet;
         final Vec3 at;
         final double crater;
         int done;
+        int saved;
 
         Blast(int planet, Vec3 at, double crater, int done) {
             this.planet = planet;
             this.at = at;
             this.crater = crater;
             this.done = done;
+            this.saved = done;
+        }
+
+        int[] columns() {
+            return Nuclear.columns((int) Math.ceil(this.crater) + 4);
+        }
+
+        boolean dug() {
+            return this.done >= this.columns().length;
         }
     }
 
@@ -102,6 +112,7 @@ final class Nuclear {
     boolean nukes = true;
     final List<Zone> zones = new ArrayList<>();
     final List<Missile> missiles = new ArrayList<>();
+    /** Also those that are dug, until the world has saved them. */
     private final List<Blast> blasts = new ArrayList<>();
     private final List<Cloud> clouds = new ArrayList<>();
     /** Until when (server ticks) each planet has power: a running reactor says so every tick. */
@@ -133,7 +144,7 @@ final class Nuclear {
         for (Blast b : this.blasts) {
             CompoundTag e = spot(b.planet, b.at);
             e.putDouble("crater", b.crater);
-            e.putInt("done", b.done);
+            e.putInt("done", b.saved);
             holes.add(e);
         }
         t.put("blasts", holes);
@@ -273,13 +284,8 @@ final class Nuclear {
         for (Missile m : List.copyOf(this.missiles)) {
             m.tick();
         }
-        if (!this.blasts.isEmpty()) {
-            Blast b = this.blasts.getFirst(); // one at a time
-            if (this.dig(b)) {
-                this.blasts.remove(b);
-            }
-            this.galaxy.changed();
-        }
+        this.blasts.removeIf(b -> !this.alive(b.planet));
+        this.blasts.stream().filter(b -> !b.dug()).findFirst().ifPresent(this::dig); // one at a time
         for (Cloud c : List.copyOf(this.clouds)) {
             if (!this.rise(c)) {
                 this.clouds.remove(c);
@@ -454,7 +460,25 @@ final class Nuclear {
 
     /** Is a crater still being blown out? */
     boolean digging() {
-        return !this.blasts.isEmpty();
+        return this.blasts.stream().anyMatch(b -> !b.dug());
+    }
+
+    /** The world is on the disk now, with what was blown out of it so far. */
+    void worldSaved() {
+        if (this.blasts.stream().anyMatch(b -> b.saved != b.done)) {
+            this.blasts.forEach(b -> b.saved = b.done);
+            this.galaxy.changed();
+        }
+        this.blasts.removeIf(b -> b.dug());
+    }
+
+    /** The server stops: this is saved before its worlds are, so a crater would be blown out again after the restart, with what was built in it since. */
+    void closing() {
+        ServerLevel level = this.galaxy.level();
+        if (level != null && !level.noSave && this.blasts.stream().anyMatch(b -> b.saved != b.done)) {
+            level.save(null, true, false);
+            this.worldSaved();
+        }
     }
 
     private static final Map<Integer, int[]> COLUMNS = new HashMap<>();
@@ -475,22 +499,18 @@ final class Nuclear {
         });
     }
 
-    /** Blows out the next columns, for a few milliseconds. True when the crater is done. It comes out the same however often it's done again. */
-    private boolean dig(Blast b) {
-        if (!this.alive(b.planet)) {
-            return true;
-        }
+    /** Blows out the next columns, for a few milliseconds. It comes out the same however often it's done again. */
+    private void dig(Blast b) {
         ServerLevel level = this.galaxy.level();
-        int[] columns = columns((int) Math.ceil(b.crater) + 4);
+        int[] columns = b.columns();
         long until = System.nanoTime() + SLICE;
         while (b.done < columns.length) {
             int c = columns[b.done++];
             column(level, b, (c >> 10) - 512, (c & 1023) - 512);
             if (System.nanoTime() > until) {
-                return b.done >= columns.length;
+                return;
             }
         }
-        return true;
     }
 
     private static void column(ServerLevel level, Blast b, int dx, int dz) {

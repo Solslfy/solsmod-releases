@@ -119,6 +119,7 @@ public final class Galaxy {
     }
 
     static void closeAll() {
+        ALL.values().forEach(g -> g.nuclear.closing());
         ALL.values().forEach(g -> g.save(true));
         ALL.values().forEach(g -> g.invasions.forEach(Invasion::hide));
         ALL.values().forEach(g -> g.nuclear.hide());
@@ -1167,6 +1168,7 @@ public final class Galaxy {
         if (this.level().noSave && !forced) {
             return;
         }
+        this.nuclear.worldSaved();
         for (Planet p : this.planets.values()) {
             if (p.grownSaved != p.grown || p.blownSaved != p.blown || p.resetSaved != p.reset) {
                 p.grownSaved = p.grown;
