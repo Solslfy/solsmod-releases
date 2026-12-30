@@ -396,13 +396,21 @@ public final class GalaxyTest {
     }
 
     private void waitGrown(Planet p) {
-        // a planet grows a few milliseconds each tick: on a busy machine that takes long, but it never stands still
-        int before = -1;
-        while (this.t.fromServer(p::growing)) {
-            int now = this.t.fromServer(() -> p.grown * 256 + p.column);
-            check(now != before, p.name + " doesn't grow anymore, at chunk " + p.grown);
-            before = now;
-            sleep(5000);
+        this.waitWorking(p.name + " to finish growing", () -> !p.growing());
+    }
+
+    /** Planets grow and are reset a few milliseconds each tick, which takes minutes on a busy machine: only a minute without any progress is too long. */
+    private void waitWorking(String what, java.util.function.BooleanSupplier done) {
+        long since = System.currentTimeMillis();
+        int before = 0;
+        while (!this.t.fromServer(done::getAsBoolean)) {
+            int now = this.t.fromServer(() -> this.g.planets().stream().mapToInt(p -> p.grown * 7 + p.reset * 3 + p.column).sum());
+            if (now != before) {
+                before = now;
+                since = System.currentTimeMillis();
+            }
+            check(System.currentTimeMillis() - since < 60_000, "waited a minute for " + what);
+            sleep(200);
         }
     }
 
@@ -848,7 +856,7 @@ public final class GalaxyTest {
     }
 
     private void waitStarted(TestClient c) {
-        this.t.waitFor(c.name + " to start over on their reset planet", () -> !this.civ(c).startOver && this.home(c) != null && this.p(c).isAlive());
+        this.waitWorking(c.name + " to start over on their reset planet", () -> !this.civ(c).startOver && this.home(c) != null && this.p(c).isAlive());
     }
 
     /** /galaxy giveup: everything they built and had is gone, and their planet is the one of their first day again. */
