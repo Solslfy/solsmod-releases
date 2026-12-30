@@ -722,9 +722,9 @@ final class Aliens {
 
     // ------------------------------------------------------------------ war
 
-    /** Someone starts to conquer or crack one of their planets. */
-    void attackedBy(Civ c, Planet planet, boolean crack) {
-        this.change(c, planet.aliens, -200, crack ? "You're cracking their planet" : "You're invading them");
+    /** Someone starts to conquer, crack or bomb one of their planets. */
+    void attackedBy(Civ c, Planet planet, String why) {
+        this.change(c, planet.aliens, -200, why);
     }
 
     /** This planet has another owner now, or it's gone: nobody there fights for whoever had it before. */
@@ -736,6 +736,31 @@ final class Aliens {
             planet.town.uprising = 0;
             this.clear(planet);
         }
+    }
+
+    /** A nuclear explosion on this planet: nobody who lives there or fights there survives it this close by, also while nobody's near to see it. */
+    void nuked(Planet planet, Vec3 at, double reach) {
+        for (Fighter f : Fighter.on(planet)) {
+            if (f.mob.position().distanceTo(at) < reach) {
+                f.fell(null);
+            }
+        }
+        if (planet.town == null || planet.town.gone) {
+            return;
+        }
+        List<Village.Spot> spots = planet.village().spots;
+        Mob[] here = this.villages.get(planet);
+        for (int i = 0; i < spots.size(); i++) {
+            BlockPos spot = spots.get(i).at();
+            Folk f = here == null ? null : folk(here[i]);
+            if (f != null && f.mob.position().distanceTo(at) < reach) {
+                this.folkFell(f, null);
+            } else if ((here == null || here[i] == null) && !planet.town.dead(i, this.galaxy.level().getGameTime())
+                && at.distanceTo(new Vec3(planet.x() + spot.getX(), Planet.CENTER_Y + spot.getY(), planet.z() + spot.getZ())) < reach) {
+                planet.town.dead.put(i, this.galaxy.level().getGameTime() + BACK);
+            }
+        }
+        this.galaxy.changed();
     }
 
     /** Something this player shot or threw exploded: on an alien planet they mind, unless it's meant for who attacks them. */

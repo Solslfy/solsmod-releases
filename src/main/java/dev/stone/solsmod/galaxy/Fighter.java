@@ -307,6 +307,10 @@ final class Fighter {
         if (rig.invasion != null) {
             return this.fights(rig.invasion.attacker, null);
         }
+        if (rig.missile != null) { // whoever guards this planet shoots at what falls on it
+            UUID by = rig.missile.attacker;
+            return rig.missile.planet == this.planet.id && (this.kind == Kind.GUARD && !by.equals(this.planet.owner) || this.kind == Kind.SOLDIER && !by.equals(this.side) && this.galaxy.empires.rules(this.side, this.planet));
+        }
         return rig.pilot() != null ? this.foe(rig.pilot()) : this.kind == Kind.SOLDIER && rig.type == RigType.TURRET && rig.owner() != null
             && this.galaxy.invasionOf(this.planet) != null && this.galaxy.invasionOf(this.planet).attacker.equals(this.side);
     }

@@ -70,7 +70,8 @@ final class Market implements Merchant {
         planet.town.restock(galaxy.level().getGameTime());
         Standing.Mood mood = galaxy.aliens.mood(planet, p.getUUID());
         for (Deal d : deals(planet.aliens, p)) {
-            if (d.role != role || mood.ordinal() < d.from.ordinal()) {
+            Gear gear = Gear.of(d.gives);
+            if (d.role != role || mood.ordinal() < d.from.ordinal() || gear != null && !gear.built() && galaxy.civ(p).age.ordinal() < gear.age.ordinal()) { // (a material nobody can build waits for its age)
                 continue;
             }
             this.deals.add(d);

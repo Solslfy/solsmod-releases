@@ -594,6 +594,7 @@ final class Empires {
         }
         planet.owner = null;
         this.galaxy.aliens.changedHands(planet);
+        this.galaxy.nuclear.forget(planet.id);
         this.galaxy.changed();
         this.galaxy.save(true);
         this.galaxy.aliens.change(c, planet.aliens, -25, "Uprising");

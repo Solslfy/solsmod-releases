@@ -28,7 +28,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.ResolvableProfile;
 
-/** /galaxy: your civilization at the top, the ages below it, then what the workshop builds in the age you clicked (the one you're in at first). And the map, your visitors, and every planet for ops. */
+/** /galaxy: your civilization and the ways to the kits (`Kit`), visitors and map at the top, the ages below it, then what the workshop builds in the age you clicked (the one you're in at first). And the map, your visitors, and every planet for ops. */
 final class GalaxyMenu extends ChestMenu {
     enum Page {
         MAIN("Your civilization"), MAP("Galaxy map: click to set course"), VISITORS("Visitors: click to let them in"), MOD("Moderator: click to go there");
@@ -41,6 +41,7 @@ final class GalaxyMenu extends ChestMenu {
     }
 
     static final int MOD = 0;
+    static final int KITS = 2;
     static final int ALIENS = 3;
     private static final int CIV = 4;
     static final int EMPIRE = 5;
@@ -128,6 +129,10 @@ final class GalaxyMenu extends ChestMenu {
         this.box.setItem(VISITORS, named(new ItemStack(Items.PLAYER_HEAD), "Visitors", ChatFormatting.GOLD, List.of(
             Gear.line(c.open ? "Everyone can visit your planets." : c.friends.isEmpty() ? "Nobody can visit your planets yet." : c.friends.size() + (c.friends.size() == 1 ? " player" : " players") + " can visit your planets.", ChatFormatting.GRAY),
             Gear.line("Click to choose who can", ChatFormatting.YELLOW)), false));
+        long ready = java.util.Arrays.stream(Kit.values()).filter(k -> k.owns(c) && k.left(c) == 0 && (this.player.isCreative() || k.age.ordinal() <= c.age.ordinal())).count();
+        this.box.setItem(KITS, named(new ItemStack(Items.CHEST), "Kits", ChatFormatting.GOLD, List.of(
+            Gear.line("Bought once with diamonds, then yours again and again.", ChatFormatting.GRAY),
+            Gear.line(ready > 0 ? ready + (ready == 1 ? " is" : " are") + " ready to take. Click to open" : "Click to open", ChatFormatting.YELLOW)), ready > 0));
         this.box.setItem(ALIENS, named(new ItemStack(Items.WARPED_FUNGUS), "Aliens", ChatFormatting.GOLD, List.of(
             Gear.line("Who lives out there, what they think of you,", ChatFormatting.GRAY), Gear.line("and how to trade or make peace with them.", ChatFormatting.GRAY), Gear.line("Click to open", ChatFormatting.YELLOW)), false));
         this.box.setItem(EMPIRE, named(new ItemStack(Items.GOLDEN_HELMET), "Empire", ChatFormatting.GOLD, List.of(
@@ -164,6 +169,7 @@ final class GalaxyMenu extends ChestMenu {
             lore.add(Component.empty());
             this.costs(lore, g.cost);
             lore.add(!open ? Gear.line("Unlocks in the " + g.age.title, ChatFormatting.DARK_GRAY)
+                : !g.built() && !this.player.isCreative() ? Gear.line("The workshop can't build this", ChatFormatting.DARK_GRAY)
                 : Cost.canPay(this.player, g.cost) ? Gear.line("Click to build", ChatFormatting.YELLOW) : Gear.line("You still need the red ones", ChatFormatting.RED));
             ItemStack icon = open ? g.stack() : new ItemStack(Items.STRUCTURE_VOID);
             icon.remove(DataComponents.CUSTOM_DATA); // only a picture of it
@@ -368,6 +374,10 @@ final class GalaxyMenu extends ChestMenu {
                 this.player.closeContainer();
                 return;
             }
+            if (this.show == Page.MAIN && slot == KITS) {
+                Kit.open(this.player, this.galaxy);
+                return;
+            }
             if (this.show == Page.MAIN) {
                 Page to = slot == MAP ? Page.MAP : slot == VISITORS ? Page.VISITORS : slot == MOD && Galaxy.op(this.player) ? Page.MOD : null;
                 if (to != null) {
@@ -464,7 +474,7 @@ final class GalaxyMenu extends ChestMenu {
         List<Gear> things = this.looking.gear();
         if (n >= 0 && n < things.size()) {
             Gear g = things.get(n);
-            if (!this.unlocked(c, g) || !Cost.pay(this.player, g.cost)) {
+            if (!this.unlocked(c, g) || !g.built() && !this.player.isCreative() || !Cost.pay(this.player, g.cost)) {
                 this.click(0.5F);
                 return;
             }

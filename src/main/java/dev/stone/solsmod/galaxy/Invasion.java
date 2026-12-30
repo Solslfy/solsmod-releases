@@ -168,7 +168,7 @@ final class Invasion {
         g.announce(crack ? who + " is about to destroy " + planet.name + " with a Planet Cracker! 90 seconds to shoot it down."
             : who + "'s fleet is invading " + planet.name + "!", ChatFormatting.RED);
         if (planet.alien()) {
-            g.aliens.attackedBy(c, planet, crack);
+            g.aliens.attackedBy(c, planet, crack ? "You're cracking their planet" : "You're invading them");
             Galaxy.say(p, crack ? "Stay near it: the " + planet.aliens.title + "' guards shoot at your Planet Cracker, and its countdown only goes on while you're close (it's gone when nobody is for a minute)"
                 : "Beat the " + planet.aliens.title + "' guards: they shoot at your beacon, and time stands still while they're next to it", ChatFormatting.YELLOW);
         }

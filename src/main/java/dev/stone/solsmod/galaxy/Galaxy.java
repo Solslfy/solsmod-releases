@@ -62,7 +62,7 @@ public final class Galaxy {
     /** Straight down from here (below a planet's lowest point) its gravity pulls you back up onto it. */
     private static final int FALL = 14;
     /** For many blocks at once: only the players see it, nothing falls, drops or reacts. */
-    private static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
+    static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
 
     final String name;
     final long seed;
@@ -74,6 +74,8 @@ public final class Galaxy {
     private volatile boolean spoiledUnsaved;
     private final Map<UUID, Civ> civs = new LinkedHashMap<>();
     final List<Invasion> invasions = new ArrayList<>();
+    /** Reactors, missiles and radiation. */
+    final Nuclear nuclear = new Nuclear(this);
     /** Who broke or hurt something on someone else's planet, and until when (server ticks) every turret shoots at them for it. */
     final Map<UUID, Integer> hostile = new java.util.HashMap<>();
     private static final int ANGRY = 20 * 60 * 5;
@@ -112,6 +114,7 @@ public final class Galaxy {
         if (g != null) {
             g.invasions.forEach(Invasion::hide);
             g.aliens.clear();
+            g.nuclear.hide();
         }
     }
 
@@ -121,9 +124,11 @@ public final class Galaxy {
     }
 
     static void closeAll() {
+        ALL.values().forEach(g -> g.nuclear.closing());
         ALL.values().forEach(g -> g.save(true));
         ALL.values().forEach(g -> g.invasions.forEach(Invasion::hide));
         ALL.values().forEach(g -> g.aliens.clear());
+        ALL.values().forEach(g -> g.nuclear.hide());
         ALL.clear();
     }
 
@@ -200,6 +205,7 @@ public final class Galaxy {
                     this.invasions.add(i);
                 }
             }
+            this.nuclear.load(t.getCompoundOrEmpty("nuclear"));
         } catch (IOException | RuntimeException e) {
             // the unreadable file is kept: starting without it is better than a server that can't start
             SolsMod.LOGGER.error("Couldn't read the galaxy of sub server {}. It's kept as {}.broken; restore a backup with /solsmod-backup restore", this.name, f, e);
@@ -207,6 +213,7 @@ public final class Galaxy {
             this.cells.clear();
             this.civs.clear();
             this.invasions.clear();
+            this.nuclear.clear();
             try {
                 Files.move(f, f.resolveSibling(FILE + ".broken"), StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException ignored) {
@@ -236,6 +243,7 @@ public final class Galaxy {
         ListTag attacks = new ListTag();
         this.invasions.forEach(i -> attacks.add(i.save()));
         t.put("invasions", attacks);
+        t.put("nuclear", this.nuclear.save());
         Path f = this.file();
         Path part = f.resolveSibling(FILE + ".part");
         try {
@@ -583,6 +591,9 @@ public final class Galaxy {
         c.age = Age.BASIC;
         Planet planet = this.settle(p, c);
         p.inventoryMenu.sendAllDataToRemote();
+        if (!c.kits.isEmpty()) {
+            say(p, "The kits you bought are still yours: /galaxy kits. Each unlocks again in its age", ChatFormatting.GREEN);
+        }
         title(p, "Start over", gaveUp ? planet.name + " is like new again" : "Your planet is gone. Rebuild on a new one", gaveUp ? ChatFormatting.GREEN : ChatFormatting.RED);
     }
 
@@ -685,6 +696,7 @@ public final class Galaxy {
         if (c == null) {
             return;
         }
+        g.nuclear.left(p.getUUID());
         Rig rig = Rig.under(p);
         if (rig != null && rig.pilot() == p && rig.players().size() == 1) {
             c.flying = rig.state();
@@ -830,6 +842,7 @@ public final class Galaxy {
         this.lost(planet, "was conquered by " + winnerName);
         planet.owner = winner;
         this.aliens.changedHands(planet);
+        this.nuclear.forget(planet.id);
         Civ w = this.civs.get(winner);
         if (w != null && this.home(w) == null) {
             // their last planet fell while their troops were still fighting for this one: they live on here
@@ -856,6 +869,7 @@ public final class Galaxy {
         planet.blown = 0;
         planet.blownSaved = 0;
         this.aliens.changedHands(planet);
+        this.nuclear.forget(planet.id);
         this.changed();
         this.save(true);
         this.announce(byName + " destroyed " + planet.name + ", the planet of " + loser + "!", ChatFormatting.DARK_RED);
@@ -905,6 +919,7 @@ public final class Galaxy {
         }
         this.aliens.changedHands(home);
         this.empires.fall(c);
+        this.nuclear.forget(home.id);
         this.add(home.again());
         c.home = -1;
         c.shield = 0;
@@ -1204,6 +1219,7 @@ public final class Galaxy {
         if (this.level().noSave && !forced) {
             return;
         }
+        this.nuclear.worldSaved();
         for (Planet p : this.planets.values()) {
             if (p.grownSaved != p.grown || p.blownSaved != p.blown || p.resetSaved != p.reset) {
                 p.grownSaved = p.grown;
@@ -1302,6 +1318,7 @@ public final class Galaxy {
             if (!p.isDeadOrDying() && !SubServers.waitsForLobby(p)) {
                 this.tick(p, now);
                 ShieldDome.show(this, p, now);
+                this.nuclear.radiate(p, now);
             }
         }
         for (Invasion i : List.copyOf(this.invasions)) {
@@ -1309,6 +1326,7 @@ public final class Galaxy {
         }
         this.aliens.tick(now);
         this.empires.tick(now);
+        this.nuclear.tick();
         for (Planet p : this.planets.values()) {
             if (now % 100 == 0) {
                 this.checkGenerator(p);

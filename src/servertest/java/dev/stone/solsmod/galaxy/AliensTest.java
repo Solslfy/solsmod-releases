@@ -49,6 +49,8 @@ public final class AliensTest extends AlienWorld {
         tests.put("aliens: saving a planet", t -> new AliensTest(t).saved());
         tests.put("aliens: allies come to help", t -> new AliensTest(t).allies());
         tests.put("aliens: cracking a planet", t -> new AliensTest(t).cracked());
+        tests.put("aliens: a nuclear missile", t -> new AliensTest(t).nuked());
+        tests.put("aliens: power armor and uranium", t -> new AliensTest(t).nuclearAge());
         tests.put("aliens: turned off by an op", t -> new AliensTest(t).off());
     }
 
@@ -654,6 +656,133 @@ public final class AliensTest extends AlienWorld {
         check(this.everyone(p) == 0, "someone's left of them");
         sleep(6000);
         check(this.alienPlanets().size() == 3, "there's a new planet for every one that's destroyed");
+    }
+
+    private boolean launch(Planet to) {
+        return this.t.fromServer(() -> {
+            Rig pad = Rig.place(this.g.level(), RigType.MISSILE, this.p(this.a).position().add(3, 0, 0), 0, this.a.uuid(), null);
+            boolean went = Missile.launch(this.g, this.p(this.a), pad, to, to.x(), to.z());
+            pad.remove();
+            return went;
+        });
+    }
+
+    /** It flies to aliens like to anyone else, they never forget it, and it kills whoever is near also when nobody's there to see it. */
+    private void nuked() {
+        this.in(this.a, this.b);
+        People people = People.SPORRI;
+        Planet p = this.planet(people);
+        this.think(this.a, people, 60);
+        // not at vassals, and one that's on its way does nothing when they became some
+        Civ c = this.civ(this.a);
+        this.t.onServer(() -> {
+            c.empire = new Empire("Iron Moon", net.minecraft.world.item.DyeColor.RED);
+            p.town.lord = c.id;
+        });
+        check(!this.launch(p), "a missile can be launched at vassals");
+        this.t.onServer(() -> p.town.lord = null);
+        check(this.launch(p), "a missile can't be launched at aliens: " + this.a.chat().getLast().getString());
+        check(this.points(this.a, people) == -100, "they don't mind a nuclear missile: " + this.points(this.a, people));
+        this.t.onServer(() -> {
+            p.town.lord = c.id;
+            this.g.nuclear.missiles.getFirst().left = 5;
+        });
+        this.told(this.b, "There's peace with");
+        check(this.t.fromServer(() -> this.g.nuclear.missiles.isEmpty() && this.g.nuclear.zones.isEmpty()), "it hit vassals");
+        this.t.onServer(() -> p.town.lord = null);
+        // guards shoot at the one that falls on them
+        this.village(this.b, p);
+        this.t.onServer(() -> {
+            this.p(this.b).setGameMode(GameType.CREATIVE);
+            SubServers.teleportTo(this.p(this.b), this.g.level(), p.center().add(0, 60, 60), 0, 0);
+        });
+        this.t.waitFor("the guards", () -> this.fighters(p, Fighter.Kind.GUARD).size() == 6);
+        check(this.launch(p), "a second one can't be launched");
+        this.t.onServer(() -> this.g.nuclear.missiles.getFirst().left = Missile.FALL + 110);
+        this.t.waitFor("the missile to fall", () -> this.rig(RigType.WARHEAD) != null);
+        Rig falling = this.t.fromServer(() -> this.rig(RigType.WARHEAD));
+        this.t.waitFor("the guards to shoot at it", () -> falling.health < RigType.WARHEAD.health);
+        this.t.onServer(() -> {
+            falling.health = RigType.WARHEAD.health;
+            this.g.nuclear.missiles.getFirst().left = 2;
+        });
+        this.t.waitFor("the hit", () -> this.g.nuclear.zones.size() == 1);
+        check(this.t.fromServer(() -> p.town.dead.size()) > 0 && this.t.fromServer(() -> p.town.dead.size()) < 13, "nobody there died, or everyone: " + this.t.fromServer(() -> p.town.dead.keySet()));
+        // nobody there, after a restart: nobody has to come back for it to go on
+        this.in(this.a, this.b);
+        People others = People.CINDARI;
+        Planet q = this.planet(others);
+        this.t.waitFor("their village to be empty", () -> this.folk(q).isEmpty());
+        check(this.launch(q), "one can't be launched at the others");
+        this.restart();
+        this.t.waitFor("it to fly on", () -> !this.g.nuclear.missiles.isEmpty() && this.g.nuclear.missiles.getFirst().waits == 0);
+        this.t.onServer(() -> this.g.nuclear.missiles.getFirst().left = 5);
+        Planet same = this.t.fromServer(() -> this.g.planet(q.id));
+        this.t.waitFor("the hit while nobody's there", () -> this.g.nuclear.zones.stream().anyMatch(z -> z.planet == same.id));
+        check(this.t.fromServer(() -> same.town.dead.size()) > 0, "nobody died there");
+        // another owner, and nothing of it is left
+        this.t.onServer(() -> {
+            this.g.conquered(same, this.a.uuid(), "AlienA");
+            check(this.g.nuclear.zones.stream().noneMatch(z -> z.planet == same.id), "radiation stays on a conquered planet");
+            this.g.nuclear.explode(same, same.center().add(0, 40, 0), 5, null, 9, 9000);
+            check(this.g.nuclear.zones.stream().anyMatch(z -> z.planet == same.id), "a reactor leaves nothing on a conquered planet");
+            this.g.nuclear.forget(same.id);
+            this.g.nuclear.forget(p.id);
+            same.owner = null;
+            this.g.aliens.changedHands(same);
+            this.g.empires.fall(this.civ(this.a));
+        });
+    }
+
+    /** Uranium waits for its age, and power armor keeps out most of what guards shoot. */
+    private void nuclearAge() {
+        this.in(this.a);
+        Planet p = this.planet(People.SPORRI);
+        this.think(this.a, People.SPORRI, 60);
+        this.village(this.a, p);
+        Age was = this.civ(this.a).age;
+        try {
+            this.t.onServer(() -> this.civ(this.a).age = Age.BASIC);
+            check(!names(this.trades(this.a, this.one(p, Village.Role.KEEPER))).contains(Gear.URANIUM.title), "uranium is sold before the Nuclear Age");
+            this.close(this.a);
+            this.t.onServer(() -> this.civ(this.a).age = Age.NUCLEAR);
+            check(names(this.trades(this.a, this.one(p, Village.Role.KEEPER))).contains(Gear.URANIUM.title), "uranium isn't sold in the Nuclear Age");
+            this.close(this.a);
+        } finally {
+            this.t.onServer(() -> this.civ(this.a).age = was);
+        }
+        float bare = this.shot(p);
+        this.t.onServer(() -> {
+            List<ItemStack> pieces = Gear.BULWARK.stacks(this.p(this.a).registryAccess());
+            net.minecraft.world.entity.EquipmentSlot[] slots = {net.minecraft.world.entity.EquipmentSlot.HEAD, net.minecraft.world.entity.EquipmentSlot.CHEST, net.minecraft.world.entity.EquipmentSlot.LEGS, net.minecraft.world.entity.EquipmentSlot.FEET};
+            for (int i = 0; i < 4; i++) {
+                this.p(this.a).setItemSlot(slots[i], pieces.get(i));
+            }
+        });
+        sleep(500);
+        float armored = this.shot(p);
+        check(bare > 0 && armored > 0 && armored < bare, "a guard's shot takes " + bare + ", and " + armored + " through power armor");
+        this.t.onServer(() -> this.p(this.a).getInventory().clearContent());
+    }
+
+    /** What one shot of a guard takes from AlienA. */
+    private float shot(Planet p) {
+        this.t.waitFor("a guard", () -> !this.fighters(p, Fighter.Kind.GUARD).isEmpty());
+        return this.t.fromServer(() -> {
+            net.minecraft.server.level.ServerPlayer a = this.p(this.a);
+            a.setHealth(a.getMaxHealth());
+            a.invulnerableTime = 0;
+            net.minecraft.world.entity.Mob guard = Fighter.on(p).getFirst().mob;
+            this.g.aliens.standing(this.civ(this.a), p.aliens).until = this.t.server.getTickCount() + 20;
+            net.minecraft.world.phys.Vec3 dir = new net.minecraft.world.phys.Vec3(1, 0, 0);
+            SubServers.teleportTo(a, this.g.level(), p.center().add(0, 60, 0), 0, 0);
+            net.minecraft.world.phys.Vec3 from = a.getEyePosition().add(-4, -0.4, 0);
+            Arms.shoot(this.g.level(), guard, from, from, dir, 10, Fighter.Kind.GUARD.damage, 0xFFFFFF);
+            float lost = a.getMaxHealth() - a.getHealth();
+            this.g.aliens.standing(this.civ(this.a), p.aliens).until = 0;
+            SubServers.teleportTo(a, this.g.level(), this.g.standOn(p), 0, 0);
+            return lost;
+        });
     }
 
     private void off() {

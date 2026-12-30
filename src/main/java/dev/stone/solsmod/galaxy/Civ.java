@@ -34,6 +34,8 @@ final class Civ {
     final Set<UUID> helpers = new LinkedHashSet<>();
     /** Anyone may visit: the shield lets them through (they still can't touch anything while it's up) and turrets leave them alone. */
     boolean open;
+    /** The kits they bought (`Kit.id()`), and when they can take each again (milliseconds since 1970). They stay when they start over. */
+    final java.util.Map<String, Long> kits = new java.util.LinkedHashMap<>();
     /** The planet their ship points them to, or -1. */
     int course = -1;
     /** The ship they were flying when they left (its type, fuel and health), or null. */
@@ -76,6 +78,9 @@ final class Civ {
         t.put("friends", list(this.friends));
         t.put("helpers", list(this.helpers));
         t.putBoolean("open", this.open);
+        CompoundTag bought = new CompoundTag();
+        this.kits.forEach(bought::putLong);
+        t.put("kits", bought);
         if (this.flying != null) {
             t.put("flying", this.flying);
         }
@@ -110,6 +115,8 @@ final class Civ {
         read(t.getListOrEmpty("friends"), c.friends);
         read(t.getListOrEmpty("helpers"), c.helpers);
         c.open = t.getBooleanOr("open", false);
+        CompoundTag bought = t.getCompoundOrEmpty("kits");
+        bought.keySet().forEach(k -> c.kits.put(k, bought.getLongOr(k, 0L)));
         c.flying = t.getCompound("flying").orElse(null);
         CompoundTag aliens = t.getCompoundOrEmpty("aliens");
         for (People people : People.values()) {
