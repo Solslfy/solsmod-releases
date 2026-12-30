@@ -286,7 +286,7 @@ public final class CrackerTest extends GalaxyPlay {
                     this.give(a, cost.get(i), 3); // it takes only what it needs
                 }
                 sleep(700); // (the page looks again)
-                this.press(a, this.slot(a, cost.get(i).stack().getHoverName().getString()));
+                this.press(a, CrackerMenu.Main.PARTS + i + (i > 3 ? 1 : 0)); // (not by its name: "Diamond" is in "Block of Diamond" too)
                 Cost c = cost.get(i);
                 this.t.waitFor("stage " + stage + " to take " + c, () -> same.stage > now || same.needs(part) == 0);
                 int left = this.t.fromServer(() -> c.has(this.p(a)));
