@@ -62,6 +62,8 @@ public final class GalaxyTest {
         tests.put("galaxy: ops go to any planet", t -> new GalaxyTest(t).moderator());
         tests.put("galaxy: the last three ages", t -> new GalaxyTest(t).lastAges());
         tests.put("galaxy: ages, workshop and machines", t -> new GalaxyTest(t).workshop());
+        tests.put("galaxy: ages from before are still the same", t -> new GalaxyTest(t).savedAges());
+        tests.put("galaxy: paying with parts", t -> new GalaxyTest(t).paysWithParts());
         tests.put("galaxy: guns", t -> new GalaxyTest(t).guns());
         tests.put("galaxy: models", t -> new GalaxyTest(t).models());
         tests.put("galaxy: ships", t -> new GalaxyTest(t).ships());
@@ -387,14 +389,29 @@ public final class GalaxyTest {
             this.p(c).getInventory().clearContent();
             for (Cost cost : costs) {
                 for (int left = cost.count(); left > 0; left -= 64) {
-                    this.p(c).getInventory().add(new ItemStack(cost.item(), Math.min(64, left)));
+                    this.p(c).getInventory().add(cost.stack().copyWithCount(Math.min(64, left)));
                 }
             }
         });
     }
 
     private void waitGrown(Planet p) {
-        this.t.waitFor(p.name + " to finish growing", () -> !p.growing());
+        this.waitWorking(p.name + " to finish growing", () -> !p.growing());
+    }
+
+    /** Planets grow and are reset a few milliseconds each tick, which takes minutes on a busy machine: only a minute without any progress is too long. */
+    private void waitWorking(String what, java.util.function.BooleanSupplier done) {
+        long since = System.currentTimeMillis();
+        int before = 0;
+        while (!this.t.fromServer(done::getAsBoolean)) {
+            int now = this.t.fromServer(() -> this.g.planets().stream().mapToInt(p -> p.grown * 7 + p.reset * 3 + p.column).sum());
+            if (now != before) {
+                before = now;
+                since = System.currentTimeMillis();
+            }
+            check(System.currentTimeMillis() - since < 60_000, "waited a minute for " + what);
+            sleep(200);
+        }
     }
 
     /**
@@ -839,7 +856,7 @@ public final class GalaxyTest {
     }
 
     private void waitStarted(TestClient c) {
-        this.t.waitFor(c.name + " to start over on their reset planet", () -> !this.civ(c).startOver && this.home(c) != null && this.p(c).isAlive());
+        this.waitWorking(c.name + " to start over on their reset planet", () -> !this.civ(c).startOver && this.home(c) != null && this.p(c).isAlive());
     }
 
     /** /galaxy giveup: everything they built and had is gone, and their planet is the one of their first day again. */
@@ -1349,10 +1366,10 @@ public final class GalaxyTest {
                 if (gear.age != age) {
                     continue;
                 }
-                check(GalaxyMenu.WORKSHOP + gear.ordinal() < 53, gear.title + " is under the Close button");
+                check(GalaxyMenu.slot(gear) < 53, gear.title + " is under the Close button");
                 this.pay(this.a, gear.cost);
                 sleep(200);
-                this.a.clickMenu(GalaxyMenu.WORKSHOP + gear.ordinal());
+                this.a.clickMenu(GalaxyMenu.slot(gear));
                 this.t.waitFor("a " + gear.title, () -> this.count(this.a, s -> !s.isEmpty()) == (gear == Gear.POWER_ARMOR ? 4 : 1));
             }
             this.t.onServer(() -> this.p(this.a).closeContainer());
@@ -1442,7 +1459,7 @@ public final class GalaxyTest {
         this.a.clickMenu(GalaxyMenu.AGES + 1); // one iron short
         sleep(400);
         check(this.t.fromServer(() -> this.civ(this.a).age) == Age.BASIC && this.count(this.a, s -> s.is(Items.COBBLESTONE)) == 64, "advanced (or paid) without enough iron");
-        this.a.clickMenu(GalaxyMenu.WORKSHOP + Gear.BUGGY.ordinal());
+        this.a.clickMenu(GalaxyMenu.slot(Gear.BUGGY)); // (the click before shows the Industrial Age's things)
         this.a.clickMenu(GalaxyMenu.AGES + 2); // skipping an age
         sleep(400);
         check(this.count(this.a, s -> Gear.of(s) != null) == 0 && this.t.fromServer(() -> this.civ(this.a).age) == Age.BASIC, "built or skipped something that's locked");
@@ -1454,7 +1471,7 @@ public final class GalaxyTest {
             this.p(this.a).getInventory().setItem(13, new ItemStack(Items.REDSTONE, 40));
             this.p(this.a).getInventory().setItem(14, new ItemStack(Items.COPPER_INGOT, 40));
         });
-        this.a.clickMenu(GalaxyMenu.WORKSHOP + Gear.DRILL.ordinal());
+        this.a.clickMenu(GalaxyMenu.slot(Gear.DRILL)); // advancing shows what the new age builds
         this.t.waitFor("a drill rig", () -> this.count(this.a, s -> Gear.of(s) == Gear.DRILL) == 1);
         // nothing can be taken out of the menu
         this.a.clickMenu(4);
@@ -1505,6 +1522,43 @@ public final class GalaxyTest {
         this.t.waitFor("the turret to kill a zombie", () -> !z.isAlive());
         check(this.t.fromServer(() -> this.p(this.a).getHealth()) == 20.0F, "the turret shot its owner");
         check(this.t.fromServer(() -> this.rig(RigType.TURRET).health) == RigType.TURRET.health, "the turret shot itself");
+    }
+
+    /** What costs our own gear takes that and never the plain item it's made of, and the other way round. */
+    private void paysWithParts() {
+        this.in(this.a);
+        this.t.onServer(() -> {
+            ServerPlayer p = this.p(this.a);
+            List<Cost> parts = List.of(Cost.part("ammo", 3));
+            List<Cost> plain = List.of(new Cost("disc_fragment_5", 3));
+            p.getInventory().clearContent();
+            p.getInventory().add(new ItemStack(Items.DISC_FRAGMENT_5, 5));
+            check(!Cost.pay(p, parts) && Cost.pay(p, plain), "plain items paid for what costs our own gear");
+            p.getInventory().clearContent();
+            p.getInventory().add(Gear.AMMO.stack().copyWithCount(5));
+            check(!Cost.pay(p, plain) && Cost.pay(p, parts), "our own gear can't be paid with, or was taken for a plain item");
+            check(parts.get(0).has(p) == 2 && parts.get(0).stack().getHoverName().getString().equals("Ammo"), "paying with gear took the wrong amount, or it has no name");
+            p.getInventory().clearContent();
+        });
+    }
+
+    /** Ages were saved by their number: new ones in between must not move anyone, and what's saved now must be read by an older Solsmod too. */
+    private void savedAges() {
+        List<Age> before = List.of(Age.BASIC, Age.INDUSTRIAL, Age.MILITARY, Age.SPACE, Age.GALACTIC, Age.QUANTUM, Age.STELLAR, Age.INFINITY);
+        for (int i = 0; i < before.size(); i++) {
+            net.minecraft.nbt.CompoundTag old = new Civ(java.util.UUID.randomUUID(), "Old").save();
+            old.remove("age_name");
+            old.putInt("age", i);
+            check(Civ.load(old, 0).age == before.get(i), "someone in the " + before.get(i).title + " is in another age after the update");
+        }
+        for (Age age : Age.values()) {
+            Civ c = new Civ(java.util.UUID.randomUUID(), "New");
+            c.age = age;
+            check(Civ.load(c.save(), 0).age == age, "the " + age.title + " isn't saved");
+            check(before.get(c.save().getIntOr("age", -1)).ordinal() <= age.ordinal(), "an older Solsmod would give someone a later age than the " + age.title);
+            check(GalaxyMenu.AGES + age.ordinal() < GalaxyMenu.WORKSHOP, "the " + age.title + " is under the workshop");
+            check(GalaxyMenu.WORKSHOP + age.gear().size() <= 53, "the " + age.title + " builds more than fits in the menu");
+        }
     }
 
     private Zombie zombie(BlockPos at) {

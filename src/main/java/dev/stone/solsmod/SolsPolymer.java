@@ -153,8 +153,22 @@ public final class SolsPolymer {
         return look != null && look.getNamespace().equals("solsmod") && look.getPath().startsWith("galaxy/");
     }
 
-    /** The galaxy looks that came with 1.92.0; the others are there since 1.90.0. */
-    private static final java.util.Set<String> LATER_LOOKS = java.util.Set.of("railgun", "quantum_drill", "battleship", "generator", "power_armor", "forge");
+    /** The Solsmod version each galaxy look came with. One that isn't here yet needs this very version. */
+    private static final java.util.Map<String, String> LOOKS_SINCE = new java.util.HashMap<>();
+
+    static {
+        looks("1.90.0", "ammo", "armor", "buggy", "cracker", "designator", "drill", "dropship", "fighter", "grenade", "invasion", "launcher", "pistol", "plasma", "refinery", "rifle", "rocket",
+            "shotgun", "sniper", "tank", "trooper_rifle", "turret");
+        looks("1.92.0", "railgun", "quantum_drill", "battleship", "generator", "power_armor", "forge");
+        looks("1.101.0", "uranium", "fuel_rod", "fusion_core", "extractor", "centrifuge", "reactor", "fusion", "missile", "hazmat", "bulwark", "vanguard", "module_visor", "module_servos",
+            "module_jets", "module_medic");
+    }
+
+    private static void looks(String since, String... names) {
+        for (String name : names) {
+            LOOKS_SINCE.put(name, since);
+        }
+    }
 
     /** Has this player the model of this galaxy item: from our resource pack, or a Solsmod that has it? */
     private static boolean knowsGalaxyLook(net.minecraft.world.item.ItemInstance item, PacketContext context) {
@@ -163,7 +177,7 @@ public final class SolsPolymer {
         }
         net.minecraft.network.Connection c = context.get(PacketContext.CONNECTION);
         net.minecraft.nbt.StringTag v = c == null ? null : eu.pb4.polymer.networking.api.server.PolymerServerNetworking.getMetadata(c, CLIENT_MARK, net.minecraft.nbt.StringTag.TYPE);
-        String since = LATER_LOOKS.contains(item.get(net.minecraft.core.component.DataComponents.ITEM_MODEL).getPath().substring("galaxy/".length())) ? "1.92.0" : "1.90.0";
+        String since = LOOKS_SINCE.getOrDefault(item.get(net.minecraft.core.component.DataComponents.ITEM_MODEL).getPath().substring("galaxy/".length()), version());
         try {
             return v != null && net.fabricmc.loader.api.Version.parse(v.value()).compareTo(net.fabricmc.loader.api.Version.parse(since)) >= 0;
         } catch (net.fabricmc.loader.api.VersionParsingException e) {
