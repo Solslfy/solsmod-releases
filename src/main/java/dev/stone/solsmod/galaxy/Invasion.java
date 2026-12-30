@@ -50,7 +50,7 @@ final class Invasion {
     static final int TAKE = 20 * 60 * 4;
     static final int CRACK = 20 * 90;
     /** Ticks without any attacker on the planet before the invasion fails. */
-    private static final int GIVE_UP = 20 * 60;
+    static final int GIVE_UP = 20 * 60;
     /** After a restart everyone gets this long to come back. */
     private static final int COME_BACK = 20 * 60 * 5;
     /** What's at least left of a Planet Cracker's countdown when it goes on after a restart. */
@@ -70,7 +70,7 @@ final class Invasion {
     private final Vec3 at;
     int progress;
     private int wave;
-    private int absent;
+    int absent;
     /** Ticks a Planet Cracker's countdown still waits for the planet's owner after a restart. */
     private int waits;
     private float health;

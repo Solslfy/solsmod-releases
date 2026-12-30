@@ -428,6 +428,7 @@ public final class EmpireTest extends AlienWorld {
         // packed up it doesn't count, and it starts again when it's placed
         this.a.useOn(this.boxOf(rig), true);
         this.t.waitFor("it to be packed up", () -> same.citadel == null && this.count(this.a, s -> Gear.of(s) == Gear.CITADEL) == 1);
+        sleep(300); // two clicks in the same moment count as one
         this.a.useOn(at.offset(3, -1, 3), false);
         this.t.waitFor("it to be placed again", () -> this.rig(RigType.CITADEL) != null);
         check(this.t.fromServer(() -> this.rig(RigType.CITADEL).fuel) < 20, "the second time it's there at once");

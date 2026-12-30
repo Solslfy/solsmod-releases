@@ -241,6 +241,11 @@ public final class AliensTest extends AlienWorld {
         return c.offers();
     }
 
+    /** What a trade screen sells, by the names the player sees. */
+    private static List<String> names(MerchantOffers offers) {
+        return offers.stream().map(o -> o.getResult().getHoverName().getString()).toList();
+    }
+
     /** One trade as a player does it: choose it, take what comes out, and put it away. */
     private void trade(TestClient c, int offer) {
         c.chooseTrade(offer);
@@ -312,10 +317,10 @@ public final class AliensTest extends AlienWorld {
         check(this.count(this.b, Items.EMERALD) == before + 1 && this.count(this.b, Items.BREAD) == 5, "bread for emeralds went wrong: " + this.count(this.b, Items.EMERALD) + ", " + this.count(this.b, Items.BREAD));
         // things only they have
         MerchantOffers rare = this.trades(this.b, this.one(same, Village.Role.KEEPER));
-        check(rare.stream().anyMatch(o -> o.getResult().getHoverName().getString().equals("Heart of the Glowcaps")) && rare.stream().anyMatch(o -> Gear.of(o.getResult()) == Gear.TURRET), "an ally isn't offered their best things");
+        check(names(rare).contains("Heart of the Glowcaps") && names(rare).contains(Gear.TURRET.title), "an ally isn't offered their best things, only " + names(rare));
         this.close(this.b);
         rare = this.trades(this.a, this.one(same, Village.Role.KEEPER));
-        check(rare.stream().noneMatch(o -> Gear.of(o.getResult()) == Gear.TURRET), "a stranger is offered what's for friends");
+        check(names(rare).contains(Gear.GRENADE.title) && !names(rare).contains(Gear.TURRET.title), "a stranger is offered what's for friends: " + names(rare));
         this.close(this.a);
     }
 
@@ -622,6 +627,18 @@ public final class AliensTest extends AlienWorld {
         People people = People.IRIDI;
         Planet p = this.planet(people);
         this.t.onServer(() -> this.p(this.b).setGameMode(GameType.CREATIVE));
+        this.village(this.b, p);
+        // left alone, it's gone after a while, and the aliens trade again
+        this.hold(this.b, Gear.CRACKER.stack());
+        this.b.use();
+        this.t.waitFor("the first Planet Cracker", () -> this.g.invasionOf(p) != null && this.rig(RigType.CRACKER) != null);
+        this.t.onServer(() -> this.g.toHome(this.p(this.b), this.civ(this.b)));
+        this.t.waitFor("nobody to be near it", () -> this.g.invasionOf(p).absent > 0);
+        int before = this.t.fromServer(() -> this.g.invasionOf(p).progress);
+        sleep(500);
+        check(this.t.fromServer(() -> this.g.invasionOf(p).progress) == before, "it goes on while nobody's near it");
+        this.t.onServer(() -> this.g.invasionOf(p).absent = Invasion.GIVE_UP - 20);
+        this.t.waitFor("the forgotten Planet Cracker to be gone", () -> this.g.invasionOf(p) == null && !p.destroyed);
         this.village(this.b, p);
         this.hold(this.b, Gear.CRACKER.stack());
         this.b.use();
