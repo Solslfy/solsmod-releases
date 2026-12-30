@@ -623,7 +623,7 @@ public final class SpaceTest {
         this.t.waitFor("the owner to build", () -> this.g.space.level().getBlockState(floor.west().above()).is(net.minecraft.world.level.block.Blocks.STONE));
         this.t.onServer(() -> check(!Orbital.mayBuild(this.g, this.p(this.a), o.at.offset(40, 0, 0)), "building anywhere in space is possible"));
         // off the edge
-        this.t.onServer(() -> this.p(this.b).teleportTo(o.at.getX() + 14.5, o.at.getY() + 1, o.at.getZ() + 0.5));
+        this.t.onServer(() -> this.p(this.b).teleportTo(o.at.getX() + 14.5, o.at.getY() - 5, o.at.getZ() + 0.5));
         this.t.waitFor("SpaceB to be pulled back", () -> this.p(this.b).position().distanceTo(door) < 2);
         // its bed is a home
         BlockPos bed = o.at.offset(-2, 1, -13);
@@ -856,9 +856,9 @@ public final class SpaceTest {
         Vec3 between = home.center().add(150, 10, 150);
         this.t.onServer(() -> {
             check(!this.g.inSky(between), "that's in a sky");
-            // (waiting for the entities of chunks that nothing keeps loaded never ends)
-            this.g.level().getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(between)), 3);
-            this.g.level().waitForEntities(net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(between)), 1);
+            // loaded, but not enough to tick: out here it would be taken in at once (and waiting for entities nothing keeps loaded never ends)
+            this.g.level().getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(between)), 1);
+            this.g.level().waitForEntities(net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(between)), 0);
             net.minecraft.nbt.CompoundTag state = new net.minecraft.nbt.CompoundTag();
             state.putFloat("fuel", 33);
             Rig old = Rig.place(this.g.level(), RigType.DROPSHIP, between, 0, this.a.uuid(), state);
@@ -905,7 +905,7 @@ public final class SpaceTest {
         Rig buggy = this.t.fromServer(() -> {
             Rig r = Rig.place(this.g.level(), RigType.BUGGY, this.p(this.a).position().add(0, 6, 0), 0, this.a.uuid(), null);
             this.p(this.a).startRiding(r.root, true, false);
-            r.moveTo(home.center().add(home.radius + 5, -40, 0));
+            r.travel(this.g.level(), home.center().add(home.radius + 5, -40, 0), Vec3.ZERO, 0, 0); // (it keeps the chunks there)
             return r;
         });
         this.t.waitFor("the planet to pull the buggy back", () -> buggy.position().y > home.center().y && !buggy.root.isRemoved() && Rig.under(this.p(this.a)) == buggy);

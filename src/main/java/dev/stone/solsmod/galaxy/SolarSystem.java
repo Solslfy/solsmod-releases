@@ -296,6 +296,7 @@ final class SolarSystem {
                 gravity.addTransientModifier(new AttributeModifier(WEIGHTLESS, -1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
             } else {
                 gravity.removeModifier(WEIGHTLESS);
+                p.connection.resetFlyingTicks(); // what they floated out here doesn't count
             }
         }
     }
