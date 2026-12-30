@@ -522,7 +522,11 @@ final class Cracker extends Vessel {
                 return;
             }
             case BUNK -> {
-                this.rest(p);
+                if (this.intruder(p)) {
+                    p.sendOverlayMessage(Component.literal("Only its crew can rest here").withStyle(ChatFormatting.RED));
+                } else {
+                    this.rest(p);
+                }
                 return;
             }
             case CORE -> {

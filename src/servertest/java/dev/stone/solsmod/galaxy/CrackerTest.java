@@ -965,6 +965,24 @@ public final class CrackerTest extends GalaxyPlay {
         Wreck same = this.t.fromServer(() -> this.g.vessels.get(wreck.id) instanceof Wreck w ? w : null);
         check(same != null && this.t.fromServer(() -> same.looted() && same.droids == 0 && same.pos.distanceTo(wreck.pos) < 1), "after a restart the wreck is full again");
         check(this.t.fromServer(() -> Vessels.aboard(this.p(a)) == same && this.civ(a).aboard == same.id), "a restart threw them out");
+        // someone whose planet is gone gets out of it too: to the station
+        int planet = this.t.fromServer(() -> this.civ(b).home);
+        for (boolean pod : new boolean[]{true, false}) {
+            this.t.onServer(() -> {
+                same.enter(this.p(b), same.plan().spot("arrive"));
+                this.civ(b).home = -1;
+            });
+            this.ready(b);
+            this.t.onServer(() -> {
+                if (pod) {
+                    this.g.vessels.pod(this.p(b), same);
+                } else {
+                    this.civ(b).aboard = -1; // as after a crash
+                }
+            });
+            this.t.waitFor("someone without a planet to be on the station", () -> this.p(b).level() == this.g.level() && Galaxy.onStation(this.p(b)));
+        }
+        this.t.onServer(() -> this.civ(b).home = planet);
         // out again, and it drifts away when nobody is around
         Rig parked = this.t.fromServer(() -> same.rigs().getFirst());
         this.t.onServer(() -> SubServers.teleportTo(this.p(a), same.level(), parked.position().add(3, 0.2, 0), 0, 0));

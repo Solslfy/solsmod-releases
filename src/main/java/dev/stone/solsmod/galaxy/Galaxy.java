@@ -248,6 +248,7 @@ public final class Galaxy {
             this.civs.clear();
             this.invasions.clear();
             this.hauls.clear();
+            this.vessels.clear();
             try {
                 Files.move(f, f.resolveSibling(FILE + ".broken"), StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException ignored) {
@@ -811,7 +812,7 @@ public final class Galaxy {
         }
     }
 
-    private static boolean onStation(ServerPlayer p) {
+    static boolean onStation(ServerPlayer p) {
         Vec3 at = p.position();
         return of(p.level()) != null && Math.hypot(at.x, at.z) < 16 && at.y > GalaxyGenerator.STATION_Y - 1 && at.y < GalaxyGenerator.STATION_Y + 40;
     }

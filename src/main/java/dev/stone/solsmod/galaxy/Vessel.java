@@ -589,12 +589,7 @@ abstract class Vessel {
     void out(ServerPlayer p, String why) {
         Civ c = this.civ(p);
         c.aboard = -1;
-        if (this.galaxy.home(c) != null) {
-            this.galaxy.toHome(p, c);
-        } else {
-            SubServers.teleportTo(p, this.galaxy.level(), Galaxy.station(), p.getYRot(), 0);
-        }
-        p.resetFallDistance();
+        this.galaxy.vessels.back(p, c);
         Galaxy.say(p, why, ChatFormatting.YELLOW);
         SubServers.savePlayer(p);
     }

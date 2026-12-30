@@ -79,6 +79,10 @@ final class Vessels {
         }
     }
 
+    void clear() {
+        this.all.clear();
+    }
+
     void worldSaved() {
         for (Vessel v : this.all.values()) {
             if (v.builtSaved != v.built) {
@@ -230,7 +234,7 @@ final class Vessels {
         this.add(made);
         this.galaxy.save(true);
         SubServers.savePlayer(p);
-        this.galaxy.announce(c.name() + " began to build a Planet Cracker out in space", ChatFormatting.GOLD);
+        this.galaxy.announce((Vanish.is(p) ? "Someone" : c.name()) + " began to build a Planet Cracker out in space", ChatFormatting.GOLD);
         Galaxy.title(p, "Your Planet Cracker", "/galaxy cracker shows what it needs", ChatFormatting.GOLD);
         return true;
     }
@@ -285,14 +289,23 @@ final class Vessels {
         if (at == null || at.id != c.aboard || !at.ready()) {
             // it went while they were away, or a crash took them back in time
             c.aboard = -1;
-            p.stopRiding();
-            this.galaxy.toHome(p, c);
-            p.resetFallDistance();
-            Galaxy.say(p, "The ship you were in is gone. You were brought home", ChatFormatting.YELLOW);
+            this.back(p, c);
+            Galaxy.say(p, "The ship you were in is gone. You were brought " + (this.galaxy.home(c) != null ? "home" : "to the station"), ChatFormatting.YELLOW);
             return true;
         }
         at.tick(p, c);
         return true;
+    }
+
+    /** Out of here: home, or to the station when they have none. */
+    void back(ServerPlayer p, Civ c) {
+        p.stopRiding();
+        if (this.galaxy.home(c) != null) {
+            this.galaxy.toHome(p, c);
+        } else {
+            SubServers.teleportTo(p, this.galaxy.level(), Galaxy.station(), p.getYRot(), 0);
+        }
+        p.resetFallDistance();
     }
 
     /** Back in the galaxy: may they stay where they are? */
@@ -372,12 +385,13 @@ final class Vessels {
     /** Off this ship without one of their own. */
     void pod(ServerPlayer p, Vessel from) {
         Civ c = this.galaxy.civ(p);
-        if (this.galaxy.home(c) == null || this.inPod(p) || !p.isAlive()) {
+        if (this.inPod(p) || !p.isAlive()) {
             return;
         }
         ServerLevel level = from.level();
         Pod pod = new Pod();
-        pod.way = this.galaxy.space.at(this.galaxy.home(c)).subtract(from.pos).normalize();
+        Planet home = this.galaxy.home(c);
+        pod.way = (home != null ? this.galaxy.space.at(home) : this.galaxy.space.station()).subtract(from.pos).normalize();
         Vec3 at = from.pos.add(pod.way.scale(from.size() + 4));
         net.minecraft.world.level.ChunkPos chunk = net.minecraft.world.level.ChunkPos.containing(BlockPos.containing(at));
         level.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, chunk, 3);
@@ -390,7 +404,7 @@ final class Vessels {
         SubServers.teleportTo(p, level, at, (float) Math.toDegrees(Math.atan2(-pod.way.x, pod.way.z)), 0);
         p.startRiding(pod.seat, true, false);
         this.galaxy.changed();
-        Galaxy.title(p, "Escape pod", "It brings you home", ChatFormatting.AQUA);
+        Galaxy.title(p, "Escape pod", home != null ? "It brings you home" : "It brings you to the station", ChatFormatting.AQUA);
         p.level().playSound(null, p.blockPosition(), net.minecraft.sounds.SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, net.minecraft.sounds.SoundSource.PLAYERS, 1.0F, 0.6F);
     }
 
@@ -400,8 +414,7 @@ final class Vessels {
         if (pod != null) {
             p.stopRiding();
             Arms.removeProp(pod.seat);
-            this.galaxy.toHome(p, this.galaxy.civ(p));
-            p.resetFallDistance();
+            this.back(p, this.galaxy.civ(p));
             SubServers.savePlayer(p);
         }
     }
