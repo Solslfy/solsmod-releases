@@ -146,6 +146,15 @@ Before you call anything done, go through who can meet it, and test the ones it 
   someone home. Players are shown `Civ.name()` (the disguise, also offline); `Civ.realName` is only for ops. A shield is seen as particles (`ShieldDome`). Who may be on a
   planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
+- **Ships you walk around in** (`galaxy/Vessel`, `Vessels`): the Planet Cracker (`Cracker`) and wrecks (`Wreck`) are a look out in space
+  (`CrackerHull`, `Arms.prop`) plus rooms of real blocks at x 30,000 and up in the same world, 512 blocks for each slot. Whoever is in there is at a
+  completely different place than the ship: everything that looks for people or things in space must skip `Vessels.zone(level, pos)`, and what they see
+  through the windows is `Vessels.way`. Rooms come from code (`CrackerRooms`, `WreckRooms` in a `Plan`): put `CrackerRooms.VERSION` up when you change
+  them, or ships that exist keep the old ones. `Civ.aboard` is what lets someone stay in there after a restart, `Vessel.docked` says which ships are in
+  the hangar (the truth after a crash). A vessel only goes through `end`, which brings everyone home and gives their ships back.
+  Its shot ends in an `Invasion` with `ship` set (90 seconds, the focus over the planet); one without a ship is from before 1.104.0.
+- **What a destroyed planet leaves** (`Haul`, `Salvage`): counted chunk by chunk right before each chunk is blown up, and saved together with
+  `Planet.counted`, so nothing counts twice after a crash. Everything taken out of a hold or crate saves the galaxy and the player at once.
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved

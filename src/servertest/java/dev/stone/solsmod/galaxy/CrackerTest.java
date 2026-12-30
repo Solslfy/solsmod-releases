@@ -217,7 +217,9 @@ public final class CrackerTest extends GalaxyPlay {
         for (String spot : List.of("bay", "arrive")) {
             check(!p.spots(spot).isEmpty(), what + " has no " + spot);
         }
-        p.consoles.forEach((at, kind) -> check(seen.stream().anyMatch(s -> s.distSqr(at) <= 9), "nobody can get to the " + kind + " of " + what + " at " + at));
+        // within reach of someone's arm, from their eyes; of the reactor any side will do
+        p.consoles.forEach((at, kind) -> check(p.consoles.entrySet().stream().filter(e -> kind.equals(Cracker.CORE) ? e.getValue().equals(kind) : e.getKey().equals(at)).anyMatch(e -> seen.stream()
+            .anyMatch(s -> Vec3.atBottomCenterOf(s).add(0, 1.62, 0).distanceTo(Vec3.atCenterOf(e.getKey())) < 3.8)), "nobody can get to the " + kind + " of " + what + " at " + at));
     }
 
     private boolean open(ServerLevel level, Plan p, BlockPos at) {
@@ -251,7 +253,8 @@ public final class CrackerTest extends GalaxyPlay {
         sleep(400);
         check(this.count(a, s -> Gear.of(s) == Gear.CRACKER) == 1 && a.wasTold("You have a Planet Cracker already"), "they could begin a second one");
         this.t.onServer(() -> this.p(a).getInventory().clearContent());
-        // everyone out there sees it
+        // everyone out there sees it (the server of the tests shows things for 48 blocks)
+        this.t.onServer(() -> rig.moveTo(ship.pos.add(0, 22, 0)));
         this.t.waitFor("the frame to be there to see", () -> ship.hull != null && a.sees(ship.hull.getId()));
 
         a.command("galaxy cracker");
@@ -459,7 +462,7 @@ public final class CrackerTest extends GalaxyPlay {
         this.aboard(b, ship, "bridge");
         this.t.waitFor("the hologram", () -> !b.displaysAround(ship.block(ship.plan().spot("holo"))).isEmpty());
         this.t.waitFor("the planets through its windows", () -> this.g.space.view(this.p(b)).ids(home.id + "").length > 0 || this.g.space.view(this.p(b)).ids(home.id + "g").length > 0);
-        Rig watcher = this.fly(c, RigType.FIGHTER, this.t.fromServer(() -> ship.pos.add(0, 45, 0)));
+        Rig watcher = this.fly(c, RigType.FIGHTER, this.t.fromServer(() -> ship.pos.add(0, 32, 0)));
         this.t.onServer(() -> {
             ship.mode = Cracker.Mode.OFF;
             this.g.level(); // (the watcher only watches)

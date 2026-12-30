@@ -18,7 +18,7 @@ final class CrackerHull {
     static final double MOUTH_SIZE = 6;
     /** Where the pilot sits, in the dome on the tower. */
     static final Vec3 HELM = new Vec3(0, 11.9, -10);
-    static final List<Vec3> TURRETS = List.of(new Vec3(0, 4.3, 4), new Vec3(0, -4.3, 4), new Vec3(6.5, 4.4, -16), new Vec3(-6.5, 4.4, -16), new Vec3(6.5, -6.4, -16), new Vec3(-6.5, -6.4, -16));
+    static final List<Vec3> TURRETS = List.of(new Vec3(0, 3.7, 4), new Vec3(0, -3.7, 4), new Vec3(6.5, 4.4, -16), new Vec3(-6.5, 4.4, -16), new Vec3(6.5, -6.4, -16), new Vec3(-6.5, -6.4, -16));
 
     /** What each building stage adds. The first is the bare frame. */
     private static List<List<Models.Part>> stages() {
@@ -86,7 +86,7 @@ final class CrackerHull {
     /** The same for who's too far away to see it all: a small ship of a few pieces. */
     static final List<Models.Part> FAR = List.of(Models.box("polished_deepslate", 0, 0, -4, 5, 5, 38), Models.box("gray_concrete", 0, -1, -17, 26, 7, 13), Models.box("gray_concrete", 0, 7, -10, 7, 9, 8),
         Models.box("gray_concrete", 0, 14, 14, 26, 4, 5), Models.box("gray_concrete", 0, -14, 14, 26, 4, 5), Models.box("gray_concrete", 13, 0, 14, 4, 26, 5), Models.box("gray_concrete", -13, 0, 14, 4, 26, 5),
-        Models.box("sea_lantern", 0, -1, -23.8, 20, 4, 0.6), Models.box("redstone_block", 0, 0, 24, 2, 2, 8));
+        Models.box("sea_lantern", 0, -1, -23.8, 20, 4, 0.6), Models.box("redstone_block", 0, 0, 20, 2.4, 2.4, 13));
 
     static {
         List<Models.Part> all = new ArrayList<>();

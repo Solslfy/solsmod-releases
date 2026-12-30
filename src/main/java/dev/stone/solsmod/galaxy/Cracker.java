@@ -1150,6 +1150,10 @@ final class Cracker extends Vessel {
             p.sendOverlayMessage(Component.literal("It's still being built: nobody can hurt it yet").withStyle(ChatFormatting.GRAY));
             return;
         }
+        if (this.left()) {
+            p.sendOverlayMessage(Component.literal("None of its crew is here: you can only attack it while they are").withStyle(ChatFormatting.GRAY));
+            return;
+        }
         if (!SubServers.pvpAllowed(p, this.level(), BlockPos.containing(this.pos))) {
             return;
         }
@@ -1204,6 +1208,11 @@ final class Cracker extends Vessel {
             + (this.hullHealth <= 0 ? ". Only its reactor is left: get inside" : "")).withStyle(ChatFormatting.RED));
     }
 
+    /** An op turned raids on people who aren't there off, and none of its crew is. */
+    private boolean left() {
+        return !this.galaxy.offlineRaids && this.target < 0 && this.crewHere().stream().allMatch(dev.stone.solsmod.sub.Vanish::is);
+    }
+
     /** They attacked it: the turrets shoot at them for a while, and their own planet loses its shield. */
     private void angry(ServerPlayer p) {
         this.hostile.put(p.getUUID(), this.galaxy.server.getTickCount() + ANGRY);
@@ -1219,7 +1228,7 @@ final class Cracker extends Vessel {
             p.sendOverlayMessage(Component.literal("Careful, that's the reactor of your own ship").withStyle(ChatFormatting.YELLOW));
             return;
         }
-        if (this.meltdown > 0 || p.isSpectator()) {
+        if (this.meltdown > 0 || p.isSpectator() || this.left()) {
             return;
         }
         this.angry(p);
