@@ -118,9 +118,24 @@ class AlienWorld {
             this.g.save(true);
             this.g.invasions.forEach(Invasion::hide);
             this.g.aliens.clear();
-            Galaxy.open(this.t.server, NAME, this.g.seed);
-            this.g = Galaxy.named(NAME);
+            this.reopen();
         });
+    }
+
+    /** Reads the save file again. The world stays open, so its chunks must be made from what was read, as they are after a real restart. */
+    void reopen() {
+        Object made = this.g.level().getChunkSource().getGenerator();
+        Galaxy.open(this.t.server, NAME, this.g.seed);
+        this.g = Galaxy.named(NAME);
+        try {
+            for (Object o : List.of(made, ((GalaxyGenerator) made).getBiomeSource())) {
+                java.lang.reflect.Field galaxy = o.getClass().getDeclaredField("galaxy");
+                galaxy.setAccessible(true);
+                galaxy.set(o, this.g);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     Planet planet(People people) {
@@ -142,7 +157,24 @@ class AlienWorld {
 
     void village(TestClient c, Planet p) {
         this.visit(c, p, 0, 0);
-        this.t.waitFor("the village to be full", () -> this.folk(p).size() == 7);
+        try {
+            this.t.waitFor("the village to be full", () -> this.folk(p).size() == 7);
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + ": " + this.t.fromServer(() -> this.missing(p)));
+        }
+    }
+
+    /** Which of a village's people aren't there, and what's where they should be. */
+    private String missing(Planet p) {
+        ServerLevel level = this.g.level();
+        StringBuilder out = new StringBuilder(p.name + " of the " + p.aliens.title + ", gone " + p.town.gone + ", dead " + p.town.dead + ", players " + this.g.players().stream().filter(q -> p.contains(q.position())).toList());
+        for (Village.Spot spot : p.village().spots) {
+            BlockPos at = new BlockPos(p.x() + spot.at().getX(), Planet.CENTER_Y + spot.at().getY(), p.z() + spot.at().getZ());
+            out.append("; ").append(spot.role()).append(" at ").append(at.toShortString()).append(level.isPositionEntityTicking(at) ? "" : " not ticking")
+                .append(" in ").append(level.getBlockState(at).getBlock().getName().getString()).append(" on ").append(level.getBlockState(at.below()).getBlock().getName().getString())
+                .append(" there: ").append(level.getEntitiesOfClass(net.minecraft.world.entity.Mob.class, new AABB(at).inflate(3)).size());
+        }
+        return out.toString();
     }
 
     List<Aliens.Folk> folk(Planet p) {

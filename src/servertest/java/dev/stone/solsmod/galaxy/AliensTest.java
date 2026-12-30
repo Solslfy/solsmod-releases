@@ -111,8 +111,7 @@ public final class AliensTest extends AlienWorld {
             } catch (java.io.IOException e) {
                 throw new IllegalStateException(e);
             }
-            Galaxy.open(this.t.server, NAME, this.g.seed);
-            this.g = Galaxy.named(NAME);
+            this.reopen();
         });
         check(this.alienPlanets().isEmpty() && this.civ(this.a) != null && this.civ(this.a).empire == null && this.civ(this.a).lord == null, "the galaxy from before wasn't read");
         this.in(this.a);
