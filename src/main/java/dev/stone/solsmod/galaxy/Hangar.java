@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +59,70 @@ final class Hangar {
             SubServers.savePlayer(crew.getFirst());
             this.forget(rig);
             this.galaxy.save(true);
+        }
+    }
+
+    /** Something was built into it that can't be lost: in here until the world is saved with it. */
+    void secure(Rig rig) {
+        if (rig.players().size() != 1) {
+            rig.kept = false;
+            this.adrift(rig);
+        }
+        this.stored(rig);
+        this.galaxy.save(true);
+    }
+
+    /** What's known here about a ship that's out there is what it's like now. */
+    void stored(Rig rig) {
+        CompoundTag t = this.ships.get(rig.ship());
+        if (t != null && t.getBooleanOr("out", false) && rig.owner() != null) {
+            CompoundTag now = tag(rig);
+            now.putBoolean("out", true);
+            this.ships.put(rig.ship(), now);
+            this.galaxy.changed();
+        }
+    }
+
+    /**
+     * The server stops. This galaxy is saved before its worlds are, so what's parked and new there is still written down
+     * here, with its place: once the server is back, `tick` looks if it's really there.
+     */
+    void stopping() {
+        for (Rig rig : Rig.all()) {
+            CompoundTag t = this.ships.get(rig.ship());
+            if (t != null && t.getBooleanOr("out", false) && Galaxy.around(rig.level()) == this.galaxy && this.parked(rig)) {
+                this.stored(rig);
+                t = this.ships.get(rig.ship());
+                t.putLong("parked", rig.root.blockPosition().asLong());
+                t.putBoolean("space", rig.level() != this.galaxy.level());
+            }
+        }
+    }
+
+    /** Ships that were parked when the server stopped, and how long they've been looked for. */
+    private final Map<String, Integer> looking = new HashMap<>();
+
+    void tick() {
+        for (String ship : List.copyOf(this.looking.keySet())) {
+            CompoundTag t = this.ships.get(ship);
+            if (t == null || !t.contains("parked")) {
+                this.looking.remove(ship); // someone was there first
+                continue;
+            }
+            ServerLevel level = t.getBooleanOr("space", false) ? this.galaxy.space.level() : this.galaxy.level();
+            ChunkPos at = ChunkPos.containing(BlockPos.of(t.getLongOr("parked", 0)));
+            int age = this.looking.merge(ship, 1, Integer::sum);
+            if (age == 1) {
+                level.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, at, 2);
+            } else if (Rig.all().stream().anyMatch(r -> r.ship().equals(ship))) {
+                this.looking.remove(ship);
+                this.ships.remove(ship);
+                this.galaxy.changed();
+            } else if (age > 280 || age > 60 && level.areEntitiesLoaded(at.pack())) {
+                this.looking.remove(ship);
+                this.takeIn(ship, t);
+                this.galaxy.save(true);
+            }
         }
     }
 
@@ -130,6 +195,8 @@ final class Hangar {
 
     private void takeIn(String ship, CompoundTag t) {
         t.remove("out");
+        t.remove("parked");
+        t.remove("space");
         t.putInt("trips", t.getIntOr("trips", 0) + 1);
         this.galaxy.knows(ship, t.getIntOr("trips", 1));
         this.galaxy.changed();
@@ -207,7 +274,11 @@ final class Hangar {
         });
         for (var e : List.copyOf(this.ships.entrySet())) {
             if (e.getValue().getBooleanOr("out", false)) {
-                this.takeIn(e.getKey(), e.getValue());
+                if (e.getValue().contains("parked")) {
+                    this.looking.put(e.getKey(), 0);
+                } else {
+                    this.takeIn(e.getKey(), e.getValue());
+                }
             }
         }
     }

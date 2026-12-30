@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import dev.stone.solsmod.sub.SubServers;
 import dev.stone.solsmod.sub.Vanish;
 import java.util.ArrayList;
 import java.util.List;
@@ -81,6 +82,8 @@ final class Collision {
         int size;
         Entity prop;
         int age;
+        /** It came down before the server stopped, maybe without its crater being saved: there's nothing to do when that's there. */
+        boolean again;
     }
 
     private final Galaxy galaxy;
@@ -92,6 +95,8 @@ final class Collision {
     private Event event;
     private ServerBossEvent bar;
     private final List<Meteor> falling = new ArrayList<>();
+    /** Their craters are there, but the world wasn't saved since. */
+    private final List<Meteor> landed = new ArrayList<>();
     private UUID pusher;
 
     Collision(Galaxy galaxy) {
@@ -124,10 +129,19 @@ final class Collision {
             c.putDouble("push", e.push);
             c.putBoolean("over", e.over);
             c.putBoolean("missed", e.missed);
-            c.putInt("left_a", e.leftA + (int) this.falling.stream().filter(m -> m.planet.id == e.a).count());
-            c.putInt("left_b", e.leftB + (int) this.falling.stream().filter(m -> m.planet.id == e.b).count());
+            c.putInt("left_a", e.leftA + (int) this.falling.stream().filter(m -> !m.again && m.planet.id == e.a).count());
+            c.putInt("left_b", e.leftB + (int) this.falling.stream().filter(m -> !m.again && m.planet.id == e.b).count());
             t.put("event", c);
         }
+        net.minecraft.nbt.ListTag craters = new net.minecraft.nbt.ListTag();
+        java.util.stream.Stream.concat(this.landed.stream(), this.falling.stream().filter(m -> m.again)).forEach(m -> {
+            CompoundTag c = new CompoundTag();
+            c.putInt("planet", m.planet.id);
+            c.putLong("at", m.to.asLong());
+            c.putInt("size", m.size);
+            craters.add(c);
+        });
+        t.put("craters", craters);
         return t;
     }
 
@@ -135,6 +149,17 @@ final class Collision {
         this.hours = Math.clamp(t.getDoubleOr("hours", HOURS), 0.0, 1000.0);
         this.wait = t.getIntOr("wait", this.next());
         this.event = null;
+        for (var x : t.getListOrEmpty("craters")) {
+            Planet p = x instanceof CompoundTag c ? this.galaxy.planet(c.getIntOr("planet", -1)) : null;
+            if (p != null) {
+                Meteor m = new Meteor();
+                m.planet = p;
+                m.to = BlockPos.of(((CompoundTag) x).getLongOr("at", 0));
+                m.size = Math.clamp(((CompoundTag) x).getIntOr("size", 3), 2, 5);
+                m.again = true;
+                this.falling.add(m);
+            }
+        }
         t.getCompound("event").ifPresent(c -> {
             Event e = new Event();
             e.a = c.getIntOr("a", -1);
@@ -154,6 +179,20 @@ final class Collision {
             e.leftB = c.getIntOr("left_b", 0);
             this.event = this.galaxy.planet(e.a) == null || this.galaxy.planet(e.b) == null || e.a == e.b ? null : e;
         });
+    }
+
+    /** The world is on the disk now, and every crater in it. */
+    void worldSaved() {
+        if (!this.landed.isEmpty()) {
+            this.landed.clear();
+            this.galaxy.changed();
+        }
+    }
+
+    /** Their planet gets new again: no crater comes back. */
+    void forget(UUID owner) {
+        this.landed.removeIf(m -> owner.equals(m.planet.owner));
+        this.falling.removeIf(m -> m.again && owner.equals(m.planet.owner));
     }
 
     /** The galaxy closes: only what's saved stays. */
@@ -510,6 +549,8 @@ final class Collision {
         e.push = Math.min(1, e.push + use * worth / (double) COAL + 1.0E-9);
         this.pusher = p.getUUID();
         this.galaxy.changed();
+        this.galaxy.save(true); // both right away: a crash can't give the coal back, or take the push away
+        SubServers.savePlayer(p);
         ServerLevel level = thruster.level();
         Vec3 at = thruster.position().add(0, 2.6, 0);
         for (int i = 0; i < 12; i++) {
@@ -550,15 +591,21 @@ final class Collision {
             level.playSound(null, m.to, SoundEvents.FIREWORK_ROCKET_LARGE_BLAST_FAR, SoundSource.AMBIENT, 8.0F, 0.5F);
         }
         // its chunks stay for a few seconds, so what stands in them is there when it lands: that's loaded after the blocks
-        level.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, ChunkPos.containing(m.to), 3);
+        this.stay(m);
         this.falling.add(m);
         return true;
+    }
+
+    private void stay(Meteor m) {
+        this.galaxy.level().getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, ChunkPos.containing(m.to), 3);
     }
 
     private void tickMeteors() {
         for (Meteor m : List.copyOf(this.falling)) {
             ServerLevel level = this.galaxy.level();
-            m.age++;
+            if (m.age++ == 0 && m.again) {
+                this.stay(m);
+            }
             if (m.prop != null && !m.prop.isRemoved()) {
                 Vec3 at = Vec3.atCenterOf(m.to).add(new Vec3(36, 80, 20).scale(1 - m.age / 60.0));
                 m.prop.setPos(at.x, at.y, at.z);
@@ -575,8 +622,8 @@ final class Collision {
             if (m.age >= 60 && (ready || m.age > 280)) {
                 this.falling.remove(m);
                 m.planet = this.galaxy.planet(m.planet.id); // (another one when its owner gave up meanwhile)
-                if (ready && this.cant(m.planet) == null) {
-                    this.crater(m);
+                if (ready && (m.again ? !m.planet.destroyed && !this.galaxy.closed(m.planet) : this.cant(m.planet) == null) && this.crater(m)) {
+                    this.landed.add(m);
                 }
                 this.galaxy.changed();
             }
@@ -657,11 +704,11 @@ final class Collision {
     }
 
     /** Where it lands: a bowl of burnt rock with what's left of it, and its ore, in the middle. */
-    private void crater(Meteor m) {
+    private boolean crater(Meteor m) {
         ServerLevel level = this.galaxy.level();
         BlockPos at = m.to;
         if (!this.wild(m.planet, at, m.size)) {
-            return; // someone started to build here while it fell
+            return false; // someone started to build here while it fell, or it's there already
         }
         double r = m.size + 0.4;
         for (BlockPos pos : BlockPos.betweenClosed(at.offset(-m.size - 1, -m.size - 1, -m.size - 1), at.offset(m.size + 1, 14, m.size + 1))) {
@@ -697,6 +744,7 @@ final class Collision {
         }
         this.craters.add(at);
         Rig.all().stream().filter(x -> x.root.level() == level && this.galaxy.planetAt(x.position()) == m.planet).forEach(Rig::newOre);
+        return true;
     }
 
     /** Where the last ones came down since the server started, for the tests. */

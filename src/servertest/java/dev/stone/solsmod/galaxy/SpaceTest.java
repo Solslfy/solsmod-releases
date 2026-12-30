@@ -801,6 +801,34 @@ public final class SpaceTest {
                 check(this.g.level().getBlockState(pos).is(net.minecraft.world.level.block.Blocks.BRICKS), "the hut lost a block");
             }
         });
+        // the server crashes before the world is saved: a crater that's lost comes down again, one that's there stays
+        BlockPos lost = this.t.fromServer(() -> {
+            this.t.server.getAllLevels().forEach(l -> l.noSave = true); // (a save in between would make them safe)
+            Collision c = this.g.space.collision;
+            BlockPos at = c.save().getListOrEmpty("craters").isEmpty() ? null : BlockPos.of(((net.minecraft.nbt.CompoundTag) c.save().getListOrEmpty("craters").getLast()).getLongOr("at", 0));
+            if (at != null) {
+                Planet on = this.g.cellPlanet(at.getX(), at.getZ());
+                for (BlockPos pos : BlockPos.betweenClosed(at.offset(-8, -8, -8), at.offset(8, 14, 8))) {
+                    net.minecraft.world.level.block.state.BlockState was = on.shape().at(pos.getX() - on.x(), pos.getY(), pos.getZ() - on.z());
+                    this.g.level().setBlock(pos, was == null ? net.minecraft.world.level.block.Blocks.AIR.defaultBlockState() : was, 18);
+                }
+                this.g.save(true);
+                c.hide();
+                Galaxy.open(this.t.server, NAME, this.g.seed);
+                this.g = Galaxy.named(NAME);
+            }
+            return at;
+        });
+        try {
+            check(lost != null, "no crater is remembered until the world is saved");
+            this.t.waitFor("the lost crater to come back", () -> this.g.space.collision.craters.contains(lost));
+            sleep(4000);
+            check(this.t.fromServer(() -> this.g.space.collision.craters.size()) == 1, "craters that were there came down again");
+        } finally {
+            this.t.onServer(() -> this.t.server.getAllLevels().forEach(l -> l.noSave = false));
+        }
+        this.t.command("save-all");
+        this.t.waitFor("the craters to be safe", () -> this.g.space.collision.save().getListOrEmpty("craters").isEmpty());
         check(house.get() == before, "the ground around the house changed");
         check(this.t.fromServer(() -> this.p(this.a).isAlive()), "SpaceA died at home");
     }
@@ -958,6 +986,8 @@ public final class SpaceTest {
             java.nio.file.Path file = SubServers.dimensionDir(this.t.server, NAME, "").resolve("solsmod_galaxy.dat");
             byte[] player = java.nio.file.Files.readAllBytes(own);
             byte[] galaxy = java.nio.file.Files.readAllBytes(file);
+            net.minecraft.nbt.CompoundTag saved = net.minecraft.nbt.NbtIo.readCompressed(own, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+            check(saved.contains("RootVehicle"), "the ship isn't in their file: " + saved.keySet());
             net.minecraft.nbt.CompoundTag before = this.t.fromServer(ship::state);
             this.t.leave(this.a);
             this.t.onServer(() -> {
@@ -1007,6 +1037,29 @@ public final class SpaceTest {
             sleep(200);
             this.crashNow(this.one(RigType.DROPSHIP));
             this.t.waitFor("the ship to be home again", () -> this.ships(RigType.DROPSHIP) == 1 && this.g.on(this.one(RigType.DROPSHIP).root) == this.home(this.a));
+            // a normal stop, while the world isn't saved with it yet: it's there when the server is back
+            sleep(200);
+            this.t.onServer(() -> {
+                this.g.hangar.stopping();
+                this.g.save(true);
+                Galaxy.open(this.t.server, NAME, this.g.seed);
+                this.g = Galaxy.named(NAME);
+            });
+            Rig parked = this.one(RigType.DROPSHIP);
+            sleep(5000);
+            check(this.ships(RigType.DROPSHIP) == 1 && this.t.fromServer(() -> !parked.root.isRemoved() && this.g.hangar.size() == 0), "the parked ship was taken away by a restart");
+            // the same, but the server was killed while it saved its worlds
+            this.t.onServer(() -> {
+                parked.kept = false;
+                this.g.hangar.watch(parked);
+                this.g.hangar.stopping();
+                this.g.hangar.save(this.before);
+                Galaxy.open(this.t.server, NAME, this.g.seed);
+                parked.remove(); // (it's in the closed one no more, so the new one still looks for it)
+                this.g = Galaxy.named(NAME);
+                this.g.hangar.load(this.before);
+            });
+            this.t.waitFor("the lost ship to be home", () -> this.ships(RigType.DROPSHIP) == 1 && this.one(RigType.DROPSHIP) != parked);
             // once the world is saved, that's where it is
             this.t.command("save-all");
             sleep(500);
@@ -1015,6 +1068,8 @@ public final class SpaceTest {
             this.t.command("solsmod-sub lobby on");
         }
     }
+
+    private net.minecraft.nbt.CompoundTag before = new net.minecraft.nbt.CompoundTag();
 
     /** Everything that wasn't on the disk is lost: the files of now come back after everyone left, and the ship that was only in the world is gone. */
     private void crashNow(Rig ship) throws Exception {

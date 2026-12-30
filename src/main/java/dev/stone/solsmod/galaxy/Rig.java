@@ -114,6 +114,11 @@ final class Rig {
     }
 
     /** What this player sits in, or null. */
+    /** Do they sit in a ship that came out of their own file, and isn't known here yet? */
+    static boolean waits(ServerPlayer p) {
+        return p.isPassenger() && under(p) == null && p.getRootVehicle().entityTags().contains(TAG);
+    }
+
     static Rig under(Entity e) {
         return e.getVehicle() == null ? null : of(e.getVehicle());
     }
@@ -404,6 +409,10 @@ final class Rig {
         }
         this.root.setComponent(DataComponents.CUSTOM_DATA, CustomData.of(t));
         this.stateChanged = false;
+        Galaxy around = Galaxy.around(this.root.level());
+        if (around != null) {
+            around.hangar.stored(this);
+        }
     }
 
     static void storeAll() {

@@ -1,5 +1,6 @@
 package dev.stone.solsmod.galaxy;
 
+import net.minecraft.core.BlockPos;
 import dev.stone.solsmod.sub.SubServers;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -78,6 +79,7 @@ final class SolarSystem {
         net.minecraft.nbt.ListTag stations = new net.minecraft.nbt.ListTag();
         this.orbitals.forEach(o -> stations.add(o.save()));
         t.put("stations", stations);
+        t.putLongArray("cleared", this.cleared.stream().mapToLong(BlockPos::asLong).toArray());
     }
 
     /** After the planets are read. Those from before there was a solar system get the free places around the sun, the oldest first. */
@@ -85,12 +87,34 @@ final class SolarSystem {
         this.clock = t.getLongOr("space_clock", 0L);
         this.galaxy.planets().forEach(this::place);
         this.collision.load(t.getCompoundOrEmpty("collisions"));
+        for (long at : t.getLongArray("cleared").orElse(new long[0])) {
+            this.cleared.add(BlockPos.of(at));
+        }
+        this.clearAgain = !this.cleared.isEmpty();
         for (var e : t.getListOrEmpty("stations")) {
             Orbital o = e instanceof CompoundTag tag ? Orbital.load(tag) : null;
             if (o != null) {
                 this.orbitals.add(o);
             }
         }
+    }
+
+    /** The world is on the disk now. */
+    void worldSaved() {
+        this.collision.worldSaved();
+        if (!this.clearAgain && !this.cleared.isEmpty()) {
+            this.cleared.clear();
+            this.galaxy.changed();
+        }
+    }
+
+    /** Where stations were taken away and the world isn't saved since: a crash would bring their blocks back, so it's done again then. */
+    private final List<BlockPos> cleared = new ArrayList<>();
+    private boolean clearAgain;
+
+    /** A new station here: nothing is cleared where it stands any more. */
+    void built(BlockPos at) {
+        this.cleared.removeIf(x -> x.distSqr(at) < 60 * 60);
     }
 
     List<Orbital> orbitals() {
@@ -109,10 +133,12 @@ final class SolarSystem {
 
     /** They start over: their station goes, too. */
     void forget(UUID owner) {
+        this.collision.forget(owner);
         Orbital o = this.orbital(owner);
         if (o != null) {
             this.orbitals.remove(o);
-            o.clear(this.level());
+            Orbital.clear(this.level(), o.at);
+            this.cleared.add(o.at);
             this.galaxy.changed();
         }
     }
@@ -281,8 +307,13 @@ final class SolarSystem {
         this.clock++;
         if (this.clock % 20 == 0) {
             this.orbitals.forEach(o -> o.again(this.level()));
+            if (this.clearAgain) {
+                this.clearAgain = false;
+                this.cleared.forEach(at -> Orbital.clear(this.level(), at));
+            }
         }
         this.collision.tick();
+        this.galaxy.hangar.tick();
         this.look(this.galaxy.server.getTickCount());
     }
 
@@ -470,7 +501,7 @@ final class SolarSystem {
                 this.galaxy.hangar.take(rig);
             }
         }
-        this.galaxy.hangar.worldSaved(true); // it's about to be
+        this.galaxy.hangar.stopping();
     }
 
     /** How close to the sun's middle someone is told to turn around. */

@@ -778,6 +778,10 @@ public final class Galaxy {
             c.flying = null;
             g.changed();
         }
+        if (Rig.waits(p)) {
+            GalaxyEvents.arrivesLater(p); // the ship they were saved in is still being loaded
+            return;
+        }
         Rig in = Rig.under(p);
         if (in != null) {
             in.outOfTheRock(); // they were saved in it (the server crashed), and go on where they were
@@ -1253,9 +1257,10 @@ public final class Galaxy {
     /** The world is on the disk now, so what grew, blew up or was reset before this is safe. Not while its saving is paused (a backup), unless it was `forced`. */
     void worldSaved(boolean forced) {
         this.hangar.worldSaved(forced);
-        if (this.level().noSave && !forced) {
+        if ((this.level().noSave || this.space.level().noSave) && !forced) {
             return;
         }
+        this.space.worldSaved();
         for (Planet p : this.planets.values()) {
             if (p.grownSaved != p.grown || p.blownSaved != p.blown || p.resetSaved != p.reset) {
                 p.grownSaved = p.grown;
