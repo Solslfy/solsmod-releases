@@ -28,7 +28,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.ResolvableProfile;
 
-/** /galaxy: your civilization at the top, the ages below it, then everything the workshop can build. And the map, your visitors, and every planet for ops. */
+/** /galaxy: your civilization and the ways to the kits (`Kit`), visitors and map at the top, the ages below it, then what the workshop builds in the age you clicked (the one you're in at first). And the map, your visitors, and every planet for ops. */
 final class GalaxyMenu extends ChestMenu {
     enum Page {
         MAIN("Your civilization"), MAP("Galaxy map: click to set course"), VISITORS("Visitors: click to let them in"), MOD("Moderator: click to go there");
@@ -41,9 +41,11 @@ final class GalaxyMenu extends ChestMenu {
     }
 
     static final int MOD = 0;
+    static final int KITS = 2;
     private static final int CIV = 4;
     static final int VISITORS = 6;
     static final int MAP = 8;
+    /** Two rows of ages at most. */
     static final int AGES = 9;
     static final int WORKSHOP = 27;
     private static final int BACK = 45;
@@ -65,6 +67,8 @@ final class GalaxyMenu extends ChestMenu {
     private Civ listed;
     private List<Civ> list = List.of();
     private int page;
+    /** Whose things the workshop shows. */
+    private Age looking;
 
     static void open(ServerPlayer p, Galaxy g, Page show) {
         p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new GalaxyMenu(id, inv, new SimpleContainer(54), p, g, show),
@@ -78,6 +82,7 @@ final class GalaxyMenu extends ChestMenu {
         this.galaxy = galaxy;
         this.show = show;
         this.owner = galaxy.civ(player);
+        this.looking = this.owner.age;
         this.draw();
     }
 
@@ -122,6 +127,10 @@ final class GalaxyMenu extends ChestMenu {
         this.box.setItem(VISITORS, named(new ItemStack(Items.PLAYER_HEAD), "Visitors", ChatFormatting.GOLD, List.of(
             Gear.line(c.open ? "Everyone can visit your planets." : c.friends.isEmpty() ? "Nobody can visit your planets yet." : c.friends.size() + (c.friends.size() == 1 ? " player" : " players") + " can visit your planets.", ChatFormatting.GRAY),
             Gear.line("Click to choose who can", ChatFormatting.YELLOW)), false));
+        long ready = java.util.Arrays.stream(Kit.values()).filter(k -> k.owns(c) && k.left(c) == 0 && (this.player.isCreative() || k.age.ordinal() <= c.age.ordinal())).count();
+        this.box.setItem(KITS, named(new ItemStack(Items.CHEST), "Kits", ChatFormatting.GOLD, List.of(
+            Gear.line("Bought once with diamonds, then yours again and again.", ChatFormatting.GRAY),
+            Gear.line(ready > 0 ? ready + (ready == 1 ? " is" : " are") + " ready to take. Click to open" : "Click to open", ChatFormatting.YELLOW)), ready > 0));
         if (Galaxy.moderates(this.player)) {
             this.box.setItem(MOD, named(new ItemStack(Items.ENDER_EYE), "Moderator", ChatFormatting.LIGHT_PURPLE, List.of(
                 Gear.line("Go to any planet. Shields and turrets let you through.", ChatFormatting.GRAY), Gear.line("Click to open (only moderators see this)", ChatFormatting.YELLOW)), false));
@@ -138,23 +147,31 @@ final class GalaxyMenu extends ChestMenu {
                 lore.add(next ? Gear.line(Cost.canPay(this.player, a.cost) ? "Click to advance" : "You still need the red ones", Cost.canPay(this.player, a.cost) ? ChatFormatting.YELLOW : ChatFormatting.RED)
                     : Gear.line("First: " + Age.of(a.ordinal() - 1).title, ChatFormatting.DARK_GRAY));
             }
+            lore.add(a == this.looking ? Gear.line("What it builds is below", ChatFormatting.AQUA)
+                : Gear.line((next && Cost.canPay(this.player, a.cost) ? "Right-click" : "Click") + " to see what it builds", ChatFormatting.YELLOW));
             ItemStack icon = new ItemStack(have || next ? a.icon : Items.STRUCTURE_VOID);
             icon.set(DataComponents.ATTRIBUTE_MODIFIERS, net.minecraft.world.item.component.ItemAttributeModifiers.EMPTY);
-            this.box.setItem(AGES + a.ordinal(), named(icon, a.title, have ? ChatFormatting.GREEN : next ? ChatFormatting.YELLOW : ChatFormatting.DARK_GRAY, lore, a == c.age));
+            this.box.setItem(AGES + a.ordinal(), named(icon, a.title, have ? ChatFormatting.GREEN : next ? ChatFormatting.YELLOW : ChatFormatting.DARK_GRAY, lore, a == this.looking));
         }
-        for (Gear g : Gear.values()) {
+        for (Gear g : this.looking.gear()) {
             boolean open = this.unlocked(c, g);
             List<Component> lore = new ArrayList<>();
             g.about.forEach(l -> lore.add(Gear.line(l, ChatFormatting.GRAY)));
             lore.add(Component.empty());
             this.costs(lore, g.cost);
             lore.add(!open ? Gear.line("Unlocks in the " + g.age.title, ChatFormatting.DARK_GRAY)
+                : !g.built() && !this.player.isCreative() ? Gear.line("The workshop can't build this", ChatFormatting.DARK_GRAY)
                 : Cost.canPay(this.player, g.cost) ? Gear.line("Click to build", ChatFormatting.YELLOW) : Gear.line("You still need the red ones", ChatFormatting.RED));
             ItemStack icon = open ? g.stack() : new ItemStack(Items.STRUCTURE_VOID);
             icon.remove(DataComponents.CUSTOM_DATA); // only a picture of it
-            this.box.setItem(WORKSHOP + g.ordinal(), named(icon, g.title + (g.amount > 1 ? " x" + g.amount : ""), open ? ChatFormatting.GOLD : ChatFormatting.DARK_GRAY, lore, false));
+            this.box.setItem(slot(g), named(icon, g.title + (g.amount > 1 ? " x" + g.amount : ""), open ? ChatFormatting.GOLD : ChatFormatting.DARK_GRAY, lore, false));
         }
         this.box.setItem(CLOSE, named(new ItemStack(Items.BARRIER), "Close", ChatFormatting.RED, List.of(), false));
+    }
+
+    /** Where this is in the workshop, while the menu shows its age. */
+    static int slot(Gear g) {
+        return WORKSHOP + g.age.gear().indexOf(g);
     }
 
     private boolean unlocked(Civ c, Gear g) {
@@ -165,7 +182,7 @@ final class GalaxyMenu extends ChestMenu {
         for (Cost x : costs) {
             int has = x.has(this.player);
             boolean ok = has >= x.count() || this.player.isCreative();
-            lore.add(Component.literal((ok ? "\u2714 " : "\u2718 ") + x.count() + " ").append(new ItemStack(x.item()).getHoverName())
+            lore.add(Component.literal((ok ? "\u2714 " : "\u2718 ") + x.count() + " ").append(x.stack().getHoverName().copy().withStyle(s -> s.withColor((net.minecraft.network.chat.TextColor) null)))
                 .append(ok ? "" : " (you have " + has + ")").withStyle(s -> s.withItalic(false).withColor(ok ? ChatFormatting.GREEN : ChatFormatting.RED)));
         }
     }
@@ -336,13 +353,17 @@ final class GalaxyMenu extends ChestMenu {
                 this.player.closeContainer();
                 return;
             }
+            if (this.show == Page.MAIN && slot == KITS) {
+                Kit.open(this.player, this.galaxy);
+                return;
+            }
             if (this.show == Page.MAIN) {
                 Page to = slot == MAP ? Page.MAP : slot == VISITORS ? Page.VISITORS : slot == MOD && Galaxy.moderates(this.player) ? Page.MOD : null;
                 if (to != null) {
                     open(this.player, this.galaxy, to);
                     return;
                 }
-                this.mainClick(slot);
+                this.mainClick(slot, button == 1);
             } else if (slot == BACK) {
                 open(this.player, this.galaxy, Page.MAIN);
                 return;
@@ -397,21 +418,20 @@ final class GalaxyMenu extends ChestMenu {
         this.click(1.4F);
     }
 
-    private void mainClick(int slot) {
+    private void mainClick(int slot, boolean right) {
         Civ c = this.galaxy.civ(this.player);
         if (c.startOver) {
             return;
         }
         if (slot >= AGES && slot < AGES + Age.values().length) {
             Age a = Age.of(slot - AGES);
-            if (a != c.age.next()) {
-                return;
-            }
-            if (!Cost.pay(this.player, a.cost)) {
-                this.click(0.5F);
+            if (right || a != c.age.next() || !Cost.pay(this.player, a.cost)) {
+                this.looking = a;
+                this.click(1.4F);
                 return;
             }
             c.age = a;
+            this.looking = a;
             this.galaxy.changed();
             // both right away: a crash in between would give back what it cost, or take the age away again
             this.galaxy.save(true);
@@ -422,9 +442,10 @@ final class GalaxyMenu extends ChestMenu {
             return;
         }
         int n = slot - WORKSHOP;
-        if (n >= 0 && n < Gear.values().length) {
-            Gear g = Gear.values()[n];
-            if (!this.unlocked(c, g) || !Cost.pay(this.player, g.cost)) {
+        List<Gear> things = this.looking.gear();
+        if (n >= 0 && n < things.size()) {
+            Gear g = things.get(n);
+            if (!this.unlocked(c, g) || !g.built() && !this.player.isCreative() || !Cost.pay(this.player, g.cost)) {
                 this.click(0.5F);
                 return;
             }

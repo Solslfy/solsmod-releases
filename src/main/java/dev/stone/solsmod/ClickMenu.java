@@ -32,13 +32,17 @@ public final class ClickMenu extends ChestMenu {
     private final Consumer<ClickMenu> draw;
     private final Map<Integer, Runnable> buttons = new HashMap<>();
     private Consumer<ItemStack> yours;
+    private int every;
+    private int age;
 
     private ClickMenu(int id, Inventory inv, SimpleContainer box, int rows, ServerPlayer player, BooleanSupplier usable, Consumer<ClickMenu> draw) {
         super(switch (rows) {
             case 1 -> MenuType.GENERIC_9x1;
             case 2 -> MenuType.GENERIC_9x2;
             case 3 -> MenuType.GENERIC_9x3;
-            default -> MenuType.GENERIC_9x4;
+            case 4 -> MenuType.GENERIC_9x4;
+            case 5 -> MenuType.GENERIC_9x5;
+            default -> MenuType.GENERIC_9x6;
         }, id, inv, box, rows);
         this.player = player;
         this.box = box;
@@ -47,7 +51,7 @@ public final class ClickMenu extends ChestMenu {
         this.redraw();
     }
 
-    /** Opens it, with 1 to 4 rows. It closes by itself once `usable` says no (the block is gone, or they walked off). */
+    /** Opens it, with 1 to 6 rows. It closes by itself once `usable` says no (the block is gone, or they walked off). */
     public static void open(ServerPlayer p, String title, int rows, BooleanSupplier usable, Consumer<ClickMenu> draw) {
         p.openMenu(new SimpleMenuProvider((id, inv, pl) -> new ClickMenu(id, inv, new SimpleContainer(rows * 9), rows, p, usable, draw), Component.literal(title)));
     }
@@ -58,8 +62,28 @@ public final class ClickMenu extends ChestMenu {
         s.set(DataComponents.CUSTOM_NAME, Component.literal(name).withStyle(st -> st.withItalic(false).withColor(color)));
         s.set(DataComponents.LORE, new ItemLore(Arrays.stream(lines)
             .<Component>map(l -> Component.literal(l).withStyle(st -> st.withItalic(false).withColor(ChatFormatting.GRAY))).toList()));
-        this.box.setItem(slot, s);
+        this.button(slot, s, click);
+    }
+
+    /** For `draw`: a button that looks like this, name and lines included. */
+    public void button(int slot, ItemStack look, Runnable click) {
+        this.box.setItem(slot, look);
         this.buttons.put(slot, click);
+    }
+
+    /** For `draw`: draws itself again every so many ticks, for what changes by itself. */
+    public void refresh(int ticks) {
+        this.every = ticks;
+    }
+
+    @Override
+    public void broadcastChanges() {
+        if (this.every > 0 && ++this.age % this.every == 0) {
+            this.box.clearContent();
+            this.buttons.clear();
+            this.draw.accept(this); // only what's different is sent
+        }
+        super.broadcastChanges();
     }
 
     public void closeButton(int slot) {

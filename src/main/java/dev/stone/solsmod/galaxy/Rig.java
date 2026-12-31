@@ -67,6 +67,10 @@ final class Rig {
     Vec3 velocity = Vec3.ZERO;
     /** The planet it's on, or -1: that's how it knows later that its planet was blown up while it wasn't loaded. */
     private int on = -1;
+    /** What its own kind of machine keeps (what's in it, how hot it is). Saved, and packed up with it. */
+    final CompoundTag more = new CompoundTag();
+    /** The nuclear missile this is, on its way down, or null. The missile saves it and makes it again itself. */
+    Missile missile;
     /** An invasion's own beacon or cracker, which the invasion saves and makes again itself. */
     Invasion invasion;
     private final List<Display> parts = new ArrayList<>();
@@ -159,6 +163,7 @@ final class Rig {
             rig.health = Math.clamp(state.getFloatOr("hp", type.health), 1.0F, type.health);
             rig.fuel = Math.clamp(state.getFloatOr("fuel", 100.0F), 0.0F, 100.0F);
             rig.ship = state.getStringOr("ship", rig.ship);
+            state.getCompound("more").ifPresent(rig.more::merge);
         }
         rig.store();
         RIGS.put(root.getUUID(), rig);
@@ -199,10 +204,11 @@ final class Rig {
         rig.fuel = Math.clamp(t.getFloatOr("fuel", 100.0F), 0.0F, 100.0F);
         rig.aim = root.getYRot();
         rig.ship = t.getStringOr("ship", rig.ship);
+        t.getCompound("more").ifPresent(rig.more::merge);
         Galaxy g = Galaxy.of(root.level());
         rig.on = t.getIntOr("on", -1);
         Planet on = g == null ? null : g.planet(rig.on);
-        if (g != null && (on != null && on.destroyed || g.shipStored(rig.ship) || RIGS.values().stream().anyMatch(r -> r.ship.equals(rig.ship)))) {
+        if (g != null && (on != null && on.destroyed || g.shipStored(rig.ship) || g.nuclear.spent(rig.ship) || RIGS.values().stream().anyMatch(r -> r.ship.equals(rig.ship)))) {
             // its planet was blown up while it wasn't loaded, or it's an old copy from before a crash
             List.copyOf(root.getPassengers()).forEach(e -> {
                 if (!(e instanceof ServerPlayer)) {
@@ -321,7 +327,24 @@ final class Rig {
         t.putFloat("hp", this.health);
         t.putFloat("fuel", this.fuel);
         t.putString("ship", this.ship);
+        if (!this.more.isEmpty()) {
+            t.put("more", this.more.copy());
+        }
         return t;
+    }
+
+    /** Something about it is different: it's saved within a second, not only every ten. */
+    void changed() {
+        this.stateChanged = true;
+    }
+
+    int age() {
+        return this.age;
+    }
+
+    /** What stays the same about it when it's packed up and placed again. */
+    String ship() {
+        return this.ship;
     }
 
     private void store() {
@@ -388,13 +411,13 @@ final class Rig {
         if (amount <= 0 || this.root.isRemoved()) {
             return;
         }
-        if (this.invasion != null && by != null && by.getUUID().equals(this.invasion.attacker)) {
+        if (by != null && (this.invasion != null && by.getUUID().equals(this.invasion.attacker) || this.missile != null && by.getUUID().equals(this.missile.attacker))) {
             return;
         }
         if (this.type == RigType.GENERATOR && this.unbreakable(by)) {
             return;
         }
-        if (by instanceof ServerPlayer p && this.invasion == null && !p.getUUID().equals(this.owner())) {
+        if (by instanceof ServerPlayer p && this.invasion == null && this.missile == null && !p.getUUID().equals(this.owner())) {
             if (!SubServers.pvpAllowed(p, this.root.level(), BlockPos.containing(this.position()))) {
                 return;
             }
@@ -437,11 +460,17 @@ final class Rig {
         Vec3 m = this.middle();
         ServerLevel level = this.level();
         Invasion of = this.invasion;
+        if (this.type == RigType.REACTOR && Reactor.destroyed(this)) {
+            return;
+        }
         this.remove();
         level.explode(null, m.x, m.y, m.z, 2.0F, Level.ExplosionInteraction.NONE);
         level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, true, true, m.x, m.y, m.z, 2, 1, 1, 1, 0);
         if (of != null) {
             of.beaconDestroyed();
+        }
+        if (this.missile != null) {
+            this.missile.shotDown();
         }
     }
 
@@ -452,7 +481,7 @@ final class Rig {
         if (hand != InteractionHand.MAIN_HAND) {
             return InteractionResult.FAIL;
         }
-        if (this.invasion != null) {
+        if (this.invasion != null || this.missile != null) {
             return InteractionResult.FAIL;
         }
         ItemStack held = p.getItemInHand(hand);
@@ -471,6 +500,18 @@ final class Rig {
         }
         if (this.type == RigType.REFINERY) {
             this.refine(p, held);
+            return InteractionResult.SUCCESS;
+        }
+        if (Machines.is(this.type)) {
+            Machines.use(this, p, held);
+            return InteractionResult.SUCCESS;
+        }
+        if (this.type == RigType.REACTOR) {
+            Reactor.use(this, p, held);
+            return InteractionResult.SUCCESS;
+        }
+        if (this.type == RigType.MISSILE && mine) {
+            MissileMenu.open(p, this);
             return InteractionResult.SUCCESS;
         }
         if (!this.type.vehicle()) {
@@ -500,6 +541,8 @@ final class Rig {
             Galaxy.say(p, this.type.vehicle() ? "Only its owner can pack it up. Get in and fly it, then it's yours." : "Only the planet's owner can pick this up", ChatFormatting.RED);
         } else if (!this.players().isEmpty()) {
             Galaxy.say(p, "Someone's still in it", ChatFormatting.RED);
+        } else if (this.type == RigType.REACTOR && Reactor.heat(this) > 0) {
+            Galaxy.say(p, "It's too hot to pick up. Give it a water bucket, or right-click it to stop it, and wait until it has cooled down", ChatFormatting.RED);
         } else {
             CompoundTag state = this.state();
             this.remove();
@@ -602,6 +645,17 @@ final class Rig {
         if (this.box == null || this.box.isRemoved() || this.parts.stream().anyMatch(Entity::isRemoved) || this.seats.stream().anyMatch(Entity::isRemoved)) {
             this.build();
         }
+        this.work();
+        if (Reactor.powers(this)) {
+            this.age++; // twice as fast
+            this.work();
+        }
+        if (this.stateChanged && this.level().getGameTime() % 20 == 0 || this.level().getGameTime() % 200 == this.root.getId() % 200) {
+            this.store();
+        }
+    }
+
+    private void work() {
         if (this.type.vehicle()) {
             this.drive();
         } else if (this.type == RigType.DRILL || this.type == RigType.QUANTUM_DRILL) {
@@ -612,9 +666,10 @@ final class Rig {
             this.glow();
         } else if (this.type == RigType.TURRET) {
             this.defend();
-        }
-        if (this.stateChanged && this.age % 20 == 0 || this.age % 200 == 0) {
-            this.store();
+        } else if (Machines.is(this.type)) {
+            Machines.work(this);
+        } else if (this.type == RigType.REACTOR) {
+            Reactor.work(this);
         }
     }
 
@@ -812,6 +867,10 @@ final class Rig {
             List<ItemStack> drops = net.minecraft.world.level.block.Block.getDrops(state, level, ore, null, null, new ItemStack(Items.DIAMOND_PICKAXE));
             level.setBlockAndUpdate(ore, ore.getY() < base.getY() - 6 ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.AIR.defaultBlockState());
             drops.forEach(s -> this.output(level, base, s));
+            Galaxy g = Galaxy.of(level);
+            if (g != null && Machines.uranium(level, state, g.civ(this.owner()))) {
+                this.output(level, base, Gear.URANIUM.stack());
+            }
             level.playSound(null, base, SoundEvents.GRINDSTONE_USE, SoundSource.BLOCKS, 0.6F, 0.6F);
             return;
         }
@@ -819,7 +878,7 @@ final class Rig {
 
     private static final Set<net.minecraft.world.level.block.Block> ORES = new HashSet<>();
 
-    private static boolean isOre(BlockState s) {
+    static boolean isOre(BlockState s) {
         if (ORES.isEmpty()) {
             net.minecraft.core.registries.BuiltInRegistries.BLOCK.forEach(b -> {
                 if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).getPath().endsWith("_ore")) {
@@ -831,12 +890,18 @@ final class Rig {
         return ORES.contains(s.getBlock());
     }
 
-    /** Into the closest chest (or anything that holds items) within 2 blocks of the machine, else on the ground on top of it. */
-    private void output(ServerLevel level, BlockPos base, ItemStack s) {
+    /** Every spot within 2 blocks of the machine, the closest first: its chests are there. */
+    List<BlockPos> around() {
+        BlockPos base = BlockPos.containing(this.position());
         List<BlockPos> near = new ArrayList<>();
         BlockPos.betweenClosed(base.offset(-2, -1, -2), base.offset(2, 2, 2)).forEach(pos -> near.add(pos.immutable()));
         near.sort(java.util.Comparator.comparingDouble(pos -> pos.distSqr(base)));
-        for (BlockPos pos : near) {
+        return near;
+    }
+
+    /** Into the closest chest (or anything that holds items) within 2 blocks of the machine, else on the ground on top of it. */
+    void output(ServerLevel level, BlockPos base, ItemStack s) {
+        for (BlockPos pos : this.around()) {
             Container c = s.isEmpty() || !level.getBlockState(pos).hasBlockEntity() ? null : HopperBlockEntity.getContainerAt(level, pos);
             if (c != null) {
                 s = HopperBlockEntity.addItem(null, c, s, Direction.UP);
@@ -908,6 +973,8 @@ final class Rig {
     }
 
     private static final double TURRET_RANGE = 28;
+    /** How far up it reaches a falling missile. */
+    private static final double TURRET_SKY = 70;
 
     /** Shoots the closest enemy it can see. */
     private void defend() {
@@ -917,6 +984,11 @@ final class Rig {
         ServerLevel level = this.level();
         Galaxy g = Galaxy.of(level);
         Vec3 eye = this.position().add(0, 1.45, 0);
+        Rig falling = g.nuclear.falling(g.planetAt(this.position()), eye, TURRET_SKY);
+        if (falling != null && Arms.clear(level, eye, falling.middle(), this.root)) {
+            this.shootAt(g, level, eye, falling.middle(), TURRET_SKY + 4);
+            return;
+        }
         LivingEntity target = null;
         double best = TURRET_RANGE * TURRET_RANGE;
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, AABB.ofSize(eye, TURRET_RANGE * 2, TURRET_RANGE * 2, TURRET_RANGE * 2))) {
@@ -929,11 +1001,15 @@ final class Rig {
         if (target == null) {
             return;
         }
-        Vec3 dir = target.getBoundingBox().getCenter().subtract(eye).normalize();
+        this.shootAt(g, level, eye, target.getBoundingBox().getCenter(), TURRET_RANGE + 4);
+    }
+
+    private void shootAt(Galaxy g, ServerLevel level, Vec3 eye, Vec3 at, double range) {
+        Vec3 dir = at.subtract(eye).normalize();
         this.aim = (float) Math.toDegrees(Math.atan2(-dir.x, dir.z));
         this.follow();
         ServerPlayer owner = g.online(this.owner());
-        Arms.shoot(level, owner != null ? owner : this.root, this, eye, eye.add(dir.scale(1.2)), dir, TURRET_RANGE + 4, 4, Arms.YELLOW);
+        Arms.shoot(level, owner != null ? owner : this.root, this, eye, eye.add(dir.scale(1.2)), dir, range, 4, Arms.YELLOW);
         level.playSound(null, eye.x, eye.y, eye.z, SoundEvents.FIREWORK_ROCKET_BLAST, SoundSource.BLOCKS, 1.0F, 1.4F);
     }
 

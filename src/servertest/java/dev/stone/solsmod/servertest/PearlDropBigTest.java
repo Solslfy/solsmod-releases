@@ -379,8 +379,14 @@ final class PearlDropBigTest {
                 t.waitFor("the NPCs to unload", () -> b.npcs().isEmpty());
                 t.command("npc-kill");
                 t.command("forceload add " + area);
-                t.waitFor("the chunks", () -> b.level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(far)));
-                sleep(2000);
+                t.waitFor("all of the chunks", () -> net.minecraft.world.level.ChunkPos.rangeClosed(net.minecraft.world.level.ChunkPos.containing(far.offset(-24, 0, -24)), net.minecraft.world.level.ChunkPos.containing(far.offset(24, 0, 24)))
+                    .allMatch(c -> b.level.areEntitiesLoaded(c.pack())));
+                // they leave a few per tick, as many as there's time for: on a busy machine that takes a while
+                long since = System.currentTimeMillis();
+                int first = t.fromServer(() -> b.npcs().size());
+                t.waitFor("the NPCs that npc-kill removed to go once they load", () -> b.npcs().isEmpty());
+                System.out.println("SOLSTEST " + first + " NPCs still had to go, that took " + (System.currentTimeMillis() - since) + " ms");
+                sleep(1000);
                 int left = t.fromServer(() -> b.npcs().size());
                 check(left == 0, left + " NPCs came back after npc-kill");
             } finally {
