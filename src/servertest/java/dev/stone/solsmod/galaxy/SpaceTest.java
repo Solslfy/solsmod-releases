@@ -1162,6 +1162,7 @@ public final class SpaceTest {
         this.in(this.a);
         Civ c = this.t.fromServer(() -> this.civ(this.a));
         People people = this.alien().aliens;
+        this.t.command("difficulty easy"); // nobody fights on Peaceful
         try {
             this.t.onServer(() -> {
                 c.empire = new Empire("Red Sun", net.minecraft.world.item.DyeColor.RED);
@@ -1195,6 +1196,7 @@ public final class SpaceTest {
                 c.standings.clear();
                 this.p(this.a).setInvulnerable(false);
             });
+            this.t.command("difficulty peaceful");
         }
     }
 
