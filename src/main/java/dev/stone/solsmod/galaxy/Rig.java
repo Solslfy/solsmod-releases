@@ -197,6 +197,7 @@ final class Rig {
             rig.ship = state.getStringOr("ship", rig.ship);
             rig.trips = state.getIntOr("trips", 0);
             rig.more = state.getCompoundOrEmpty("more").copy();
+            SpaceProgram.wakes(rig.more);
         }
         if (type == RigType.CITADEL) {
             rig.fuel = 0; // how far it's up, in percent
@@ -239,6 +240,7 @@ final class Rig {
         rig.ship = t.getStringOr("ship", root.getUUID().toString());
         rig.trips = t.getIntOr("trips", 0);
         rig.more = t.getCompoundOrEmpty("more").copy();
+        SpaceProgram.wakes(rig.more);
         Galaxy g = Galaxy.around(root.level());
         rig.on = t.getIntOr("on", -1);
         Planet on = g == null ? null : g.planet(rig.on);
@@ -247,8 +249,8 @@ final class Rig {
             twin.remove(); // that one is from before it went to another world
             twin = null;
         }
-        if (g != null && (on != null && on.destroyed || g.shipStored(rig.ship) || g.outdated(rig.ship, rig.trips) || g.nuclear.spent(rig.ship) || twin != null)) {
-            // its planet was blown up while it wasn't loaded, or it's an old copy from before a crash
+        if (g != null && (on != null && on.destroyed || g.shipStored(rig.ship) || g.outdated(rig.ship, rig.trips) || g.nuclear.spent(rig.ship) || twin != null || rig.ownerStartedOver(g, t.getIntOr("lives", 0)))) {
+            // its planet was blown up or its owner started over while it wasn't loaded, or it's an old copy from before a crash
             List.copyOf(root.getPassengers()).forEach(e -> {
                 if (!(e instanceof ServerPlayer)) {
                     e.discard();
@@ -414,6 +416,17 @@ final class Rig {
         return this.root.position().add(-Math.sin(yaw) * s[2] - Math.cos(yaw) * s[0], s[1], Math.cos(yaw) * s[2] - Math.sin(yaw) * s[0]);
     }
 
+    /** How often its owner has started over. */
+    private int lives(Galaxy g) {
+        Civ c = g == null || this.owner == null ? null : g.civ(this.owner);
+        return c == null ? 0 : c.lives;
+    }
+
+    /** Was this one left in space by someone who gave up everything since? On a planet it stays, like all they have on their other planets. */
+    private boolean ownerStartedOver(Galaxy g, int lives) {
+        return this.type.vehicle() && this.level() == g.space.level() && this.lives(g) > lives;
+    }
+
     /** Its health and fuel, to pack it up with. */
     CompoundTag state() {
         CompoundTag t = new CompoundTag();
@@ -466,6 +479,7 @@ final class Rig {
         t.putInt("on", this.on);
         if (this.owner != null) {
             t.putString("owner", this.owner.toString());
+            t.putInt("lives", this.lives(Galaxy.around(this.root.level())));
         }
         this.root.setComponent(DataComponents.CUSTOM_DATA, CustomData.of(t));
         this.stateChanged = false;
@@ -532,6 +546,7 @@ final class Rig {
         this.aim = yaw;
         this.velocity = speed;
         this.trips++;
+        SpaceProgram.noJump(this.more); // where it's going now, or was already going
         this.kept = false;
         this.hold = crew.isEmpty() ? 0 : HOLD;
         this.store();
@@ -934,10 +949,13 @@ final class Rig {
         }
         Galaxy g = Galaxy.of(this.root.level());
         if (g != null && this.hold == 0 && this.type.flies && !g.inSky(this.middle())) {
-            if (pilot != null) {
-                g.space.launch(this);
-            } else {
+            if (pilot == null) {
+                this.nextPilot(); // (they left just now, and someone else is still in it)
+            }
+            if (this.players().isEmpty()) {
                 g.hangar.take(this); // nobody in it, and out here nobody would ever find it
+            } else {
+                g.space.launch(this);
             }
             return;
         }

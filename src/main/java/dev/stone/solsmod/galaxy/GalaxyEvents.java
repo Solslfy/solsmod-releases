@@ -208,7 +208,7 @@ public final class GalaxyEvents {
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             Galaxy g = Galaxy.of(level);
             if (player instanceof ServerPlayer p && Orbital.keepsOut(p, level, hit.getBlockPos()) && !p.isSpectator() && !parksShip(p, hand)
-                && (!p.getItemInHand(hand).isEmpty() || level.getBlockEntity(hit.getBlockPos()) instanceof net.minecraft.world.Container)) {
+                && (!p.getItemInHand(hand).isEmpty() || !Orbital.forGuests(level.getBlockState(hit.getBlockPos())))) {
                 if (hand == InteractionHand.MAIN_HAND || !p.getItemInHand(hand).isEmpty()) {
                     tell(p, Orbital.KEEPS_OUT);
                 }
@@ -338,6 +338,11 @@ public final class GalaxyEvents {
     /** A guest on a shielded planet leaves its ships, machines, item frames and animals alone, too. Their own ship still works. */
     private static boolean guestTouches(net.minecraft.world.entity.player.Player player, net.minecraft.world.entity.Entity entity, Rig rig) {
         Galaxy g = Galaxy.of(player.level());
+        if (g == null && rig == null && player instanceof ServerPlayer p && !p.isSpectator() && Orbital.keepsOut(p, p.level(), entity.blockPosition())
+            && !(entity instanceof net.minecraft.world.entity.player.Player) && !(entity instanceof net.minecraft.world.entity.monster.Enemy)) {
+            tell(p, "Only its owner and their friends can touch this"); // (ships are for whoever gets in, there too)
+            return true;
+        }
         if (g == null || !(player instanceof ServerPlayer p) || p.isSpectator() || !g.keepsOut(p, entity.blockPosition())
             || rig != null && (rig.type.vehicle() && p.getUUID().equals(rig.owner()) || Rig.under(p) == rig)) {
             return false;

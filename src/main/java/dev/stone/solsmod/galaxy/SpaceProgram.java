@@ -63,6 +63,20 @@ final class SpaceProgram {
         rig.changed();
     }
 
+    /** It's in the world again, after its pilot left, a restart or being packed up: standing still is no reason to give up a flight, and no jump goes on. */
+    static void wakes(CompoundTag more) {
+        if (more.getIntOr("stage", STANDS) == CLIMBS) {
+            more.remove("time");
+        }
+        noJump(more);
+    }
+
+    /** Whatever the Warp Drive was charging for is off. */
+    static void noJump(CompoundTag more) {
+        more.remove("warping");
+        more.remove("warp_to");
+    }
+
     /** Is only its capsule left? */
     static boolean capsule(Rig rig) {
         return rig.type == RigType.EXPLORER && rig.more.getBooleanOr("dropped", false);
@@ -405,7 +419,7 @@ final class SpaceProgram {
         Planet to = g.planet(rig.more.getIntOr("warp_to", -1));
         ServerPlayer pilot = rig.pilot();
         if (pilot == null || to == null || to.destroyed) {
-            rig.more.remove("warping");
+            noJump(rig.more);
             return true;
         }
         Vec3 at = rig.middle();
@@ -418,7 +432,11 @@ final class SpaceProgram {
             rig.level().sendParticles(ParticleTypes.PORTAL, true, false, at.x, at.y, at.z, 12, rig.type.half, 1, rig.type.half, 1.0);
             return true;
         }
-        rig.more.remove("warping");
+        noJump(rig.more);
+        if (rig.fuel < WARP_FUEL && !pilot.isCreative()) {
+            say(pilot, "A jump needs " + WARP_FUEL + "% fuel"); // (it flew on while it charged)
+            return true;
+        }
         rig.more.putInt("rest", REST);
         if (!pilot.isCreative()) {
             rig.fuel = Math.max(0, rig.fuel - WARP_FUEL);
