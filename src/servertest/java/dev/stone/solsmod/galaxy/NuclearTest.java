@@ -162,7 +162,12 @@ public final class NuclearTest {
         Gear gear = Gear.of(s);
         this.hold(c, s);
         c.useOn(on, false);
-        this.t.waitFor(c.name + " to place a " + gear.title, () -> this.rig(RigType.of(gear)) != null);
+        try {
+            this.t.waitFor(c.name + " to place a " + gear.title, () -> this.rig(RigType.of(gear)) != null);
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + ". They're at " + this.t.fromServer(() -> this.p(c).position()) + " (their game says " + c.position() + "), clicked " + on + " with "
+                + this.t.fromServer(() -> this.p(c).getMainHandItem()) + " and were told " + c.overlays().stream().skip(Math.max(0, c.overlays().size() - 3)).toList(), e);
+        }
         check(this.t.fromServer(() -> this.p(c).getInventory().getItem(c.slot()).isEmpty()), "placing a " + gear.title + " should use it up");
         sleep(300);
         return this.t.fromServer(() -> this.rig(RigType.of(gear)));
@@ -284,7 +289,10 @@ public final class NuclearTest {
         this.t.waitFor("the Nuclear Age", () -> this.civ(this.a).age == Age.NUCLEAR);
         check(this.count(this.a, s -> true) == 0, "the Nuclear Age cost the wrong things");
         for (Age age : List.of(Age.NUCLEAR, Age.SPACE, Age.GALACTIC, Age.INFINITY)) {
-            this.t.onServer(() -> this.civ(this.a).age = age);
+            this.t.onServer(() -> {
+                this.civ(this.a).age = age;
+                this.civ(this.a).program = true; // (they flew the first rocket, so they can build ships)
+            });
             this.a.clickMenu(GalaxyMenu.AGES + age.ordinal(), 1);
             sleep(200);
             for (Gear gear : age.gear()) {
