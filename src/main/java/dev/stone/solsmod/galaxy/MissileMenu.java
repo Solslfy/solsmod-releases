@@ -77,7 +77,7 @@ final class MissileMenu {
     }
 
     private void drawPlanets(ClickMenu menu) {
-        List<Planet> all = new ArrayList<>(this.galaxy.planets().stream().filter(p -> !p.destroyed && p.owner != null && !p.owner.equals(this.player.getUUID())).toList());
+        List<Planet> all = new ArrayList<>(this.galaxy.planets().stream().filter(p -> !p.destroyed && (p.alien() && this.galaxy.aliens.on || p.owner != null && !p.owner.equals(this.player.getUUID()))).toList());
         all.sort(Comparator.<Planet>comparingInt(p -> Missile.refuse(this.galaxy, this.player, p) == null ? 0 : 1).thenComparingDouble(p -> p.center().distanceToSqr(this.player.position())));
         int pages = Math.max(1, (all.size() + PER_PAGE - 1) / PER_PAGE);
         this.page = Math.clamp(this.page, 0, pages - 1);
@@ -85,7 +85,7 @@ final class MissileMenu {
             Planet p = all.get(this.page * PER_PAGE + i);
             String no = Missile.refuse(this.galaxy, this.player, p);
             Item look = PlanetType.block(p.type.ground).getBlock().asItem();
-            List<Component> lore = List.of(Gear.line("Owner: " + this.galaxy.ownerName(p), ChatFormatting.WHITE),
+            List<Component> lore = List.of(Gear.line(p.alien() ? "Home of the " + p.aliens.title : "Owner: " + this.galaxy.ownerName(p), ChatFormatting.WHITE),
                 Gear.line(Math.round(p.center().distanceTo(this.player.position())) + " blocks away", ChatFormatting.GRAY),
                 no == null ? Gear.line("Click to choose where on it", ChatFormatting.YELLOW) : Gear.line(no, ChatFormatting.RED));
             menu.button(i, icon(new ItemStack(no != null ? Items.STRUCTURE_VOID : look == Items.AIR ? Items.STONE : look), p.name, no == null ? ChatFormatting.RED : ChatFormatting.DARK_GRAY, lore, false), () -> {

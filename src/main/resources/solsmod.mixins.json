@@ -51,6 +51,7 @@
     "PortalDropMixin",
     "SubEndPortalMixin",
     "SubRespawnMixin",
+    "FighterRestMixin",
     "ShipSeatMixin",
     "PlayerListInvoker",
     "PolymerTabSyncMixin",

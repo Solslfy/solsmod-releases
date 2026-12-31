@@ -328,7 +328,7 @@ final class Collision {
     }
 
     private String full(Planet p) {
-        return p.name + (p.owner == null ? "" : " (" + this.galaxy.ownerName(p) + ")");
+        return p.name + (p.owner == null && !p.alien() ? "" : " (" + (p.alien() ? this.galaxy.whose(p) : this.galaxy.ownerName(p)) + ")");
     }
 
     static String place(double far) {
@@ -431,6 +431,8 @@ final class Collision {
         if (!e.over && !e.missed) {
             String no = this.cant(a) != null ? this.cant(a) : this.cant(b);
             if (e.push >= 1) {
+                this.thanked(a);
+                this.thanked(b);
                 ServerPlayer hero = this.galaxy.online(this.pusher);
                 Civ c = hero == null || Vanish.is(hero) ? null : this.galaxy.civ(this.pusher);
                 this.miss(e, clock, c == null ? "The thrusters pushed them apart" : c.name() + " pushed them apart in time");
@@ -457,6 +459,14 @@ final class Collision {
         if (clock >= e.hit + AFTER && e.leftA <= 0 && e.leftB <= 0 && this.falling.isEmpty()) {
             this.event = null;
             this.galaxy.changed();
+        }
+    }
+
+    /** Aliens who live on a planet that was saved like it better who did that. */
+    private void thanked(Planet p) {
+        Civ c = this.pusher == null ? null : this.galaxy.civ(this.pusher);
+        if (c != null && p.alien()) {
+            this.galaxy.aliens.change(c, p.aliens, 15, "You saved " + p.name);
         }
     }
 
@@ -668,7 +678,7 @@ final class Collision {
         int changed = 0;
         for (BlockPos pos : BlockPos.betweenClosed(at.offset(-r, -r, -r), at.offset(r, 14, r))) {
             BlockState is = level.getBlockState(pos);
-            if (is.hasBlockEntity()) {
+            if (is.hasBlockEntity() || p.ofVillage(pos)) {
                 return false;
             }
             BlockState was = shape.at(pos.getX() - p.x(), pos.getY(), pos.getZ() - p.z());
@@ -688,7 +698,7 @@ final class Collision {
     /** Ships, machines, pictures, armor stands and anything with a name or an owner. Only right once the chunks' entities are loaded. */
     private static boolean someonesThing(ServerLevel level, BlockPos at, int r) {
         return !level.getEntities((Entity) null, new AABB(at).inflate(r + 3, 14, r + 3), e -> !(e instanceof ServerPlayer) && (e.entityTags().contains(Rig.TAG)
-            || e instanceof net.minecraft.world.entity.decoration.HangingEntity || e instanceof net.minecraft.world.entity.decoration.ArmorStand || e.hasCustomName()
+            || e instanceof net.minecraft.world.entity.decoration.HangingEntity || e instanceof net.minecraft.world.entity.decoration.ArmorStand || e.hasCustomName() || Aliens.ours(e)
             || e instanceof net.minecraft.world.entity.TamableAnimal t && t.isTame())).isEmpty();
     }
 

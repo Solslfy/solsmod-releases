@@ -227,7 +227,7 @@ final class Arms {
         double best = from.distanceToSqr(end);
         Entity ride = by.getRootVehicle();
         for (Entity e : level.getEntities(by, new AABB(from, end).inflate(1.0), x -> x.isPickable() && x.isAlive() && !x.isSpectator() && !Vanish.is(x))) {
-            if (e.getRootVehicle() == ride || Invasion.friendly(by, e) || own != null && (Rig.of(e) == own || Rig.under(e) == own)) {
+            if (e.getRootVehicle() == ride || Invasion.friendly(by, e) || Fighter.friendly(by, e) || own != null && (Rig.of(e) == own || Rig.under(e) == own)) {
                 continue;
             }
             AABB box = e.getBoundingBox().inflate(0.12);
@@ -259,11 +259,15 @@ final class Arms {
     static void hurt(ServerLevel level, Entity by, Entity hit, float damage) {
         Rig rig = Rig.of(hit);
         if (rig != null) {
-            rig.hurt(damage, by);
+            rig.hurt(rig.invasion != null && Fighter.of(by) != null ? 1 : damage, by); // guards alone take a while for a beacon, so an attacker has time to beat them
             return;
         }
         hit.invulnerableTime = 0; // every bullet counts, not only the first of each half second
-        hit.hurtServer(level, source(level, by), damage);
+        DamageSource source = source(level, by);
+        if (source.getEntity() == null && Fighter.of(hit) != null) {
+            source = new DamageSource(source.typeHolder(), by); // a turret whose owner is away: soldiers look at who shoots them
+        }
+        hit.hurtServer(level, source, damage);
         hit.invulnerableTime = 0;
     }
 
@@ -411,6 +415,7 @@ final class Arms {
         Galaxy galaxy = Galaxy.of(level);
         if (galaxy != null && by instanceof ServerPlayer p) {
             galaxy.attacked(p, at);
+            galaxy.aliens.blewUp(p, at);
         }
         LivingEntity who = by instanceof LivingEntity l ? l : null;
         boolean was = exploding;

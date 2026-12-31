@@ -48,7 +48,7 @@ record BallLook(List<Box> full, List<Box> far) {
 
     private static BallLook planet(Planet p, String bubble) {
         List<String> colors = new ArrayList<>();
-        for (Land land : p.lands()) {
+        for (Land land : p.aliens != null ? p.aliens.lands(p.seed) : p.lands()) { // (six, also when some are the same)
             colors.add(color(land));
         }
         if (colors.isEmpty()) { // from when a planet was the same everywhere
@@ -152,6 +152,18 @@ record BallLook(List<Box> full, List<Box> far) {
             case SWAMP -> "mud";
             case CHERRIES -> "pink_concrete_powder";
             case SHROOMS -> "purple_terracotta";
+            case SPORE_VALE -> "warped_nylium";
+            case SPORE_PEAKS -> "cyan_terracotta";
+            case SPORE_WOODS -> "warped_wart_block";
+            case SPORE_MARSH -> "purple_terracotta";
+            case CRYSTAL_MEADOW -> "magenta_concrete_powder";
+            case CRYSTAL_PEAKS -> "calcite";
+            case CRYSTAL_GROVE -> "amethyst_block";
+            case CRYSTAL_FIELDS -> "pink_wool";
+            case EMBER_PLAIN -> "orange_terracotta";
+            case EMBER_PEAKS -> "blackstone";
+            case EMBER_WOODS -> "red_terracotta";
+            case EMBER_BADLANDS -> "red_sand";
         };
     }
 

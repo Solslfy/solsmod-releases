@@ -194,6 +194,7 @@ public final class TestClient {
     private volatile Component kicked;
     private volatile int menu;
     private volatile int menuState;
+    private volatile net.minecraft.world.item.trading.MerchantOffers offers;
     private final Map<Integer, ItemStack> menuItems = new java.util.concurrent.ConcurrentHashMap<>();
     private final List<Component> chat = new CopyOnWriteArrayList<>();
     private volatile Dialog dialog;
@@ -648,6 +649,16 @@ public final class TestClient {
             new Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
     }
 
+    /** What the open trade screen offers, as it was sent. */
+    public net.minecraft.world.item.trading.MerchantOffers offers() {
+        return this.offers;
+    }
+
+    /** Chooses an offer in the open trade screen: the game puts what it costs in place, and slot 2 has what it gives. */
+    public void chooseTrade(int offer) {
+        this.conn.send(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(offer));
+    }
+
     /** Does this player see this entity? */
     public synchronized boolean sees(int entity) {
         return this.entities.containsKey(entity);
@@ -859,7 +870,9 @@ public final class TestClient {
             });
             case ClientboundSoundPacket s -> this.sounds.add(new Vec3(s.getX(), s.getY(), s.getZ()));
             case ClientboundBlockEventPacket b -> this.opened.add(b.getPos().immutable());
+            case net.minecraft.network.protocol.game.ClientboundMerchantOffersPacket m when m.getContainerId() == this.menu -> this.offers = m.getOffers();
             case ClientboundOpenScreenPacket o -> {
+                this.offers = null;
                 this.menuItems.clear();
                 this.menu = o.getContainerId();
             }

@@ -230,7 +230,11 @@ final class SolarSystem {
         } else {
             this.enter(rig, to.center(), to.skyRadius(), this.at(to));
         }
-        this.arrive(rig, to.name, to.owner == null ? "Nobody's planet" : this.galaxy.ownerName(to) + "'s planet");
+        this.arrive(rig, to.name, upper(this.galaxy.whose(to)));
+    }
+
+    static String upper(String s) {
+        return s.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + s.substring(1);
     }
 
     /** From space to the station in the middle of the planets' world. */
@@ -408,7 +412,7 @@ final class SolarSystem {
             boolean course = c != null && c.course == planet.id;
             boolean shielded = !planet.destroyed && this.galaxy.shielded(planet);
             all.add(new SkyView.Thing(planet.id + (planet.destroyed ? "x" : shielded ? "s" : planet.generator != null ? "g" : ""), BallLook.of(planet, shielded), at.subtract(eye), this.radius(planet), at,
-                planet.destroyed ? "What's left of " + planet.name : planet.name + (this.collision.coming(planet) ? " (collides in " + this.collision.left() + ")" : ""), this.collision.coming(planet) ? ChatFormatting.RED : course ? ChatFormatting.YELLOW : mine ? ChatFormatting.GREEN : planet.destroyed ? ChatFormatting.DARK_GRAY : ChatFormatting.WHITE,
+                planet.destroyed ? "What's left of " + planet.name : planet.name + (this.collision.coming(planet) ? " (collides in " + this.collision.left() + ")" : ""), this.collision.coming(planet) ? ChatFormatting.RED : course ? ChatFormatting.YELLOW : mine ? ChatFormatting.GREEN : planet.destroyed ? ChatFormatting.DARK_GRAY : planet.alien() ? planet.aliens.color : ChatFormatting.WHITE,
                 (float) ((this.clock * (0.0008 + planet.id % 5 * 0.0002)) % (Math.PI * 2))));
         }
         double blocks = Math.min(this.galaxy.server.getPlayerList().getViewDistance(), p.requestedViewDistance()) * 16 - 24; // closer than that they see its real blocks

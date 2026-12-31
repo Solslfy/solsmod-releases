@@ -212,6 +212,13 @@ final class Nuclear {
         }
     }
 
+    /** Someone else has the planet now: the fallout is gone and no missile meant for the last owner hits it. A crater that's being dug is finished. */
+    void changedHands(int planet) {
+        List<Blast> digging = this.blasts.stream().filter(b -> b.planet == planet).toList();
+        this.forget(planet);
+        this.blasts.addAll(digging);
+    }
+
     /** The save file couldn't be read: nothing of it counts. */
     void clear() {
         this.zones.clear();
@@ -424,6 +431,7 @@ final class Nuclear {
             }
         }
         this.hit(level, at, crater, by);
+        this.galaxy.aliens.nuked(planet, at, crater * 1.3);
     }
 
     /** The shock wave. A roof over the head helps a lot, being further away helps more. */

@@ -88,6 +88,7 @@ public final class GalaxyEvents {
             Suit.tickAll(s);
             Arms.tickAll();
             SpaceProgram.tickAll();
+            Fighter.tickAll();
             Invasion.tickCalled();
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(s -> {
@@ -105,6 +106,9 @@ public final class GalaxyEvents {
             SpaceProgram.clear();
             Suit.clear();
             Invasion.clearAll();
+            Fighter.clearAll();
+            Aliens.clearAll();
+            Market.clearAll();
             CLICKED.clear();
             ARRIVING.clear();
         });
@@ -128,6 +132,24 @@ public final class GalaxyEvents {
             }
             return true;
         });
+        // aliens and soldiers: only who means it hurts them, and they leave nothing behind
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            Fighter f = Fighter.of(entity);
+            Aliens.Folk folk = f != null ? null : Aliens.folk(entity);
+            Galaxy g = folk == null ? null : Galaxy.of(entity.level());
+            return f != null ? f.mayHurt(source) : g == null || g.aliens.mayHurt(folk, source);
+        });
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            Fighter f = Fighter.of(entity);
+            Aliens.Folk folk = f != null ? null : Aliens.folk(entity);
+            Galaxy g = folk == null ? null : Galaxy.of(entity.level());
+            if (f != null) {
+                f.fell(Fighter.behind(source));
+            } else if (g != null) {
+                g.aliens.folkFell(folk, Fighter.behind(source));
+            }
+            return f == null && g == null;
+        });
         // whoever sits in something armored is safe until it's gone
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             Rig rig = entity.level().isClientSide() ? null : Rig.under(entity);
@@ -142,6 +164,17 @@ public final class GalaxyEvents {
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
             if (Invasion.isTrooper(entity) && source.getEntity() != null) {
                 Invasion.trooperHurt(entity, source.getEntity());
+            }
+            ServerPlayer by = Fighter.behind(source);
+            Galaxy g = by != null && by != entity ? Galaxy.of(entity.level()) : null;
+            if (g != null) {
+                if (entity instanceof ServerPlayer victim) {
+                    Fighter.fought(by, victim);
+                } else if (Fighter.of(entity) != null) {
+                    Fighter.of(entity).hurtBy(by);
+                } else if (Aliens.folk(entity) != null) {
+                    g.aliens.folkHurt(Aliens.folk(entity), by);
+                }
             }
         });
     }
@@ -167,6 +200,7 @@ public final class GalaxyEvents {
         PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, be) -> {
             Galaxy g = Galaxy.of(level);
             if (g != null && player instanceof ServerPlayer p) {
+                g.aliens.broke(p, pos, state);
                 Machines.dug(g, p, pos, state);
             }
         });
@@ -197,6 +231,9 @@ public final class GalaxyEvents {
             }
             if (level.getBlockEntity(hit.getBlockPos()) instanceof net.minecraft.world.Container) {
                 g.attacked(p, hit.getLocation()); // going through someone's chests
+                if (hand == InteractionHand.MAIN_HAND && !p.isSpectator() && !(p.isShiftKeyDown() && !p.getMainHandItem().isEmpty())) {
+                    g.aliens.opened(p, hit.getBlockPos());
+                }
             }
             return InteractionResult.PASS;
         });
@@ -242,6 +279,10 @@ public final class GalaxyEvents {
                     use(p, g, held, null);
                     return InteractionResult.SUCCESS;
                 }
+            }
+            Galaxy galaxy = rig == null ? Galaxy.of(level) : null;
+            if (galaxy != null && Aliens.ours(entity)) {
+                return hand == InteractionHand.MAIN_HAND && !again(p) && galaxy.aliens.use(p, entity, hand) ? InteractionResult.SUCCESS : InteractionResult.FAIL;
             }
             if (rig == null) {
                 return Gear.of(held) != null ? InteractionResult.FAIL : InteractionResult.PASS;
@@ -324,6 +365,12 @@ public final class GalaxyEvents {
 
     public static boolean staysAboard(ServerPlayer p) {
         return Rig.staysAboard(p);
+    }
+
+    /** Would this mob stop a player from sleeping, although it only looks after the place? */
+    public static boolean letsSleep(net.minecraft.world.entity.Entity e) {
+        Fighter f = Fighter.of(e);
+        return f != null && f.kind != Fighter.Kind.RAIDER;
     }
 
     /** True when this click was already handled (the same click again, as another packet). */
@@ -461,6 +508,10 @@ public final class GalaxyEvents {
             }
             if (type == RigType.GENERATOR && g.invasionOf(planet) != null) {
                 tell(p, "It takes calm to start up: stop the attack on this planet first");
+                return;
+            }
+            if (type == RigType.CITADEL && there >= 1) {
+                tell(p, "This planet already has a Citadel");
                 return;
             }
             if (type == RigType.REACTOR && there >= 1) {

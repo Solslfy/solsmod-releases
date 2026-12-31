@@ -299,7 +299,7 @@ final class SpaceProgram {
             Galaxy.say(p, "Look around: every ball is a planet, and they all go around the sun. This rocket only gets a little way from yours: fly back into it (W) and it comes down by parachute.", ChatFormatting.GREEN);
             Galaxy.say(p, "You can build ships that go anywhere now, and your own Orbital Station: /galaxy", ChatFormatting.YELLOW);
             if (!Vanish.is(p)) {
-                g.announce(c.name() + " made their first flight to space!", ChatFormatting.GOLD);
+                g.announce(g.actor(c) + " made their first flight to space!", ChatFormatting.GOLD);
             }
         }
     }
@@ -431,7 +431,7 @@ final class SpaceProgram {
         float yaw = (float) Math.toDegrees(Math.atan2(out.x, -out.z));
         rig.travel(rig.level(), there.subtract(0, rig.height() / 2, 0), out.scale(-0.1), yaw, 0);
         for (ServerPlayer p : rig.players()) {
-            Galaxy.title(p, to.name, to.owner == null ? "Nobody's planet" : g.ownerName(to) + "'s planet", ChatFormatting.LIGHT_PURPLE);
+            Galaxy.title(p, to.name, SolarSystem.upper(g.whose(to)), ChatFormatting.LIGHT_PURPLE);
             p.level().playSound(null, there.x, there.y, there.z, SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 1.0F, 0.6F);
         }
         return false;

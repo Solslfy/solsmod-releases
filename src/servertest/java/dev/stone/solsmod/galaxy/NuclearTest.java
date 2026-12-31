@@ -122,8 +122,12 @@ public final class NuclearTest {
                 this.home(c).generator = null;
                 p.setHealth(20);
             });
-            this.t.waitFor("the chunks around " + c.name, () -> this.p(c).level().isPositionEntityTicking(this.p(c).blockPosition()));
+            this.t.waitFor("the chunks around " + c.name, () -> this.p(c).level().isPositionEntityTicking(this.p(c).blockPosition())
+                && net.minecraft.world.level.ChunkPos.rangeClosed(this.p(c).chunkPosition(), 1).allMatch(x -> this.p(c).level().areEntitiesLoaded(x.pack())));
         }
+        sleep(200);
+        // machines of an earlier test that were saved when everyone left, and only came back with their chunks just now
+        this.t.onServer(() -> Rig.all().stream().filter(r -> r.root.level() == this.g.level()).forEach(Rig::remove));
         this.t.command("execute in solsmod:sub_" + NAME + " run kill @e[type=item]");
         sleep(600);
     }
@@ -357,8 +361,15 @@ public final class NuclearTest {
             BlockPos.betweenClosed(at.offset(1, -4, -2), at.offset(4, -3, 2)).forEach(pos -> level.setBlockAndUpdate(pos, Blocks.DEEPSLATE_REDSTONE_ORE.defaultBlockState()));
         });
         Container chest = this.chest(at.offset(3, 0, 0));
-        this.place(this.a, Gear.QUANTUM_DRILL.stack(), at.offset(2, -1, 0));
-        this.t.waitFor("a drill to find uranium", () -> this.in(chest, is(Gear.URANIUM)) > 0);
+        Rig drill = this.place(this.a, Gear.QUANTUM_DRILL.stack(), at.offset(2, -1, 0));
+        int age = this.t.fromServer(drill::age);
+        try {
+            this.t.waitFor("a drill to find uranium", () -> this.in(chest, is(Gear.URANIUM)) > 0);
+        } catch (AssertionError e) { // it happened once and never again: this says why, if it does
+            throw new AssertionError(e.getMessage() + this.t.fromServer(() -> ": the drill at " + drill.position() + " (gone: " + drill.root.isRemoved() + ") worked for " + (drill.age() - age) + " ticks for "
+                + drill.owner() + " in the " + this.g.civ(drill.owner()).age + ", " + BlockPos.betweenClosedStream(at.offset(1, -4, -2), at.offset(4, -3, 2)).filter(pos -> Rig.isOre(level.getBlockState(pos))).count()
+                + " of 40 ores left, " + this.p(this.a).getUUID() + " is at " + this.p(this.a).position() + " in " + this.p(this.a).level().dimension().identifier() + ", planet around " + at));
+        }
         // it stacks, and does nothing when it's clicked
         this.hold(this.a, Gear.URANIUM.stack().copyWithCount(3));
         this.a.useOn(at.offset(-2, -1, 0), true);

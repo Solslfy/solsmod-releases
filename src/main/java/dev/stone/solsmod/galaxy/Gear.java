@@ -107,7 +107,9 @@ enum Gear {
     POWER_ARMOR("Titan Power Armor", Age.INFINITY, Items.NETHERITE_CHESTPLATE, 1, "Stronger than netherite, with 10 more hearts and the most|strength and speed. Runs on Fusion Cores. 4 modules",
         new Cost("iron_ingot", 128), new Cost("gold_ingot", 32), new Cost("diamond", 24), new Cost("netherite_scrap", 8), Cost.part("fusion_core", 4)),
     FORGE("Matter Forge", Age.INFINITY, Items.ENCHANTING_TABLE, 1, "Place it: makes a random ore every 5 seconds, forever,|and puts it in the chest next to it",
-        new Cost("iron_ingot", 128), new Cost("redstone", 128), new Cost("quartz", 64), new Cost("diamond", 16), new Cost("netherite_scrap", 4), Cost.part("fusion_core", 4));
+        new Cost("iron_ingot", 128), new Cost("redstone", 128), new Cost("quartz", 64), new Cost("diamond", 16), new Cost("netherite_scrap", 4), Cost.part("fusion_core", 4)),
+    CITADEL("Citadel", Age.EMPIRE, Items.CHISELED_POLISHED_BLACKSTONE, 1, "Place it: it takes a minute to go up. Aliens you rule stay|calm, tribute grows and you lead 6 more soldiers. 1 per planet",
+        new Cost("iron_ingot", 192), new Cost("gold_ingot", 32), new Cost("quartz", 64), new Cost("diamond", 8), new Cost("emerald", 8));
 
     private static final String KEY = "solsmod_galaxy";
     final String title;

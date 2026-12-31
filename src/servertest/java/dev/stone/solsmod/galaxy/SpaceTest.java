@@ -37,6 +37,9 @@ public final class SpaceTest {
         tests.put("space: better engines", t -> new SpaceTest(t).engines());
         tests.put("space: a station of your own", t -> new SpaceTest(t).station());
         tests.put("space: nuclear things stay on their planet", t -> new SpaceTest(t).fallout());
+        tests.put("space: to an alien planet and back", t -> new SpaceTest(t).alienPlanet());
+        tests.put("space: raiders and soldiers stay behind", t -> new SpaceTest(t).leftBehind());
+        tests.put("space: an alien planet in a collision", t -> new SpaceTest(t).alienCollision());
         tests.put("space: the map", t -> new SpaceTest(t).map());
         tests.put("space: two planets collide", t -> new SpaceTest(t).collide());
         tests.put("space: a thruster pushes a planet away", t -> new SpaceTest(t).thruster());
@@ -1119,6 +1122,127 @@ public final class SpaceTest {
         this.t.onServer(() -> {
             this.p(this.a).closeContainer();
             this.g.nuclear.forget(this.home(this.a).id);
+        });
+    }
+
+    private Planet alien() {
+        this.t.waitFor("an alien planet", () -> this.g.planets().stream().anyMatch(Planet::alien));
+        return this.t.fromServer(() -> this.g.planets().stream().filter(Planet::alien).findFirst().orElseThrow());
+    }
+
+    /** Theirs move around the sun like all others, and whoever flies into one is over their village. */
+    private void alienPlanet() {
+        this.in(this.a);
+        Planet to = this.alien();
+        check(this.t.fromServer(() -> this.g.planets().stream().map(p -> p.orbit).distinct().count() == this.g.planets().size() && to.orbit >= 0), "an alien planet has no orbit of its own");
+        Rig ship = this.ship(RigType.FIGHTER, this.a);
+        this.launch(ship, this.a);
+        this.fly(ship, this.t.fromServer(() -> {
+            Vec3 at = this.g.space.at(to);
+            return at.add(at.subtract(Orbit.SUN).multiply(1, 0, 1).normalize().scale(this.g.space.radius(to) + 30));
+        }));
+        sleep(1500);
+        this.looksRight(this.a, to.id + "", null, this.g.space.radius(to));
+        this.flyTo(ship, this.a, () -> this.g.space.at(to), () -> ship.level() == this.g.level());
+        check(this.t.fromServer(() -> this.g.on(ship.root) == to && Rig.under(this.p(this.a)) == ship), "that's not their planet");
+        this.t.waitFor("SpaceA to read whose planet it is", () -> this.a.overlays().stream().anyMatch(x -> x.contains("home of the " + to.aliens.title)));
+        this.t.onServer(() -> {
+            this.p(this.a).stopRiding();
+            Vec3 ground = this.g.standOn(to);
+            this.p(this.a).teleportTo(ground.x, ground.y, ground.z);
+        });
+        this.t.waitFor("someone who lives there", () -> this.g.level().getEntitiesOfClass(net.minecraft.world.entity.npc.villager.Villager.class, new net.minecraft.world.phys.AABB(to.spawn()).inflate(40)).stream().anyMatch(Aliens::ours));
+        this.t.onServer(() -> this.p(this.a).startRiding(ship.root, true, false));
+        this.launch(ship, this.a);
+        check(this.t.fromServer(() -> this.g.space.near(ship.position(), 40)) == to, "space is somewhere else than next to their planet");
+    }
+
+    /** Neither has a way to follow a ship: a raid is over, and soldiers wait until their leader is back. */
+    private void leftBehind() {
+        this.in(this.a);
+        Civ c = this.t.fromServer(() -> this.civ(this.a));
+        People people = this.alien().aliens;
+        try {
+            this.t.onServer(() -> {
+                c.empire = new Empire("Red Sun", net.minecraft.world.item.DyeColor.RED);
+                c.empire.soldiers = 3;
+                this.p(this.a).setInvulnerable(true);
+            });
+            this.t.waitFor("the soldiers", () -> this.g.empires.soldiers(c.id).size() == 3);
+            check(this.t.fromServer(() -> {
+                this.g.aliens.raidsOn = true;
+                this.g.aliens.standing(c, people).points = -100;
+                return this.g.aliens.raid(this.p(this.a), c, people);
+            }), "no raid came");
+            this.t.waitFor("a raider", () -> !this.g.aliens.raids.isEmpty() && !this.g.aliens.raiders(this.g.aliens.raids.iterator().next()).isEmpty());
+            Rig ship = this.ship(RigType.FIGHTER, this.a);
+            this.launch(ship, this.a);
+            this.t.waitFor("the raid to be over", () -> this.g.aliens.raids.isEmpty() && this.a.wasTold("raiders are gone again"));
+            this.t.waitFor("the soldiers to go", () -> this.g.empires.soldiers(c.id).isEmpty());
+            check(this.t.fromServer(() -> c.empire.soldiers) == 3, "soldiers were lost on the way to space");
+            // the same spot as their house, but out in space: still nobody comes
+            sleep(3000);
+            check(this.t.fromServer(() -> this.g.empires.soldiers(c.id).isEmpty() && this.g.aliens.raids.isEmpty()), "someone came while SpaceA was in space");
+            this.t.onServer(() -> {
+                this.p(this.a).stopRiding();
+                ship.remove();
+                this.g.toHome(this.p(this.a), c);
+            });
+            this.t.waitFor("the soldiers to be back with their leader", () -> this.g.empires.soldiers(c.id).size() == 3);
+        } finally {
+            this.t.onServer(() -> {
+                c.empire = null;
+                c.standings.clear();
+                this.p(this.a).setInvulnerable(false);
+            });
+        }
+    }
+
+    /** No meteor ever lands on their village, and they know who saved their planet. */
+    private void alienCollision() {
+        this.in(this.a);
+        Planet pa = this.home(this.a);
+        Planet to = this.alien();
+        this.t.onServer(() -> {
+            int free = 0;
+            for (int i = 0; i < 360; i += 9) {
+                int out = 44 + i % 5 * 5;
+                int x = to.x() + (int) (Math.cos(Math.toRadians(i)) * out);
+                int z = to.z() + (int) (Math.sin(Math.toRadians(i)) * out);
+                BlockPos at = new BlockPos(x, to.shape().top(x - to.x(), z - to.z()), z);
+                if (this.g.space.collision.wild(to, at, 3)) {
+                    free++;
+                    for (BlockPos pos : BlockPos.betweenClosed(at.offset(-4, -4, -4), at.offset(4, 14, 4))) {
+                        check(!to.ofVillage(pos), "a meteor may land on the village, at " + at);
+                    }
+                }
+            }
+            check(free > 0, "no meteor could ever land on an alien planet");
+            for (BlockPos pos : BlockPos.betweenClosed(to.spawn().offset(-60, -5, -60), to.spawn().offset(60, 5, 60))) {
+                if (to.ofVillage(pos) && (pos.getX() + pos.getZ()) % 7 == 0) {
+                    check(!this.g.space.collision.wild(to, pos.immutable(), 3), "a meteor may land on the village's " + pos);
+                }
+            }
+        });
+        Civ c = this.t.fromServer(() -> this.civ(this.a));
+        BlockPos at = this.field(this.a);
+        this.hold(this.a, Gear.THRUSTER.stack());
+        this.a.useOn(at.offset(2, -1, 0), false);
+        this.t.waitFor("the thruster", () -> this.one(RigType.THRUSTER) != null);
+        int before = this.t.fromServer(() -> {
+            this.stopCollision();
+            String no = this.g.space.collision.start(pa, to, 2400);
+            check(no == null, "couldn't start: " + no);
+            return this.g.aliens.standing(c, to.aliens).points;
+        });
+        this.t.waitFor("everyone to hear whose planet it is", () -> this.a.wasTold("home of the " + to.aliens.title));
+        this.hold(this.a, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COAL_BLOCK, 20));
+        this.a.useOn(this.boxOf(this.one(RigType.THRUSTER)), false);
+        this.t.waitFor("both to be safe", () -> this.a.wasTold("won't collide"));
+        check(this.t.fromServer(() -> this.g.aliens.standing(c, to.aliens).points) == before + 15, "they don't care that their planet was saved");
+        this.t.onServer(() -> {
+            this.stopCollision();
+            c.standings.clear();
         });
     }
 
