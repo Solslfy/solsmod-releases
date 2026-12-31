@@ -3,6 +3,7 @@ package dev.stone.solsmod.pictures;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
+import java.util.List;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
@@ -25,11 +26,17 @@ public class ClientPictures implements FabricClientGameTest {
         ctx.runOnClient(c -> c.player.connection.sendCommand("gamemode spectator"));
         ctx.waitTicks(100); // the resource pack loads, the server tells its things in chat
         ctx.runOnClient(c -> c.gui.hud.getChat().clearMessages(true));
-        for (int i = 0; i < SceneServer.SETS.size(); i++) {
-            int z = i * SceneServer.APART;
-            look(ctx, name + "-" + i + "-front", 5.5, -56.5, z + 7.5, 180, 32);
-            look(ctx, name + "-" + i + "-corner", 13.5, -56.5, z + 6, 122, 30);
-            look(ctx, name + "-" + i + "-back", 5.5, -56.5, z - 8, 0, 25);
+        ctx.runOnClient(c -> c.player.connection.sendCommand("scene front")); // into the galaxy
+        ctx.waitTicks(200);
+        ctx.runOnClient(c -> c.player.connection.sendCommand("gamemode spectator"));
+        ctx.waitTicks(10);
+        for (String n : List.of("front", "side", "back", "far", "charging", "beam", "hangar", "corridor", "engineering", "hold", "weapon", "defense", "quarters", "bridge", "helm", "window",
+            "wreck0", "wreck1", "wreck2", "inside0", "inside1", "inside2")) {
+            ctx.runOnClient(c -> c.player.connection.sendCommand("scene " + n));
+            ctx.waitTicks(n.equals("front") || n.equals("hangar") ? 160 : n.equals("beam") ? 35 : 60);
+            ctx.runOnClient(c -> c.gui.hud.getChat().clearMessages(true));
+            ctx.waitTicks(2);
+            ctx.takeScreenshot(TestScreenshotOptions.of(name + "-" + n).disableCounterPrefix().withSize(1280, 720));
         }
         ctx.runOnClient(c -> c.disconnectFromWorld(net.minecraft.network.chat.Component.empty()));
         ctx.waitFor(c -> c.level == null);

@@ -32,13 +32,13 @@ public class SceneServer implements DedicatedServerModInitializer {
 
     @Override
     public void onInitializeServer() {
+        dev.stone.solsmod.galaxy.CrackerScene.register();
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(s -> dev.stone.solsmod.galaxy.CrackerScene.tick());
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             command(server, "time set 5000");
             command(server, "gamerule minecraft:advance_time false");
             command(server, "gamerule minecraft:spawn_mobs false");
-            for (int i = 0; i < SETS.size(); i++) {
-                build(server.overworld(), SETS.get(i), i * APART);
-            }
+            dev.stone.solsmod.galaxy.CrackerScene.start(server);
             SolsMod.LOGGER.info("PICTURES ready");
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() ->
