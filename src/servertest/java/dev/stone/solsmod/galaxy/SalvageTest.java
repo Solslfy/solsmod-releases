@@ -31,6 +31,7 @@ public final class SalvageTest extends GalaxyPlay {
     public static void register(Map<String, ServerTests.Test> tests) {
         tests.put("salvage: what's of worth on a destroyed planet", t -> new SalvageTest(t).collected());
         tests.put("salvage: a full hold and rock", t -> new SalvageTest(t).bounded());
+        tests.put("salvage: a planet full of chests doesn't hold up the server", t -> new SalvageTest(t).chests());
     }
 
     private SalvageTest(ServerTests t) {
@@ -214,6 +215,69 @@ public final class SalvageTest extends GalaxyPlay {
         check(inBoxes(out, Items.RAW_IRON) == iron && inBoxes(out, Items.NETHER_STAR) == stars && inBoxes(out, Items.SHULKER_BOX) == 1 && inBoxes(out, Items.GOLD_BLOCK) == 9,
             "out of the boxes came " + inBoxes(out, Items.RAW_IRON) + " raw iron of " + iron);
         check(out.stream().allMatch(s -> !s.has(DataComponents.CONTAINER) || s.get(DataComponents.CONTAINER).nonEmptyItemCopyStream().allMatch(i -> i.getItem().canFitInsideContainerItems())), "a shulker box in a shulker box");
+        this.t.leave(a);
+        this.t.leave(b);
+    }
+
+    /** 48 chests with enchanted and named things in them: how long the server is busy with it, and how often everything is written. */
+    private void chests() throws Exception {
+        TestClient a = this.join("SalvA");
+        TestClient b = this.join("SalvB");
+        Planet planet = this.home(b);
+        this.t.onServer(() -> {
+            ServerLevel level = this.g.level();
+            var enchantments = this.t.server.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
+            for (int i = 0; i < 48; i++) {
+                BlockPos at = new BlockPos(planet.x() - 48 + i % 8 * 12, 110, planet.z() - 36 + i / 8 * 12);
+                level.setBlockAndUpdate(at, Blocks.CHEST.defaultBlockState());
+                Container chest = (Container) level.getBlockEntity(at);
+                for (int slot = 0; slot < 27; slot++) {
+                    ItemStack s = new ItemStack(Items.DIAMOND_SWORD);
+                    s.enchant(enchantments.getOrThrow(net.minecraft.world.item.enchantment.Enchantments.SHARPNESS), 5);
+                    s.enchant(enchantments.getOrThrow(net.minecraft.world.item.enchantment.Enchantments.UNBREAKING), 3);
+                    s.set(DataComponents.CUSTOM_NAME, Component.literal("Sword " + i + "/" + slot));
+                    chest.setItem(slot, s);
+                }
+            }
+        });
+        sleep(6000); // (so the ticks before it aren't counted)
+        int saves = this.t.fromServer(() -> this.g.saves);
+        this.t.onServer(() -> this.g.destroy(planet, a.uuid(), "SalvA"));
+        long began = System.currentTimeMillis();
+        long worst = 0;
+        long sum = 0;
+        int seen = 0;
+        int last = this.t.fromServer(this.t.server::getTickCount);
+        while (this.t.fromServer(() -> planet.blown) != Integer.MAX_VALUE) {
+            check(System.currentTimeMillis() - began < 120000, "it takes for ever");
+            sleep(1000);
+            int now = this.t.fromServer(this.t.server::getTickCount);
+            long[] times = this.t.fromServer(() -> this.t.server.getTickTimesNanos().clone());
+            for (int i = last; i < now && now - i < 100; i++) {
+                worst = Math.max(worst, times[i % 100]);
+                sum += times[i % 100];
+                seen++;
+            }
+            last = now;
+        }
+        int wrote = this.t.fromServer(() -> this.g.saves) - saves;
+        long took = System.currentTimeMillis() - began;
+        long one = this.t.fromServer(() -> {
+            long from = System.nanoTime();
+            for (int i = 0; i < 10; i++) {
+                this.g.save(true);
+            }
+            return (System.nanoTime() - from) / 10;
+        });
+        int chunks = (planet.blownAround() * 2 + 1) * (planet.blownAround() * 2 + 1);
+        System.out.println("SOLSTEST chests: " + chunks + " chunks in " + took + " ms, written " + wrote + " times, " + one / 1000 + " us each with a full hold; a tick took " + sum / Math.max(1, seen) / 1000 + " us, at most " + worst / 1000);
+        this.t.onServer(() -> {
+            Haul haul = this.g.haulOf(planet);
+            check(haul.count(Items.DIAMOND_SWORD) > 500, "only " + haul.count(Items.DIAMOND_SWORD) + " swords were collected");
+            this.g.hauls.clear();
+        });
+        check(wrote < chunks / 2, "everything was written " + wrote + " times for " + chunks + " chunks");
+        b.respawn();
         this.t.leave(a);
         this.t.leave(b);
     }

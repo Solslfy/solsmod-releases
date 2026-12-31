@@ -256,7 +256,7 @@ final class Wreck extends Vessel {
         this.pos = new Vec3(Orbit.SUN.x + Math.cos(this.angle) * this.distance, y, Orbit.SUN.z + Math.sin(this.angle) * this.distance);
         this.yaw = net.minecraft.util.Mth.wrapDegrees(this.yaw + 0.05F);
         super.tick();
-        boolean visited = !this.aboard().isEmpty() || this.galaxy.civs().stream().anyMatch(c -> c.aboard == this.id && this.galaxy.server.getPlayerList().getPlayer(c.id) != null);
+        boolean visited = !this.aboard().isEmpty() || this.galaxy.civs().stream().anyMatch(c -> c.aboard == this.id && this.galaxy.online(c.id) != null);
         if (visited) {
             this.waits = WAITS;
             this.stays = Math.max(this.stays, EMPTY_STAYS);

@@ -278,12 +278,16 @@ public final class Galaxy {
         }
     }
 
+    /** How often the file was written since it was opened. */
+    int saves;
+
     synchronized void save(boolean now) {
         if (!now && !this.dirty && !this.spoiledUnsaved) {
             return;
         }
         this.dirty = false;
         this.spoiledUnsaved = false;
+        this.saves++;
         CompoundTag t = new CompoundTag();
         t.putInt("next", this.nextPlanet);
         t.putInt("protection", this.protection);
@@ -1474,6 +1478,26 @@ public final class Galaxy {
 
     /** Clears one more chunk of a planet that was destroyed, down to the rubble that stays, after collecting what's of worth in it. */
     private void blowUpMore(Planet planet) {
+        // The haul has to be on the disk before a chunk it came from can be, so it's written in the same tick. Writing everything is
+        // slow with a full hold, so that's done once for a few chunks. Then it rests: it's as fast as one chunk every 2 ticks.
+        long until = System.nanoTime() + BLOW_FOR;
+        int at = planet.blown;
+        while (this.blowUpOne(planet) && planet.blown - at < BLOW_AT_ONCE && System.nanoTime() < until) {
+        }
+        int did = planet.blown == Integer.MAX_VALUE ? 0 : planet.blown - at;
+        this.blowAgain = this.server.getTickCount() + Math.max(2, did * 2);
+        if (did > 0 && this.haulOf(planet) != null) {
+            this.save(true); // after a crash they're blown up again, but never counted again
+        }
+    }
+
+    /** At most so many chunks of a destroyed planet, and nanoseconds, before it's saved. */
+    private static final int BLOW_AT_ONCE = 8;
+    private static final long BLOW_FOR = 20_000_000L;
+    private int blowAgain;
+
+    /** One chunk. False when it has to wait for it, or there's none left. */
+    private boolean blowUpOne(Planet planet) {
         ServerLevel level = this.level();
         int around = planet.blownAround();
         int wide = around * 2 + 1;
@@ -1487,18 +1511,18 @@ public final class Galaxy {
                 this.save(true);
                 this.collected(planet, haul);
             }
-            return;
+            return false;
         }
         int cx = (planet.x() >> 4) - around + planet.blown % wide;
         int cz = (planet.z() >> 4) - around + planet.blown / wide;
         if (haul != null && planet.blown >= planet.counted || planet.blown < planet.counted && !this.taken.isEmpty()) {
             if (!level.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
                 // its machines, chest minecarts and what lies around: they load a moment later than the blocks
-                for (int ahead = 0; ahead < 4; ahead++) {
+                for (int ahead = 0; ahead < BLOW_AT_ONCE; ahead++) {
                     int next = Math.min(planet.blown + ahead, wide * wide - 1);
                     level.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, new ChunkPos((planet.x() >> 4) - around + next % wide, (planet.z() >> 4) - around + next / wide), 0);
                 }
-                return;
+                return false;
             }
         }
         LevelChunk chunk = level.getChunk(cx, cz);
@@ -1535,9 +1559,7 @@ public final class Galaxy {
         }
         planet.blown++;
         this.changed();
-        if (haul != null) {
-            this.save(true); // in the same tick, so before this chunk can be saved: after a crash it's blown up again, but never counted again
-        }
+        return true;
     }
 
     /** All of it is collected: tells whoever destroyed it where it is. */
@@ -1594,7 +1616,7 @@ public final class Galaxy {
             }
         }
         for (Planet p : this.planets.values()) {
-            if (p.destroyed && p.blown != Integer.MAX_VALUE && now % 2 == 0) {
+            if (p.destroyed && p.blown != Integer.MAX_VALUE && now >= this.blowAgain) {
                 this.blowUpMore(p);
                 break; // one at a time
             }
@@ -1612,6 +1634,10 @@ public final class Galaxy {
 
     private void tick(ServerPlayer p, int now) {
         Civ c = this.civ(p);
+        if (c.aboard >= 0 && p.level() == this.level()) { // they died in there, or were brought home: it doesn't wait for them any more
+            c.aboard = -1;
+            this.changed();
+        }
         if (c.startOver) {
             if (!this.waits(p, c, now)) {
                 this.startOver(p, c);
