@@ -178,6 +178,11 @@ public final class CrackerTest extends GalaxyPlay {
         sleep(300);
     }
 
+    /** This planet in the galaxy as it is now: after `reopen` every planet is a new object. */
+    private Planet now(Planet planet) {
+        return this.g.planet(planet.id);
+    }
+
     private Cracker shipOf(TestClient c) {
         return this.t.fromServer(() -> this.g.vessels.of(c.uuid()));
     }
@@ -410,7 +415,7 @@ public final class CrackerTest extends GalaxyPlay {
         check(this.t.fromServer(() -> ship.cells == 2 && Cracker.fusion(1).has(this.p(b)) == 0 && ship.mode == Cracker.Mode.OFF), "two at two desks: " + ship.cells + " cells, mode " + ship.mode);
         this.desk(b, ship, Cracker.ENGINEERING);
         this.press(b, CrackerMenu.Engineering.FUEL);
-        check(this.t.fromServer(() -> ship.rods == 0 && Cracker.fuel(1).has(this.p(b)) == 5) && b.overlays().stream().anyMatch(s -> s.contains("didn't make you an engineer")), "someone who isn't an engineer loaded fuel");
+        check(this.t.fromServer(() -> ship.rods == 0 && Cracker.fuel(1).has(this.p(b)) == 5) && b.wasTold("didn't make you an engineer"), "someone who isn't an engineer loaded fuel");
 
         // nothing in there can be built or broken
         BlockPos wall = this.t.fromServer(() -> ship.block(new BlockPos(6, 3, 32)));
@@ -470,7 +475,7 @@ public final class CrackerTest extends GalaxyPlay {
         this.t.onServer(() -> this.p(a).kill(this.p(a).level()));
         sleep(500);
         a.respawn();
-        this.t.waitFor("a to be home", () -> this.p(a).isAlive() && this.g.on(this.p(a)) == home);
+        this.t.waitFor("a to be home", () -> this.p(a).isAlive() && this.g.on(this.p(a)) == this.now(home));
 
         // out through the hangar: back in space, right behind it
         this.aboard(a, now, "arrive");
@@ -613,7 +618,7 @@ public final class CrackerTest extends GalaxyPlay {
         this.desk(a, ship, Cracker.WEAPON);
         this.press(a, CrackerMenu.Weapon.FIRE);
         this.press(a, CrackerMenu.Weapon.FIRE);
-        check(ship.target < 0 && a.overlays().stream().anyMatch(s -> s.contains("Load a ")), "it fires without a fusion core: " + a.overlays());
+        check(ship.target < 0 && a.wasTold("Load a "), "it fires without a fusion core");
         this.give(a, Cracker.fusion(1), 2);
         this.press(a, CrackerMenu.Weapon.CELLS);
         this.press(a, CrackerMenu.Weapon.FIRE);
@@ -630,17 +635,17 @@ public final class CrackerTest extends GalaxyPlay {
         Cracker charging = this.shipOf(a);
         check(charging.target == first.id && charging.charge >= charge && !charging.aimed && charging.cells == 2, "a restart stopped it: " + charging.target + " " + charging.charge);
         this.t.onServer(() -> charging.charge = Cracker.CHARGE - 20);
-        this.t.waitFor("it to take aim", () -> this.g.invasionOf(first) != null && this.g.invasionOf(first).ship == charging.id);
+        this.t.waitFor("it to take aim", () -> this.g.invasionOf(this.now(first)) != null && this.g.invasionOf(this.now(first)).ship == charging.id);
         check(charging.aimed && charging.cells == 1, "the shot costs no fusion core");
         // its people shoot down the focus over their planet
-        this.t.waitFor("the focus over the planet", () -> this.focus(first) != null);
-        this.t.onServer(() -> this.focus(first).hurt(1000, this.p(b)));
-        this.t.waitFor("the planet to be safe", () -> this.g.invasionOf(first) == null);
-        check(!first.destroyed && charging.target < 0 && charging.cool > 0 && charging.faults.containsKey(Cracker.Fault.LENS) && b.wasTold("was shot down. It's safe!"), "the shot wasn't stopped as it should be");
+        this.t.waitFor("the focus over the planet", () -> this.focus(this.now(first)) != null);
+        this.t.onServer(() -> this.focus(this.now(first)).hurt(1000, this.p(b)));
+        this.t.waitFor("the planet to be safe", () -> this.g.invasionOf(this.now(first)) == null);
+        check(!this.now(first).destroyed && charging.target < 0 && charging.cool > 0 && charging.faults.containsKey(Cracker.Fault.LENS) && b.wasTold("was shot down. It's safe!"), "the shot wasn't stopped as it should be");
         // it isn't ready again until it's looked after: a new lens, by hand
         this.desk(a, charging, Cracker.WEAPON);
         this.press(a, CrackerMenu.Weapon.FIRE);
-        check(charging.target < 0 && a.overlays().stream().anyMatch(s -> s.contains("cools down")), "it fires again at once");
+        check(charging.target < 0 && a.wasTold("It cools down for another"), "it fires again at once");
         this.desk(a, charging, Cracker.ENGINEERING);
         int cool = charging.cool;
         this.press(a, this.slot(a, Cracker.Fault.LENS.title));
@@ -652,7 +657,7 @@ public final class CrackerTest extends GalaxyPlay {
         this.crack(a, b, first, 7);
         Cracker after = this.shipOf(a);
         check(after.fired == 1 && after.cool > Cracker.COOL / 2 && after.faults.size() >= 3 && after.cells == 0, "after a shot it's as good as new");
-        check(this.t.fromServer(() -> after.cantCrack(this.p(a), second)) != null, "it can fire again at once");
+        check(this.t.fromServer(() -> after.cantCrack(this.p(a), this.now(second))) != null, "it can fire again at once");
         this.reopen();
         Cracker again = this.shipOf(a);
         check(again.cool > Cracker.COOL / 2 && again.faults.size() >= 3 && again.fired == 1, "a restart cooled it down");
@@ -661,7 +666,7 @@ public final class CrackerTest extends GalaxyPlay {
         this.t.onServer(() -> {
             finish(again);
             again.speed = Vec3.ZERO;
-            again.pos = nextTo(this.g, second, this.g.space.radius(second) + 60);
+            again.pos = nextTo(this.g, this.now(second), this.g.space.radius(this.now(second)) + 60);
         });
         this.crack(a, c, second, 11);
         Cracker done = this.shipOf(a);
@@ -718,11 +723,11 @@ public final class CrackerTest extends GalaxyPlay {
         this.press(a, CrackerMenu.Weapon.FIRE);
         check(ship.target == planet.id, "it doesn't charge for " + planet.name + ": " + a.overlays().stream().skip(Math.max(0, a.overlays().size() - 3)).toList());
         this.t.onServer(() -> ship.charge = Cracker.CHARGE - 20);
-        this.t.waitFor("it to take aim at " + planet.name, () -> this.g.invasionOf(planet) != null);
-        this.t.onServer(() -> this.g.invasionOf(planet).progress = 300);
+        this.t.waitFor("it to take aim at " + planet.name, () -> this.g.invasionOf(this.now(planet)) != null);
+        this.t.onServer(() -> this.g.invasionOf(this.now(planet)).progress = 300);
         this.reopen();
         Cracker same = this.shipOf(a);
-        Planet now = this.t.fromServer(() -> this.g.planet(planet.id));
+        Planet now = this.t.fromServer(() -> this.now(planet));
         this.t.waitFor("the attack to go on after the restart", () -> same.aimed && same.target == now.id && this.g.invasionOf(now) != null && this.g.invasionOf(now).ship == same.id && this.g.invasionOf(now).progress > 300);
         this.t.onServer(() -> this.g.invasionOf(now).progress = Invasion.CRACK - 40);
         this.t.waitFor(planet.name + " to be destroyed", () -> now.destroyed);
@@ -823,7 +828,8 @@ public final class CrackerTest extends GalaxyPlay {
         // the crew can stop it
         this.desk(a, ship, Cracker.ENGINEERING);
         this.press(a, CrackerMenu.Engineering.STOP);
-        check(ship.meltdown == 0 && ship.energy == 0 && ship.core > 0, "the crew couldn't stop the meltdown");
+        // it costs all the power there was; the next fuel rod starts to burn right after it
+        check(ship.meltdown == 0 && ship.energy < Cracker.PER_ROD / 10 && ship.core > 0, "the crew couldn't stop the meltdown: " + ship.meltdown + " left, power " + ship.energy + ", core " + ship.core);
         this.t.onServer(() -> ship.core = 0.1F);
         sleep(700);
         c.dig(reactor, Direction.NORTH);
@@ -1008,24 +1014,19 @@ public final class CrackerTest extends GalaxyPlay {
         Wreck same = this.t.fromServer(() -> this.g.vessels.get(wreck.id) instanceof Wreck w ? w : null);
         check(same != null && this.t.fromServer(() -> same.looted() && same.droids == 0 && same.pos.distanceTo(wreck.pos) < 1), "after a restart the wreck is full again");
         check(this.t.fromServer(() -> Vessels.aboard(this.p(a)) == same && this.civ(a).aboard == same.id), "a restart threw them out");
-        // someone whose planet is gone gets out of it too: to the station
-        int planet = this.t.fromServer(() -> this.civ(b).home);
-        for (boolean pod : new boolean[]{true, false}) {
-            this.t.onServer(() -> {
-                same.enter(this.p(b), same.plan().spot("arrive"));
-                this.civ(b).home = -1;
-            });
+        // someone who loses their planet while they're in there, or in the pod on their way to it, starts over on a new one
+        for (boolean pod : new boolean[]{false, true}) {
+            this.t.onServer(() -> same.enter(this.p(b), same.plan().spot("arrive")));
             this.ready(b);
-            this.t.onServer(() -> {
-                if (pod) {
-                    this.g.vessels.pod(this.p(b), same);
-                } else {
-                    this.civ(b).aboard = -1; // as after a crash
-                }
-            });
-            this.t.waitFor("someone without a planet to be on the station", () -> this.p(b).level() == this.g.level() && Galaxy.onStation(this.p(b)));
+            if (pod) {
+                this.t.onServer(() -> this.g.vessels.pod(this.p(b), same));
+                this.t.waitFor("the pod to leave", () -> b.vehicle() >= 0);
+            }
+            Planet old = this.home(b);
+            this.t.onServer(() -> this.g.conquered(old, a.uuid(), "CrackA"));
+            this.t.waitFor("b to be on a new planet", () -> this.g.home(this.civ(b)) != null && this.g.home(this.civ(b)) != old && this.g.on(this.p(b)) == this.g.home(this.civ(b)));
+            check(this.t.fromServer(() -> this.p(b).isAlive() && !this.p(b).isPassenger()), "they came to their new planet dead or in the pod");
         }
-        this.t.onServer(() -> this.civ(b).home = planet);
         // out again, and it drifts away when nobody is around
         Rig parked = this.t.fromServer(() -> same.rigs().getFirst());
         this.t.onServer(() -> SubServers.teleportTo(this.p(a), same.level(), parked.position().add(3, 0.2, 0), 0, 0));
