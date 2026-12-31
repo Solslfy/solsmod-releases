@@ -651,7 +651,8 @@ public final class AliensTest extends AlienWorld {
             ship.crew.remove(this.a.uuid());
             GalaxyPlay.charged(ship, this.p(this.b), p);
         });
-        this.told(this.b, "You're cracking their planet");
+        this.told(this.b, "The Iridi like you less now: at war");
+        check(this.b.overlays().stream().anyMatch(x -> x.contains("You're cracking their planet")), "nobody told them why");
         check(this.points(this.b, people) <= -100 && this.t.fromServer(() -> this.g.aliens.foe(p, this.b.uuid())), "they don't mind that their planet is cracked: " + this.points(this.b, people));
         this.t.waitFor("it to take aim", () -> this.g.invasionOf(p) != null && this.g.invasionOf(p).ship == ship.id);
         // the countdown goes on while its commander is aboard, though nobody's on the planet

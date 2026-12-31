@@ -2030,7 +2030,9 @@ public final class GalaxyTest {
         this.t.onServer(() -> {
             this.p(this.b).setNoGravity(true);
             this.p(this.b).setInvulnerable(true);
-            SubServers.teleportTo(this.p(this.b), this.g.space.level(), out, 0, 0);
+            this.civ(this.b).age = Age.GALACTIC; // (also when this test runs alone)
+            Vec3 way = out.subtract(this.g.space.at(pa)); // it's put 40 blocks in front of them: away from the planet
+            SubServers.teleportTo(this.p(this.b), this.g.space.level(), out, (float) Math.toDegrees(Math.atan2(-way.x, way.z)), 0);
         });
         this.ready(this.b);
         this.b.use();
