@@ -153,7 +153,11 @@ public final class GalaxyTest {
     }
 
     private void ready(TestClient c) {
-        this.t.waitFor("the chunks around " + c.name, () -> this.p(c).level().isPositionEntityTicking(this.p(c).blockPosition()));
+        try {
+            this.t.waitFor("the chunks around " + c.name, () -> this.p(c).level().isPositionEntityTicking(this.p(c).blockPosition()));
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + ". " + this.t.where(c), e);
+        }
         sleep(600);
     }
 
