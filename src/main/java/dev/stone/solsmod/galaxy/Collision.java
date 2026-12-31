@@ -361,6 +361,8 @@ final class Collision {
     /** They meet in between two rings, where nobody else flies, halfway between where they'd be by then. */
     private Event plan(Planet x, Planet y, int warning, int which) {
         Event e = new Event();
+        this.galaxy.space.place(x);
+        this.galaxy.space.place(y);
         e.a = x.id;
         e.b = y.id;
         e.orbitA = x.orbit;

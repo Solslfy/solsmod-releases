@@ -860,7 +860,8 @@ public final class SpaceTest {
         Planet nb = this.g.planet(pb.id);
         this.t.waitFor("the last seconds", () -> this.g.space.clock() > start + 1150);
         double big = this.looms(this.a, nb);
-        check(big > small * 2 && big > 0.4, "it looked " + small + " big at first, and " + big + " right before");
+        double real = this.t.fromServer(() -> this.g.space.radius(nb) / this.g.space.at(na).distanceTo(this.g.space.at(nb)));
+        check(big > small * 2 && Math.abs(big / real - 1) < 0.25, "it looked " + small + " big at first, and " + big + " right before instead of " + real);
         this.t.waitFor("the impact", () -> !this.g.space.collision.coming(na));
         double gap = this.t.fromServer(() -> this.g.space.at(na).distanceTo(this.g.space.at(nb)) - this.g.space.radius(na) - this.g.space.radius(nb));
         check(gap < 1, "they missed each other by " + gap);
@@ -932,9 +933,10 @@ public final class SpaceTest {
             ServerLevel level = this.g.level();
             BlockPos at = null;
             int wild = 0;
-            for (int i = 0; i < 360; i += 15) {
-                int x = home.x() + (int) (Math.cos(Math.toRadians(i)) * 58);
-                int z = home.z() + (int) (Math.sin(Math.toRadians(i)) * 58);
+            for (int i = 0; i < 360; i += 5) {
+                int out = 54 + i % 3 * 5;
+                int x = home.x() + (int) (Math.cos(Math.toRadians(i)) * out);
+                int z = home.z() + (int) (Math.sin(Math.toRadians(i)) * out);
                 BlockPos top = new BlockPos(x, home.shape().top(x - home.x(), z - home.z()) + 1, z);
                 if (c.wild(home, top.below(), 3)) {
                     wild++;
@@ -942,14 +944,15 @@ public final class SpaceTest {
                     at = at == null && BlockPos.betweenClosedStream(top, top.offset(3, 2, 3)).allMatch(b -> level.getBlockState(b).isAir()) ? top : at;
                 }
             }
-            check(at != null && wild >= 8, "only " + wild + " of 24 places are wild");
+            check(wild >= 24, "only " + wild + " of 72 places are wild");
+            check(at != null, "no wild place has room for a hut");
             var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
             List<String> missed = new java.util.ArrayList<>();
             for (var block : List.of(net.minecraft.world.level.block.Blocks.COBBLESTONE, net.minecraft.world.level.block.Blocks.STONE, net.minecraft.world.level.block.Blocks.OBSIDIAN,
                 net.minecraft.world.level.block.Blocks.OAK_LOG, net.minecraft.world.level.block.Blocks.DIRT, net.minecraft.world.level.block.Blocks.RAIL, net.minecraft.world.level.block.Blocks.TORCH,
                 net.minecraft.world.level.block.Blocks.OAK_DOOR, net.minecraft.world.level.block.Blocks.WHEAT)) {
                 for (BlockPos pos : BlockPos.betweenClosed(at, at.offset(3, 0, 3))) {
-                    level.setBlock(pos, block.defaultBlockState(), 18);
+                    level.setBlock(pos, block.defaultBlockState(), 18 | net.minecraft.world.level.block.Block.UPDATE_SKIP_ON_PLACE); // (or rails without ground under them pop off)
                 }
                 if (c.wild(home, at.below(), 3)) {
                     missed.add(block.getDescriptionId());
@@ -1555,6 +1558,14 @@ public final class SpaceTest {
             for (Planet p : extra.subList(0, 10)) {
                 this.looksRight(this.a, p.id + "", null, this.g.space.radius(p));
             }
+            // one that was just added has no orbit yet, and gets one when it's needed
+            this.t.onServer(() -> {
+                int orbit = extra.getLast().orbit;
+                extra.getLast().orbit = -1;
+                long since = System.nanoTime();
+                this.g.space.orbit(extra.getLast());
+                check(System.nanoTime() - since < 1.0E9 && extra.getLast().orbit == orbit, "a planet without an orbit held up the server, or got the wrong one: " + extra.getLast().orbit);
+            });
             // choosing two of them doesn't hold up the server, however many are being played on
             double ms = this.t.fromServer(() -> {
                 extra.forEach(p -> p.owner = this.a.uuid());
