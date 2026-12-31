@@ -165,6 +165,9 @@ final class Rig {
             rig.ship = state.getStringOr("ship", rig.ship);
             state.getCompound("more").ifPresent(rig.more::merge);
         }
+        if (type == RigType.CITADEL) {
+            rig.fuel = 0; // how far it's up, in percent
+        }
         rig.store();
         RIGS.put(root.getUUID(), rig);
         level.addFreshEntity(root);
@@ -224,15 +227,68 @@ final class Rig {
         rig.outOfTheRock();
     }
 
-    /** A Shield Generator that's there protects its planet, also while nobody is near enough for it to be loaded. */
+    /** A Shield Generator that's there protects its planet, also while nobody is near enough for it to be loaded. The same for a Citadel that's finished. */
     private void guard(boolean on) {
-        Galaxy g = this.type == RigType.GENERATOR ? Galaxy.of(this.root.level()) : null;
+        boolean citadel = this.type == RigType.CITADEL;
+        Galaxy g = this.type == RigType.GENERATOR || citadel && (!on || this.fuel >= 100) ? Galaxy.of(this.root.level()) : null;
         Planet planet = g == null ? null : g.planetAt(this.position());
         BlockPos here = this.root.blockPosition();
-        if (planet != null && (on ? !here.equals(planet.generator) : here.equals(planet.generator))) {
-            planet.generator = on ? here : null;
-            planet.generatorMissing = 0;
+        if (planet != null && on != here.equals(citadel ? planet.citadel : planet.generator)) {
+            if (citadel) {
+                planet.citadel = on ? here : null;
+                planet.citadelMissing = 0;
+            } else {
+                planet.generator = on ? here : null;
+                planet.generatorMissing = 0;
+            }
             g.changed();
+        }
+    }
+
+    /** How many of its parts are there: a Citadel is put up one after another. */
+    private int shown() {
+        return this.type == RigType.CITADEL ? (int) Math.ceil(this.type.model.size() * this.fuel / 100) : this.type.model.size();
+    }
+
+    private void show(Models.Part p) {
+        Display.BlockDisplay d = Models.display(this.level(), p, this.type.lift, 4.0F);
+        d.snapTo(this.root.getX(), this.root.getY(), this.root.getZ(), this.root.getYRot(), this.root.getXRot());
+        d.setPosRotInterpolationDuration(GLIDE);
+        addTemp(this.level(), d);
+        d.startRiding(this.root, true, false);
+        this.parts.add(d);
+        this.heads.add(p.head());
+    }
+
+    /** A Citadel goes up in a minute, while someone's near enough for it to be loaded. How far it is stays saved. */
+    private void rise() {
+        if (this.fuel >= 100) {
+            if (this.age % 100 == 0) {
+                this.guard(true);
+            }
+            return;
+        }
+        if (this.age % 10 != 0) {
+            return;
+        }
+        this.fuel = Math.min(100, this.fuel + 100 / 120F);
+        this.stateChanged = true;
+        Vec3 at = this.position();
+        while (this.parts.size() < this.shown()) {
+            Models.Part p = this.type.model.get(this.parts.size());
+            this.show(p);
+            this.level().sendParticles(ParticleTypes.CLOUD, at.x + p.x(), at.y + p.y(), at.z + p.z(), 4, 0.4, 0.2, 0.4, 0.01);
+            this.level().playSound(null, at.x, at.y, at.z, SoundEvents.ANVIL_LAND, SoundSource.BLOCKS, 0.3F, 0.8F + this.fuel / 150);
+        }
+        if (this.fuel >= 100) {
+            this.guard(true);
+            this.store();
+            Galaxy g = Galaxy.of(this.root.level());
+            ServerPlayer owner = g == null ? null : g.online(this.owner());
+            if (owner != null) {
+                Galaxy.title(owner, "Citadel finished", "The aliens you rule stay calm now", ChatFormatting.GOLD);
+            }
+            this.level().playSound(null, at.x, at.y, at.z, SoundEvents.BEACON_ACTIVATE, SoundSource.BLOCKS, 3.0F, 0.7F);
         }
     }
 
@@ -273,15 +329,7 @@ final class Rig {
                 e.discard();
             }
         }
-        for (Models.Part p : this.type.model) {
-            Display.BlockDisplay d = Models.display(level, p, this.type.lift, 4.0F);
-            d.snapTo(this.root.getX(), this.root.getY(), this.root.getZ(), this.root.getYRot(), this.root.getXRot());
-            d.setPosRotInterpolationDuration(GLIDE);
-            addTemp(level, d);
-            d.startRiding(this.root, true, false);
-            this.parts.add(d);
-            this.heads.add(p.head());
-        }
+        this.type.model.subList(0, this.shown()).forEach(this::show);
         this.box = EntityTypes.INTERACTION.create(level, EntitySpawnReason.COMMAND);
         this.box.setWidth((float) (this.type.half * 2));
         this.box.setHeight((float) this.type.height);
@@ -499,7 +547,7 @@ final class Rig {
         }
         if (!this.type.vehicle()) {
             p.sendOverlayMessage(Component.literal(this.type.gear.title + ": " + Math.round(this.health) + "/" + Math.round(this.type.health)
-                + (mine ? ". Sneak and right-click to pick it up" : "")).withStyle(ChatFormatting.GRAY));
+                + (this.type == RigType.CITADEL && this.fuel < 100 ? ", " + (int) this.fuel + "% up" : "") + (mine ? ". Sneak and right-click to pick it up" : "")).withStyle(ChatFormatting.GRAY));
             return InteractionResult.SUCCESS;
         }
         if (this.refuel(p, held)) {
@@ -647,6 +695,8 @@ final class Rig {
             this.forge();
         } else if (this.type == RigType.GENERATOR) {
             this.glow();
+        } else if (this.type == RigType.CITADEL) {
+            this.rise();
         } else if (this.type == RigType.TURRET) {
             this.defend();
         } else if (Machines.is(this.type)) {
@@ -1001,6 +1051,10 @@ final class Rig {
         if (Invasion.isTrooper(e)) {
             Invasion i = planet == null ? null : g.invasionOf(planet);
             return i != null;
+        }
+        Fighter f = Fighter.of(e);
+        if (f != null) {
+            return planet != null && planet.owner != null && f.attacks(planet.owner);
         }
         if (e instanceof ServerPlayer p) {
             return planet != null && !dev.stone.solsmod.sub.Vanish.is(p) && g.turretsShoot(planet, p);

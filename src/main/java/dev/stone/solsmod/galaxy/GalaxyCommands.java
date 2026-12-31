@@ -45,6 +45,15 @@ public final class GalaxyCommands {
                 GalaxyMenu.open(p, g, GalaxyMenu.Page.VISITORS);
                 return 1;
             })))
+            .then(Commands.literal("aliens").executes(c -> here(c, (p, g, civ) -> {
+                AliensMenu.open(p, g, null);
+                return 1;
+            })))
+            .then(Commands.literal("empire").executes(c -> here(c, (p, g, civ) -> {
+                EmpireMenu.open(p, g);
+                return 1;
+            })))
+            .then(vassal())
             .then(Commands.literal("mod").requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)).executes(c -> here(c, (p, g, civ) -> {
                 GalaxyMenu.open(p, g, GalaxyMenu.Page.MOD);
                 return 1;
@@ -99,6 +108,24 @@ public final class GalaxyCommands {
                     p.kill(p.level());
                     return 1;
                 }))))));
+    }
+
+    /** /galaxy vassal: everything about serving an empire. The buttons in chat and the Empire page do the same. */
+    private static LiteralArgumentBuilder<CommandSourceStack> vassal() {
+        return Commands.literal("vassal")
+            .then(Commands.literal("ask").then(Commands.argument("player", StringArgumentType.word())
+                .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
+                .executes(c -> here(c, (p, g, civ) -> g.empires.ask(p, civ, find(p, g, StringArgumentType.getString(c, "player"))) ? 1 : 0))))
+            .then(Commands.literal("release").then(Commands.argument("player", StringArgumentType.word())
+                .suggests((c, b) -> SharedSuggestionProvider.suggest(Disguise.shownNames(c.getSource()), b))
+                .executes(c -> here(c, (p, g, civ) -> g.empires.release(p, civ, find(p, g, StringArgumentType.getString(c, "player"))) ? 1 : 0))))
+            .then(Commands.literal("accept").executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, true, 0) ? 1 : 0))
+                .then(Commands.argument("offer", IntegerArgumentType.integer(1)).executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, true, IntegerArgumentType.getInteger(c, "offer")) ? 1 : 0))))
+            .then(Commands.literal("refuse").executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, false, 0) ? 1 : 0))
+                .then(Commands.argument("offer", IntegerArgumentType.integer(1)).executes(c -> here(c, (p, g, civ) -> g.empires.answer(p, civ, false, IntegerArgumentType.getInteger(c, "offer")) ? 1 : 0))))
+            .then(Commands.literal("submit").executes(c -> here(c, (p, g, civ) -> g.empires.submit(p, civ) ? 1 : 0)))
+            .then(Commands.literal("spare").executes(c -> here(c, (p, g, civ) -> g.empires.spare(p, civ) ? 1 : 0)))
+            .then(Commands.literal("leave").executes(c -> here(c, (p, g, civ) -> g.empires.leave(p, civ) ? 1 : 0)));
     }
 
     private static int here(CommandContext<CommandSourceStack> c, Does what) throws CommandSyntaxException {
@@ -263,6 +290,12 @@ public final class GalaxyCommands {
             .then(Commands.literal("offlineraids")
                 .then(Commands.literal("on").executes(c -> op(c, g -> offlineRaids(g, true))))
                 .then(Commands.literal("off").executes(c -> op(c, g -> offlineRaids(g, false)))))
+            .then(Commands.literal("aliens")
+                .then(Commands.literal("on").executes(c -> op(c, g -> aliens(g, true))))
+                .then(Commands.literal("off").executes(c -> op(c, g -> aliens(g, false)))))
+            .then(Commands.literal("alienraids")
+                .then(Commands.literal("on").executes(c -> op(c, g -> alienRaids(g, true))))
+                .then(Commands.literal("off").executes(c -> op(c, g -> alienRaids(g, false)))))
             .then(Commands.literal("nukes")
                 .then(Commands.literal("on").executes(c -> op(c, g -> nukes(g, true))))
                 .then(Commands.literal("off").executes(c -> op(c, g -> nukes(g, false))))));
@@ -270,6 +303,18 @@ public final class GalaxyCommands {
 
     private static String offlineRaids(Galaxy g, boolean on) {
         g.offlineRaids = on;
+        g.changed();
+        return "";
+    }
+
+    private static String aliens(Galaxy g, boolean on) {
+        g.aliens.on = on;
+        g.changed();
+        return "";
+    }
+
+    private static String alienRaids(Galaxy g, boolean on) {
+        g.aliens.raidsOn = on;
         g.changed();
         return "";
     }
@@ -325,7 +370,8 @@ public final class GalaxyCommands {
         long planets = g.planets().stream().filter(p -> !p.destroyed).count();
         String text = g.name + ": " + g.civs().size() + " players, " + planets + " planets, " + g.invasions.size() + " attacks going on. New players are shielded for "
             + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|<minutes>)." + more + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off). Nuclear missiles are "
-            + (g.nuclear.nukes ? "on: they and reactors that melt down leave craters and radiation" : "off, and reactors only stop when they overheat") + " (nukes on|off).";
+            + (g.nuclear.nukes ? "on: they and reactors that melt down leave craters and radiation" : "off, and reactors only stop when they overheat") + " (nukes on|off). "
+            + (g.aliens.on ? "Aliens live here, " + (g.aliens.raidsOn ? "and raid players who are at war with them (alienraids on|off)." : "but never raid anyone (alienraids on|off).") + " aliens off sends them away." : "The aliens are turned off (aliens on|off).");
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
         return 1;
     }

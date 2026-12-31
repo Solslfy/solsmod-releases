@@ -22,7 +22,9 @@ enum Age {
     STELLAR("Stellar Age", Items.BEACON, "Battlecruisers, and a generator that shields your planet for good",
         new Cost("iron_ingot", 192), new Cost("copper_ingot", 128), new Cost("gold_ingot", 64), new Cost("quartz", 96), new Cost("emerald", 8), new Cost("diamond", 16)),
     INFINITY("Infinity Age", Items.HEART_OF_THE_SEA, "Titan Power Armor, and a forge that makes ore out of nothing",
-        new Cost("iron_ingot", 256), new Cost("gold_ingot", 96), new Cost("quartz", 128), new Cost("diamond", 24), new Cost("netherite_scrap", 12));
+        new Cost("iron_ingot", 256), new Cost("gold_ingot", 96), new Cost("quartz", 128), new Cost("diamond", 24), new Cost("netherite_scrap", 12)),
+    EMPIRE("Empire Age", Items.GOLDEN_HELMET, "Rule other worlds: soldiers of your own, vassals and a Citadel",
+        new Cost("iron_ingot", 256), new Cost("gold_ingot", 96), new Cost("diamond", 24), new Cost("emerald", 16), new Cost("netherite_scrap", 8));
 
     final String title;
     final Item icon;

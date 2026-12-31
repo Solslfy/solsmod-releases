@@ -18,7 +18,9 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 enum Growth {
     OAK(4, 2), BIG_OAK(7, 4), BUSH(3, 1), AZALEA(5, 2), BIRCH(4, 2), TALL_BIRCH(4, 2), SPRUCE(4, 3), TALL_SPRUCE(4, 3), GIANT_SPRUCE(7, 4),
     DARK_OAK(6, 4), ACACIA(6, 5), JUNGLE(5, 3), TALL_JUNGLE(9, 5), PALM(6, 5), SWAMP_OAK(6, 4), CHERRY(8, 5), BAMBOO(1, 0),
-    RED_SHROOM(6, 2), BROWN_SHROOM(7, 3), CACTUS(4, 0), HOODOO(6, 2), ICE_SPIKE(6, 3), BOULDER(6, 2), MOSSY_BOULDER(7, 2), LOG(6, 5);
+    RED_SHROOM(6, 2), BROWN_SHROOM(7, 3), CACTUS(4, 0), HOODOO(6, 2), ICE_SPIKE(6, 3), BOULDER(6, 2), MOSSY_BOULDER(7, 2), LOG(6, 5),
+    // on the aliens' planets
+    GLOWCAP(9, 5), SMALL_GLOWCAP(5, 3), SPORE_TREE(5, 3), CRYSTAL(6, 3), PRISM_TREE(6, 4), EMBER_TREE(7, 4), BASALT(5, 2);
 
     private static final String[] BANDS = {"terracotta", "orange_terracotta", "orange_terracotta", "terracotta", "yellow_terracotta", "terracotta",
         "red_terracotta", "red_terracotta", "terracotta", "white_terracotta", "light_gray_terracotta", "terracotta", "brown_terracotta", "orange_terracotta"};
@@ -241,6 +243,77 @@ enum Growth {
                     }
                 }
             }
+            case GLOWCAP -> {
+                // a wide cap in rings with lights under its rim
+                int height = 8 + random.nextInt(5);
+                s.stem(height);
+                for (Direction side : Direction.Plane.HORIZONTAL) {
+                    s.put(side.getStepX(), 0, side.getStepZ(), Blocks.MUSHROOM_STEM.defaultBlockState());
+                }
+                s.cap(height, 4.4, 3, "warped_wart_block", "shroomlight");
+            }
+            case SMALL_GLOWCAP -> {
+                int height = 3 + random.nextInt(3);
+                s.stem(height);
+                s.cap(height, 2.3, 2, random.nextInt(3) == 0 ? "purple_wool" : "warped_wart_block", "shroomlight");
+            }
+            case SPORE_TREE -> {
+                // plates on a crooked stem, like a bracket fungus
+                int height = 6 + random.nextInt(4);
+                for (int y = 0; y < height; y++) {
+                    s.put(0, y, 0, PlanetType.block("warped_stem"));
+                }
+                for (int y = height, i = 0; y > 2; y -= 2 + random.nextInt(2), i++) {
+                    Direction side = Direction.Plane.HORIZONTAL.getRandomDirection(random);
+                    double r = i == 0 ? 2.3 : 1.7;
+                    int off = i == 0 ? 0 : 1;
+                    for (int x = -3; x <= 3; x++) {
+                        for (int z = -3; z <= 3; z++) {
+                            if (x * x + z * z <= r * r + 0.3 && !(x + side.getStepX() * off == 0 && z + side.getStepZ() * off == 0 && y < height)) {
+                                s.put(x + side.getStepX() * off, y, z + side.getStepZ() * off, PlanetType.block(random.nextInt(7) == 0 ? "shroomlight" : "cyan_wool"));
+                            }
+                        }
+                    }
+                }
+            }
+            case CRYSTAL -> {
+                // a leaning spire with a smaller one at its foot
+                Direction lean = Direction.Plane.HORIZONTAL.getRandomDirection(random);
+                Direction other = lean.getOpposite();
+                int height = 5 + random.nextInt(7);
+                s.spire(0, 0, lean, height, 1.5);
+                s.spire(other.getStepX() * 2, other.getStepZ() * 2, other, 2 + height / 3, 0.9);
+            }
+            case PRISM_TREE -> {
+                s.trunk("pale_oak", 5 + random.nextInt(4));
+                s.ball(0, s.top, 0, 2.7, 2.3);
+                Direction side = Direction.Plane.HORIZONTAL.getRandomDirection(random);
+                s.branch("pale_oak", side, s.top - 2, 2);
+                s.ball(side.getStepX() * 2, s.top - 1, side.getStepZ() * 2, 2, 1.4);
+                s.leaves("oak", "cherry");
+            }
+            case EMBER_TREE -> {
+                // a flame: narrow at the bottom, wide in the middle, a point on top
+                int height = 5 + random.nextInt(3);
+                s.trunk("mangrove", height);
+                Direction side = Direction.Plane.HORIZONTAL.getRandomDirection(random);
+                s.branch("mangrove", side, height - 2, 2);
+                s.ball(side.getStepX() * 2, height - 1, side.getStepZ() * 2, 1.9, 1.3);
+                s.ball(0, height, 0, 2.6, 1.9);
+                s.ball(0, height + 2, 0, 1.4, 1.6);
+                s.leaf(0, height + 4, 0);
+                s.leaves("oak", "mangrove");
+            }
+            case BASALT -> {
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = -1; z <= 1; z++) {
+                        int height = (x == 0 && z == 0 ? 4 : Math.abs(x) + Math.abs(z) == 2 ? 0 : 1) + random.nextInt(4);
+                        for (int y = 0; y < height; y++) {
+                            s.put(x, y, z, y == 0 && random.nextInt(3) == 0 ? Blocks.MAGMA_BLOCK.defaultBlockState() : Blocks.BASALT.defaultBlockState());
+                        }
+                    }
+                }
+            }
             case LOG -> {
                 Direction along = Direction.Plane.HORIZONTAL.getRandomDirection(random);
                 int length = 3 + random.nextInt(3);
@@ -323,6 +396,40 @@ enum Growth {
                 for (int z = -3; z <= 3; z++) {
                     if (x * x + z * z <= r * r + 0.2) {
                         this.put(x, y, z, s);
+                    }
+                }
+            }
+        }
+
+        /** A giant mushroom's cap: `high` rings that get smaller to the top, hollow below, with some lights in its rim. */
+        void cap(int y, double wide, int high, String id, String light) {
+            for (int up = 0; up < high; up++) {
+                double r = wide * Math.sqrt(1 - (double) up * up / (high * high));
+                for (int x = -5; x <= 5; x++) {
+                    for (int z = -5; z <= 5; z++) {
+                        double d = Math.sqrt(x * x + z * z);
+                        double above = wide * Math.sqrt(Math.max(0, 1 - (up + 1.0) * (up + 1) / (high * high)));
+                        if (d <= r + 0.2 && (d > above - 1.2 || up == high - 1)) {
+                            this.put(x, y + up, z, PlanetType.block(up == 0 && this.random.nextInt(4) == 0 || this.random.nextInt(14) == 0 ? light : id));
+                        }
+                    }
+                }
+            }
+            this.put(0, y, 0, Blocks.MUSHROOM_STEM.defaultBlockState());
+        }
+
+        /** A crystal that leans over a little and ends in a point. */
+        void spire(int x, int z, Direction lean, int height, double wide) {
+            for (int y = 0; y < height; y++) {
+                double r = wide * (1 - (double) y / height);
+                int off = y / 4;
+                for (int dx = -2; dx <= 2; dx++) {
+                    for (int dz = -2; dz <= 2; dz++) {
+                        if (dx * dx + dz * dz <= r * r + 0.15) {
+                            int roll = this.random.nextInt(10);
+                            this.put(x + dx + lean.getStepX() * off, y, z + dz + lean.getStepZ() * off,
+                                PlanetType.block(y > height * 2 / 3 ? "purple_stained_glass" : roll < 5 ? "amethyst_block" : roll < 8 ? "purpur_block" : "magenta_stained_glass"));
+                        }
                     }
                 }
             }

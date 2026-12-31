@@ -1,5 +1,6 @@
 package com.stone.wirelessredstone;
 
+import dev.stone.solsmod.PlayerLeaves;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import eu.pb4.polymer.virtualentity.api.ElementHolder;
 import eu.pb4.polymer.virtualentity.api.attachment.ManualAttachment;
@@ -19,7 +20,6 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -119,7 +119,7 @@ final class WirelessView {
         // the game forgets everything it was shown when it changes worlds or respawns: draw it again
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((p, from, to) -> redraw(p));
         ServerPlayerEvents.AFTER_RESPAWN.register((before, p, alive) -> redraw(p));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> forget(handler.player));
+        PlayerLeaves.EVENT.register((handler, server) -> forget(handler.player));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> VIEWS.clear());
     }
 

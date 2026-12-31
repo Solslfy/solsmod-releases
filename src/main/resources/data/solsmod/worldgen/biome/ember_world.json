@@ -1,0 +1,38 @@
+{
+  "attributes": {
+    "minecraft:gameplay/can_pillager_patrol_spawn": false,
+    "minecraft:visual/sky_color": "#e8955a",
+    "minecraft:visual/fog_color": "#f0b080",
+    "minecraft:visual/water_fog_color": "#5a1c10",
+    "minecraft:visual/ambient_particles": [
+      {
+        "particle": {
+          "type": "minecraft:white_ash"
+        },
+        "probability": 0.006
+      }
+    ]
+  },
+  "carvers": [],
+  "downfall": 0.0,
+  "effects": {
+    "dry_foliage_color": "#a8562c",
+    "foliage_color": "#d9481f",
+    "grass_color": "#d9862f",
+    "water_color": "#2fa89a"
+  },
+  "features": [],
+  "has_precipitation": false,
+  "spawn_costs": {},
+  "spawners": {
+    "ambient": [],
+    "axolotls": [],
+    "creature": [],
+    "misc": [],
+    "monster": [],
+    "underground_water_creature": [],
+    "water_ambient": [],
+    "water_creature": []
+  },
+  "temperature": 1.6
+}

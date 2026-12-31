@@ -1,5 +1,6 @@
 package dev.stone.solsmod.sub;
 
+import dev.stone.solsmod.PlayerLeaves;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import java.util.HashMap;
@@ -11,7 +12,6 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -90,7 +90,7 @@ public final class Teleports {
                 rememberBack(p);
             }
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((h, s) -> {
+        PlayerLeaves.EVENT.register((h, s) -> {
             UUID id = h.getPlayer().getUUID();
             WAITING.remove(id);
             WARMING.remove(id);

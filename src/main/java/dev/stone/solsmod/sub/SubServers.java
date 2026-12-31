@@ -1,5 +1,6 @@
 package dev.stone.solsmod.sub;
 
+import dev.stone.solsmod.PlayerLeaves;
 import com.zack858.orbitalstrikewemmbu.OrbitalStrikeCommands;
 import com.zack858.orbitalstrikewemmbu.OrbitalStrikeConfig;
 import com.zack858.orbitalstrikewemmbu.OrbitalStrikeWemmbuMod;
@@ -1202,7 +1203,7 @@ public final class SubServers {
         // rejoining puts you in the lobby (your spot in the sub server is saved)
         ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> onJoin(handler.getPlayer()));
         // leaving from a sub server: keep everything about them there (game mode, spot, items) as it is right now
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {
+        PlayerLeaves.EVENT.register((handler, s) -> {
             ServerPlayer p = handler.getPlayer();
             String g = groupOf(p.level());
             if (lobbyMode && SUBS.containsKey(g) && !p.isDeadOrDying()) {
