@@ -195,8 +195,11 @@ public final class EmpireTest extends AlienWorld {
             SubServers.toLobby(this.p(this.a)); // (they guard it without their lord too, and all four are here)
         });
         this.t.waitFor("the soldiers on the vassal's planet", () -> this.soldiers(this.a).stream().filter(f -> f.planet == home).count() == 4);
-        this.think(this.b, People.IRIDI, -100);
-        this.t.onServer(() -> this.g.aliens.standing(this.civ(this.b), People.IRIDI).raid = 20);
+        // only a people who still has a village of its own raids anyone, and an earlier test may have wiped one out
+        this.t.waitFor("an alien planet", () -> this.g.planets().stream().anyMatch(Planet::alien));
+        People people = this.t.fromServer(() -> this.g.planets().stream().filter(Planet::alien).findFirst().orElseThrow().aliens);
+        this.think(this.b, people, -100);
+        this.t.onServer(() -> this.g.aliens.standing(this.civ(this.b), people).raid = 20);
         this.t.waitFor("raiders on the vassal's planet", () -> !this.fighters(home, Fighter.Kind.RAIDER).isEmpty());
         this.t.onServer(() -> {
             Fighter raider = this.fighters(home, Fighter.Kind.RAIDER).getFirst();
