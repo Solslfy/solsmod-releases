@@ -414,7 +414,7 @@ final class Rig {
         if (by != null && (this.invasion != null && by.getUUID().equals(this.invasion.attacker) || this.missile != null && by.getUUID().equals(this.missile.attacker))) {
             return;
         }
-        if (this.type == RigType.GENERATOR && this.unbreakable(by)) {
+        if (this.unbreakable(by)) {
             return;
         }
         if (by instanceof ServerPlayer p && this.invasion == null && this.missile == null && !p.getUUID().equals(this.owner())) {
@@ -442,8 +442,11 @@ final class Rig {
         }
     }
 
-    /** The Shield Generator of someone whose shield is always on: only whoever may build there can still break it. */
-    private boolean unbreakable(Entity by) {
+    /** Is it the Shield Generator of someone whose shield is always on? Whatever destroys a rig without {@link #hurt} asks this first: only whoever may build there can still break it. */
+    boolean unbreakable(Entity by) {
+        if (this.type != RigType.GENERATOR) {
+            return false;
+        }
         Galaxy g = Galaxy.of(this.root.level());
         Planet planet = g == null ? null : g.planetAt(this.position());
         Civ owner = planet == null || planet.owner == null ? null : g.civ(planet.owner);

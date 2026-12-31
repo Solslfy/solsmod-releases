@@ -689,6 +689,7 @@ public final class Ranks {
         r.color = col;
         r.bold = bold;
         CUSTOM.put(id, r);
+        dev.stone.solsmod.galaxy.Galaxy.rankDeleted(id); // a galaxy from a backup can still list an older rank with this name
         return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id + ", pick what it can do with /solsmod-rank perms " + id);
     }
 

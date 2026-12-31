@@ -265,7 +265,12 @@ public final class GalaxyCommands {
                 .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 10080))
                     .executes(c -> shield(c, IntegerArgumentType.getInteger(c, "minutes"))))))
             .then(Commands.literal("shieldrank").then(Commands.argument("rank", StringArgumentType.word())
-                .suggests((c, b) -> SharedSuggestionProvider.suggest(Ranks.ids(), b))
+                .suggests((c, b) -> {
+                    Galaxy g = Galaxy.named(StringArgumentType.getString(c, "name"));
+                    java.util.Set<String> ranks = new java.util.LinkedHashSet<>(Ranks.ids());
+                    ranks.addAll(g == null ? List.of() : g.shieldRanks);
+                    return SharedSuggestionProvider.suggest(ranks, b);
+                })
                 .then(Commands.literal("on").executes(c -> shieldRank(c, true)))
                 .then(Commands.literal("off").executes(c -> shieldRank(c, false)))))
             .then(Commands.literal("protection").then(Commands.argument("minutes", IntegerArgumentType.integer(0, 10080))
@@ -306,7 +311,9 @@ public final class GalaxyCommands {
             return 0;
         }
         String rank = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
-        String no = !Ranks.ids().contains(rank) ? "No rank called " + rank + ". Ranks: " + String.join(", ", Ranks.ids())
+        // one that's still listed can always be taken off, also when the rank is gone (a galaxy from a backup can have those)
+        boolean gone = !Ranks.ids().contains(rank) && (on || !g.shieldRanks.contains(rank));
+        String no = gone ? "No rank called " + rank + ". Ranks: " + String.join(", ", Ranks.ids())
             : on == g.shieldRanks.contains(rank) ? "Shields of the rank " + rank + (on ? " are already always on in " : " aren't always on in ") + g.name : null;
         if (no != null) {
             c.getSource().sendFailure(Component.literal(no));
@@ -377,7 +384,7 @@ public final class GalaxyCommands {
 
     /** Whose shields are always on. */
     private static String always(Galaxy g) {
-        List<String> who = new ArrayList<>(g.shieldRanks.stream().map(r -> "rank " + r).toList());
+        List<String> who = new ArrayList<>(g.shieldRanks.stream().map(r -> "rank " + r + (Ranks.ids().contains(r) ? "" : " (deleted)")).toList());
         g.civs().stream().filter(x -> x.forever).forEach(x -> who.add(x.realName));
         return " Shields that are always on: " + (who.isEmpty() ? "none" : String.join(", ", who)) + " (shield <player> forever, or shieldrank <rank> on|off).";
     }

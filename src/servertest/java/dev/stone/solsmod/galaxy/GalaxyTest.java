@@ -2007,6 +2007,14 @@ public final class GalaxyTest {
             this.always(pa);
             this.t.command("solsmod-rank delete galvip");
             check(this.t.fromServer(() -> !this.g.shielded(pa) && this.g.shieldRanks.isEmpty()), "the shield outlived its rank");
+            check(this.savedRanks().isEmpty(), "after a crash the deleted rank's shields are back: " + this.savedRanks());
+            // a galaxy from a backup can list a rank that's gone: it can be taken off, and a new rank with that name starts without
+            this.t.onServer(() -> this.g.shieldRanks.add("galvip"));
+            this.t.command(ops + "shieldrank galvip off");
+            check(this.t.fromServer(() -> this.g.shieldRanks.isEmpty()), "a rank that's gone can't be taken off the list");
+            this.t.onServer(() -> this.g.shieldRanks.add("galvip"));
+            this.t.command("solsmod-rank create galvip gold");
+            check(this.t.fromServer(() -> this.g.shieldRanks.isEmpty()), "a new rank got the shields of an old one");
             // ops are a rank too
             this.t.command(ops + "shieldrank op on");
             this.t.command("op GalA");
@@ -2027,6 +2035,17 @@ public final class GalaxyTest {
             });
             this.t.command(ops + "protection 120");
         }
+    }
+
+    /** The ranks in the galaxy's file: what's left after a crash right now. */
+    private net.minecraft.nbt.ListTag savedRanks() {
+        return this.t.fromServer(() -> {
+            try {
+                return net.minecraft.nbt.NbtIo.readCompressed(SubServers.dimensionDir(this.t.server, NAME, "").resolve(Galaxy.FILE), net.minecraft.nbt.NbtAccounter.unlimitedHeap()).getListOrEmpty("shield_ranks");
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
     }
 
     private void always(Planet pa) {

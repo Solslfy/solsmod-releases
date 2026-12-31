@@ -59,7 +59,7 @@ public final class Galaxy {
     private static final Map<String, Galaxy> ALL = new LinkedHashMap<>();
     /** Nobody can build, break or fight this close to the station in the middle. */
     public static final int STATION_RADIUS = 24;
-    private static final String FILE = "solsmod_galaxy.dat";
+    static final String FILE = "solsmod_galaxy.dat";
     /** Straight down from here (below a planet's lowest point) its gravity pulls you back up onto it. */
     private static final int FALL = 14;
     /** For many blocks at once: only the players see it, nothing falls, drops or reacts. */
@@ -342,11 +342,12 @@ public final class Galaxy {
         return this.shieldRanks.stream().filter(r -> Ranks.hasRank(who, r)).findFirst().orElse(null);
     }
 
-    /** A new rank with the name of a deleted one doesn't get its shields. */
+    /** A new rank with the name of a deleted one doesn't get its shields, also after a crash. */
     public static void rankDeleted(String rank) {
         for (Galaxy g : ALL.values()) {
             if (g.shieldRanks.remove(rank)) {
                 g.changed();
+                g.save(true);
             }
         }
     }
