@@ -1162,6 +1162,7 @@ public final class SpaceTest {
         this.in(this.a);
         Civ c = this.t.fromServer(() -> this.civ(this.a));
         People people = this.alien().aliens;
+        String was = this.t.fromServer(() -> this.t.server.overworld().getDifficulty().getSerializedName());
         this.t.command("difficulty easy"); // nobody fights on Peaceful
         try {
             this.t.onServer(() -> {
@@ -1196,7 +1197,7 @@ public final class SpaceTest {
                 c.standings.clear();
                 this.p(this.a).setInvulnerable(false);
             });
-            this.t.command("difficulty peaceful");
+            this.t.command("difficulty " + was);
         }
     }
 
