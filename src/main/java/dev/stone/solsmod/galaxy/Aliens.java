@@ -47,7 +47,7 @@ final class Aliens {
     /** How long after someone died their place is taken again, in ticks. */
     static final int BACK = 20 * 60 * 10;
     static final int RAIDERS = 5;
-    private static final int HELPERS = 4;
+    static final int HELPERS = 4;
     /** Ticks of playing between two raids of a people at war with you: at least this, and up to twice as much. */
     static final int RAID_PAUSE = 20 * 60 * 15;
     static final int RAID_LASTS = 20 * 60 * 3;
@@ -698,10 +698,15 @@ final class Aliens {
         this.galaxy.empires.rebelFell(f);
     }
 
-    /** Allies send some fighters to whoever is invaded while they're there, once each time. */
+    /** Allies send some fighters to whoever is invaded while they're there, once each time. Whoever of them is still alive is there again after a restart. */
     private void help(Invasion attack) {
-        ServerPlayer owner = attack.planet.owner == null || attack.crack || attack.helped || !this.on ? null : this.galaxy.online(attack.planet.owner);
+        ServerPlayer owner = attack.planet.owner == null || attack.crack || attack.helped && attack.helping == 0 || !this.on ? null : this.galaxy.online(attack.planet.owner);
         if (owner == null || Vanish.is(owner) || this.galaxy.planetAt(owner.position()) != attack.planet || Fighter.peaceful(this.galaxy.level())) {
+            return;
+        }
+        if (attack.helped) {
+            int here = (int) Fighter.on(attack.planet).stream().filter(f -> f.kind == Fighter.Kind.HELPER && !f.mob.isRemoved()).count();
+            this.land(attack, owner, attack.helpers, attack.helping - here);
             return;
         }
         Civ c = this.galaxy.civ(owner.getUUID());
@@ -710,21 +715,35 @@ final class Aliens {
             if (!left || c.standings.get(people) == null || c.standings.get(people).mood() != Standing.Mood.ALLY) {
                 continue;
             }
-            int came = 0;
-            for (int i = 0; i < HELPERS; i++) {
-                Vec3 at = Fighter.near(this.galaxy.level(), owner.position(), 3, 7);
-                if (at != null) {
-                    Fighter f = Fighter.alien(this.galaxy, Fighter.Kind.HELPER, attack.planet, people, c.id, at, attack.where());
-                    f.leash = 40;
-                    came++;
-                }
-            }
-            if (came > 0) {
+            if (this.land(attack, owner, people, HELPERS)) {
                 attack.helped = true;
+                attack.helpers = people;
+                attack.helping = HELPERS; // (who found no room to stand comes a moment later)
                 this.galaxy.changed();
                 this.galaxy.announce("The " + people.title + " came to help " + this.galaxy.actor(c) + " on " + attack.planet.name + "!", people.color);
                 return;
             }
+        }
+    }
+
+    /** Puts this many of them down around whose planet it is. Did anyone find a place? */
+    private boolean land(Invasion attack, ServerPlayer owner, People people, int count) {
+        boolean came = false;
+        for (int i = 0; i < count; i++) {
+            Vec3 at = Fighter.near(this.galaxy.level(), owner.position(), 3, 7);
+            if (at != null) {
+                Fighter.alien(this.galaxy, Fighter.Kind.HELPER, attack.planet, people, owner.getUUID(), at, attack.where()).leash = 40;
+                came = true;
+            }
+        }
+        return came;
+    }
+
+    void helperFell(Fighter f) {
+        Invasion attack = this.galaxy.invasionOf(f.planet);
+        if (attack != null && attack.helping > 0) {
+            attack.helping--;
+            this.galaxy.changed();
         }
     }
 

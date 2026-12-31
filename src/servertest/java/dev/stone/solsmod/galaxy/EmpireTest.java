@@ -22,6 +22,7 @@ public final class EmpireTest extends AlienWorld {
         tests.put("empire: soldiers", t -> new EmpireTest(t).soldiers());
         tests.put("empire: soldiers go along to an invasion", t -> new EmpireTest(t).invading());
         tests.put("empire: players as vassals", t -> new EmpireTest(t).vassals());
+        tests.put("empire: soldiers guard a vassal from raiders", t -> new EmpireTest(t).guarding());
         tests.put("empire: giving in to an invasion", t -> new EmpireTest(t).givingIn());
         tests.put("empire: aliens as vassals", t -> new EmpireTest(t).aliens());
         tests.put("empire: conquered aliens rise up", t -> new EmpireTest(t).uprising());
@@ -179,6 +180,39 @@ public final class EmpireTest extends AlienWorld {
         this.t.onServer(() -> this.rig(RigType.BEACON).blowUp());
         this.t.waitFor("it to be over", () -> this.g.invasionOf(there) == null && this.soldiers(this.a).stream().noneMatch(f -> f.planet == there));
         check(i != null && c.empire.soldiers > 0, "the soldiers who came back are gone");
+    }
+
+    /** A lord's soldiers stand on their vassal's planet, and shoot whoever raids it. */
+    private void guarding() {
+        this.in(this.a, this.b);
+        Civ lord = this.empire(this.a, "Iron Moon");
+        Planet home = this.t.fromServer(() -> this.home(this.b));
+        this.tough(this.b);
+        this.t.onServer(() -> {
+            this.civ(this.b).lord = lord.id;
+            lord.empire.soldiers = 4;
+            lord.empire.order = Empire.Order.GUARD;
+            SubServers.toLobby(this.p(this.a)); // (they guard it without their lord too, and all four are here)
+        });
+        this.t.waitFor("the soldiers on the vassal's planet", () -> this.soldiers(this.a).stream().filter(f -> f.planet == home).count() == 4);
+        this.think(this.b, People.IRIDI, -100);
+        this.t.onServer(() -> this.g.aliens.standing(this.civ(this.b), People.IRIDI).raid = 20);
+        this.t.waitFor("raiders on the vassal's planet", () -> !this.fighters(home, Fighter.Kind.RAIDER).isEmpty());
+        this.t.onServer(() -> {
+            Fighter raider = this.fighters(home, Fighter.Kind.RAIDER).getFirst();
+            for (Fighter f : this.soldiers(this.a)) {
+                check(f.foe(raider.mob) && raider.foe(f.mob), "a lord's soldiers and who raids their vassal leave each other alone");
+            }
+        });
+        // (AlienB does nothing: only the soldiers can hurt them)
+        this.t.waitFor("the soldiers to shoot the raiders", () -> this.fighters(home, Fighter.Kind.RAIDER).stream().anyMatch(f -> f.mob.getHealth() < f.mob.getMaxHealth()) || this.g.aliens.raids.isEmpty());
+        // whoever doesn't rule here has nothing to do with it
+        this.t.onServer(() -> {
+            this.civ(this.b).lord = null;
+            for (Fighter raider : this.fighters(home, Fighter.Kind.RAIDER)) {
+                check(this.soldiers(this.a).stream().noneMatch(f -> f.foe(raider.mob)), "soldiers fight for someone who isn't their vassal");
+            }
+        });
     }
 
     private void vassals() {
