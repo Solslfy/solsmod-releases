@@ -90,8 +90,19 @@ public final class SalvageTest extends GalaxyPlay {
         });
         System.out.println("SOLSTEST on the planet: " + was);
         long began = System.currentTimeMillis();
+        // SalvA is on it too, has another planet to live on, and was saved a moment ago with what they have
+        this.t.onServer(() -> {
+            this.p(a).stopRiding();
+            SubServers.teleportTo(this.p(a), level, Vec3.atBottomCenterOf(at), 0, 0);
+            this.p(a).getInventory().setItem(4, new ItemStack(Items.ELYTRA));
+            SubServers.savePlayer(this.p(a));
+        });
+        check(this.file(a).contains("minecraft:elytra"), "the elytra isn't saved");
+        this.ready(a);
         this.t.onServer(() -> this.g.destroy(pb, a.uuid(), "SalvA"));
         Haul haul = this.t.fromServer(() -> this.g.haulOf(pb));
+        check(this.t.fromServer(() -> haul.count(Items.ELYTRA)) == 1 && this.file().getListOrEmpty("hauls").toString().contains("minecraft:elytra"), "what someone had on them who died with the planet isn't in the boxes");
+        check(!this.file(a).contains("minecraft:elytra"), "a crash now would give it to them twice: in the boxes and in their own file");
         check(haul != null && haul.ship == -1, "nothing is collected");
         // halfway: the file already has what's counted, before the chunk it came from can be saved
         this.t.waitFor("some of it to be blown up", () -> pb.blown > 100 && this.g.taken.contains(lay[0]));
@@ -123,6 +134,8 @@ public final class SalvageTest extends GalaxyPlay {
         });
         check(before == 0, "beacons from nowhere");
         this.t.waitFor("everything to be blown up", () -> pb.blown == Integer.MAX_VALUE);
+        a.respawn();
+        this.t.waitFor("SalvA to be at home", () -> this.p(a).isAlive() && this.g.on(this.p(a)) == this.g.home(this.civ(a)));
         System.out.println("SOLSTEST collecting a planet took " + (System.currentTimeMillis() - began) + " ms, " + this.t.fromServer(() -> haul.boxes().size()) + " boxes");
         this.t.onServer(() -> {
             check(haul.done && haul.count(Items.BEACON) == 0, "after a crash a chunk was counted twice");
@@ -131,6 +144,7 @@ public final class SalvageTest extends GalaxyPlay {
             check(this.g.taken.isEmpty(), "it never forgets what lay around");
             check(haul.count(Items.GOLD_BLOCK) == 9 && haul.count(Items.GLASS) >= 1 && haul.count(Items.IRON_DOOR) == 1, "blocks they had put there: " + haul.count(Items.GOLD_BLOCK) + " gold blocks, " + haul.count(Items.IRON_DOOR) + " doors");
             check(haul.count(Items.NETHER_STAR) == 5 && haul.count(Items.DIAMOND_SWORD) == 1 && haul.count(Items.SHULKER_BOX) == 1, "what was in the chest isn't there");
+            check(haul.count(Items.ELYTRA) == 1, "the elytra was counted " + haul.count(Items.ELYTRA) + " times");
             check(haul.count(Items.TOTEM_OF_UNDYING) == 1 && haul.count(Items.TURTLE_HELMET) == 1 && haul.count(Items.ARMOR_STAND) == 1, "what lay around isn't there");
             check(haul.things().stream().filter(s -> Gear.of(s) == Gear.DRILL).count() == 1, "the Drill Rig isn't there");
             for (String[] ore : new String[][] {{"iron_ore", "raw_iron"}, {"gold_ore", "raw_gold"}, {"diamond_ore", "diamond"}, {"coal_ore", "coal"}, {"emerald_ore", "emerald"}, {"ancient_debris", "ancient_debris"}}) {

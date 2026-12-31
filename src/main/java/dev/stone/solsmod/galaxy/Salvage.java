@@ -142,6 +142,14 @@ final class Salvage {
         }
     }
 
+    /** What someone who just died with the planet had on them, before it's saved anywhere as lying around. */
+    static void dropped(ServerLevel level, Player p, Haul haul) {
+        for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, p.getBoundingBox().inflate(2), e -> e.tickCount == 0)) {
+            haul.add(item.getItem(), level.registryAccess());
+            item.discard();
+        }
+    }
+
     /** Something that was counted (`Galaxy.taken`) came back, because the server crashed before its chunk was saved: it goes, with what's in it. */
     static void again(Entity e) {
         if (!e.isRemoved()) {

@@ -967,12 +967,17 @@ public final class Galaxy {
                 rig.blowUp();
             }
         }
-        this.changed();
-        this.save(true);
         for (ServerPlayer p : there) {
             p.stopRiding();
             p.kill(level);
+            if (haul != null) {
+                Salvage.dropped(level, p, haul);
+            }
         }
+        this.changed();
+        this.save(true);
+        // Their own files too: in an older one they still have what's in the boxes now, and the ship they sat in.
+        there.forEach(SubServers::savePlayer);
         Vec3 c = planet.center();
         for (ServerPlayer p : level.players()) {
             level.sendParticles(p, net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER, true, true, c.x, c.y, c.z, 60, 18, 14, 18, 0);
