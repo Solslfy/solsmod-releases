@@ -234,7 +234,7 @@ final class Hangar {
             if (type != null) {
                 SpaceProgram.ready(t.getCompoundOrEmpty("more"));
                 Vec3 at = this.parking(home, type);
-                Rig.place(this.galaxy.level(), type, at, p.getYRot(), p.getUUID(), t);
+                this.adrift(Rig.place(this.galaxy.level(), type, at, p.getYRot(), p.getUUID(), t)); // known here until the world is saved with it
                 Galaxy.say(p, "Your " + type.gear.title + (t.contains("from") ? " was in " + t.getStringOr("from", "") + ". It's back" : " came home by itself: it's") + " at " + Math.round(at.x) + ", " + Math.round(at.y) + ", " + Math.round(at.z), ChatFormatting.GREEN);
             }
             this.galaxy.changed();

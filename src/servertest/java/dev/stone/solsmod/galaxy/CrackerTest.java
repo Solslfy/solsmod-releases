@@ -850,6 +850,13 @@ public final class CrackerTest extends GalaxyPlay {
         this.t.waitFor("a's ship to be back", () -> Rig.all().stream().anyMatch(r -> r.ship().equals(is) && r.root.level() == this.g.level()));
         sleep(500);
         check(this.t.fromServer(() -> Rig.all().stream().filter(r -> r.ship().equals(is)).count()) == 1, "a's ship is there more than once");
+        // a crash right after it came home wouldn't lose it: the galaxy knows it until the world is saved with it
+        this.t.onServer(() -> {
+            Rig back = Rig.all().stream().filter(r -> r.ship().equals(is)).findFirst().orElseThrow();
+            this.g.hangar.take(back);
+            this.g.hangar.giveBack(this.p(a), this.g.home(this.civ(a)));
+            check(Rig.all().stream().filter(r -> r.ship().equals(is) && !r.root.isRemoved()).count() == 1 && this.file().getCompoundOrEmpty("hangar").contains(is), "a crash now would lose the ship that just came home");
+        });
         c.command("galaxy salvage");
         this.t.waitFor("the boxes", () -> this.p(c).containerMenu instanceof HoldMenu);
         sleep(300);
