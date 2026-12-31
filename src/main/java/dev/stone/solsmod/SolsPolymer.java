@@ -162,6 +162,8 @@ public final class SolsPolymer {
         looks("1.92.0", "railgun", "quantum_drill", "battleship", "generator", "power_armor", "forge");
         looks("1.101.0", "uranium", "fuel_rod", "fusion_core", "extractor", "centrifuge", "reactor", "fusion", "missile", "hazmat", "bulwark", "vanguard", "module_visor", "module_servos",
             "module_jets", "module_medic");
+        looks("1.102.0", "citadel");
+        looks("1.103.0", "pad", "explorer", "station", "thruster", "ion_drive", "warp_drive");
         looks("1.104.0", "salvage", "nav_core", "drive_coil", "focus_lens");
     }
 

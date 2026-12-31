@@ -57,6 +57,8 @@ final class SkyView {
     private static final int OFTEN = 4;
     private static final int EVERY = 5;
     private static final int SELDOM = 16;
+    /** How many entities may move per tick over time, however many planets there are. */
+    private static final int BUDGET = 28;
     /** How many of the closest things have their name over them. */
     static final int NAMES = 6;
     /** Their eyes are this much under where what rides on them is. */
@@ -64,6 +66,7 @@ final class SkyView {
 
     private final Map<String, Drawn> drawn = new HashMap<>();
     private int ofEntity = -1;
+    private int allowed;
 
     /** How many of its entities the player has right now. */
     int size() {
@@ -101,8 +104,10 @@ final class SkyView {
         }
         List<Packet<? super ClientGamePacketListener>> out = new ArrayList<>();
         List<Integer> gone = new ArrayList<>();
+        this.allowed = Math.min(this.allowed, BUDGET) + BUDGET;
         double reach = reach(p);
         boolean riders = false;
+        List<Due> due = new ArrayList<>();
         this.drawn.entrySet().removeIf(e -> {
             boolean go = things.stream().noneMatch(t -> t.key.equals(e.getKey()));
             if (go) {
@@ -132,9 +137,22 @@ final class SkyView {
                 d.sentAt = now;
                 d.next = now + 1 + i % 5;
             } else if (now >= d.next) {
-                d.next = now + EVERY;
-                this.move(t, d, reach, now, i < OFTEN, out);
+                double off = this.off(t, d, reach, now, i < OFTEN);
+                if (off > 0) {
+                    due.add(new Due(t, d, off));
+                } else {
+                    d.next = now + EVERY;
+                }
             }
+        }
+        // what's drawn the furthest from where it is goes first: whatever waits gets more wrong, so nothing waits long
+        due.sort(java.util.Comparator.comparingDouble(Due::off).reversed());
+        for (Due x : due) {
+            if (this.allowed <= 0) {
+                break;
+            }
+            x.d.next = now + EVERY;
+            this.move(x.t, x.d, reach, now, out);
         }
         if (riders) {
             List<Integer> all = new ArrayList<>();
@@ -221,7 +239,24 @@ final class SkyView {
         return d;
     }
 
-    private void move(Thing t, Drawn d, double reach, int now, boolean often, List<Packet<? super ClientGamePacketListener>> out) {
+    /** One that has to move on their screen, and how wrong it is there now. */
+    private record Due(Thing t, Drawn d, double off) {
+    }
+
+    /** How wrong it's drawn (about an angle), or 0 when nobody sees that yet. */
+    private double off(Thing t, Drawn d, double reach, int now, boolean often) {
+        if (d.real) {
+            return 9; // (one small packet)
+        }
+        double distance = t.way.length();
+        double off = t.way.normalize().distanceTo(d.sent);
+        double bigger = Math.abs(drawnAt(distance, reach) / distance / d.sentScale - 1);
+        // nobody sees a tenth of a degree, and what's further away waits for a moment unless it's more than a degree and a half
+        return (often || now - d.sentAt >= SELDOM) && (off > 0.002 || bigger > 0.01 || Math.abs(t.turn - d.sentTurn) > 0.12) || off > 0.026 || bigger > 0.05
+            ? Math.max(1.0E-3, off + bigger * 0.2) : 0;
+    }
+
+    private void move(Thing t, Drawn d, double reach, int now, List<Packet<? super ClientGamePacketListener>> out) {
         if (d.real) {
             if (d.sent.distanceToSqr(t.there) > 1.0E-4) {
                 d.sent = t.there;
@@ -234,21 +269,15 @@ final class SkyView {
         }
         double distance = t.way.length();
         double scale = drawnAt(distance, reach) / distance;
-        Vec3 dir = t.way.normalize();
-        double off = dir.distanceTo(d.sent);
-        double bigger = Math.abs(scale / d.sentScale - 1);
-        int ago = now - d.sentAt;
-        // nobody sees a tenth of a degree, and what's further away waits for a moment unless it's more than a degree and a half
-        if ((often || ago >= SELDOM) && (off > 0.002 || bigger > 0.01 || Math.abs(t.turn - d.sentTurn) > 0.12) || off > 0.026 || bigger > 0.05) {
-            this.place(t, d, middle(t, false, scale), scale, Math.clamp(ago, EVERY, SELDOM), out); // as long as it took, so it moves on evenly
-            d.sentAt = now;
-            d.sent = dir;
-            d.sentScale = scale;
-        }
+        this.place(t, d, middle(t, false, scale), scale, Math.clamp(now - d.sentAt, EVERY, SELDOM), out); // as long as it took, so it moves on evenly
+        d.sentAt = now;
+        d.sent = t.way.normalize();
+        d.sentScale = scale;
     }
 
     private void place(Thing t, Drawn d, Vec3 middle, double scale, int every, List<Packet<? super ClientGamePacketListener>> out) {
         d.sentTurn = t.turn;
+        this.allowed -= d.ids.length + (d.label < 0 ? 0 : 1);
         for (int i = 0; i < d.ids.length; i++) {
             List<DataValue<?>> data = new ArrayList<>(place(d.boxes.get(i), t, middle, scale));
             glide(data, every);

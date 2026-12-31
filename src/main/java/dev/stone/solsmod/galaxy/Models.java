@@ -357,6 +357,39 @@ final class Models {
         return m;
     }
 
+    /** A dark tower on buttresses with gold at its top, from the ground up: that's the order it's put up in. */
+    static List<Part> citadel() {
+        List<Part> m = new ArrayList<>();
+        column(m, "gray_concrete", 0, 0.25, 0, 4.2, 0.5);
+        column(m, "polished_blackstone_bricks", 0, 0.72, 0, 3.4, 0.46);
+        column(m, "polished_blackstone_bricks", 0, 3.55, 0, 2.2, 5.3);
+        column(m, "gold_block", 0, 4.95, 0, 2.42, 0.18);
+        column(m, "black_concrete", 0, 6.35, 0, 2.9, 0.4);
+        column(m, "polished_blackstone_bricks", 0, 7.2, 0, 1.1, 1.4);
+        for (int i = 0; i < 4; i++) {
+            double x = i < 2 ? 1 : -1;
+            double z = i % 2 == 0 ? 1 : -1;
+            m.add(beam("black_concrete", x * 1.55, 0.6, z * 1.55, x * 0.75, 4.5, z * 0.75, 0.42));
+            m.add(box("gray_concrete", x * 1.55, 1.5, z * 1.55, 0.6, 2.0, 0.6));
+            m.add(box("gold_block", x * 1.55, 2.56, z * 1.55, 0.7, 0.14, 0.7));
+            m.add(turned("shroomlight", x * 1.55, 2.82, z * 1.55, 0.34, 0.34, 0.34, 45, 0, 0));
+        }
+        for (int i = 0; i < 6; i++) {
+            double a = Math.PI / 3 * i;
+            // a window on each side, and a merlon over it
+            m.add(turned("sea_lantern", Math.cos(a) * 1.08, 3.5, Math.sin(a) * 1.08, 0.12, 1.9, 0.32, -60 * i, 0, 0));
+            m.add(turned("black_concrete", Math.cos(a) * 1.3, 6.8, Math.sin(a) * 1.3, 0.3, 0.55, 0.6, -60 * i, 0, 0));
+        }
+        m.add(box("black_concrete", 0, 1.65, 1.15, 1.0, 1.5, 0.5));
+        m.add(box("shroomlight", 0, 1.55, 1.38, 0.56, 1.2, 0.08));
+        m.add(box("gold_block", 0, 2.48, 1.17, 1.16, 0.18, 0.58));
+        m.add(turned("gold_block", 0, 8.05, 0, 0.6, 0.6, 0.6, 45, 35, 0));
+        m.add(turned("sea_lantern", 0, 8.55, 0, 0.42, 0.42, 0.42, 45, 35, 0));
+        m.add(box("gold_block", 0, 9.05, 0, 0.12, 1.0, 0.12));
+        m.sort(java.util.Comparator.comparingDouble(p -> p.y()));
+        return m;
+    }
+
     static List<Part> forge() {
         List<Part> m = new ArrayList<>();
         m.add(box("polished_deepslate", 0, 0.14, 0, 1.9, 0.28, 1.9));

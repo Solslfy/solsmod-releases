@@ -228,7 +228,7 @@ final class Cracker extends Vessel {
     @Override
     String title() {
         Civ c = this.galaxy.civ(this.owner);
-        return !this.name.isEmpty() ? this.name : (c == null ? "nobody" : c.name()) + "'s Planet Cracker";
+        return !this.name.isEmpty() ? this.name : (c == null ? "nobody" : this.galaxy.actor(c)) + "'s Planet Cracker";
     }
 
     @Override
@@ -419,11 +419,16 @@ final class Cracker extends Vessel {
     }
 
     /** How others read about them: nobody hears of a vanished player. */
-    private static String who(ServerPlayer p) {
-        return dev.stone.solsmod.sub.Vanish.is(p) ? "Someone" : Disguise.shownName(p);
+    private String who(ServerPlayer p) {
+        return this.galaxy.actor(this.civ(p));
     }
 
-    private void tellCrew(String text, ChatFormatting color) {
+    /** Is someone of its crew with it: inside, or right next to it? */
+    boolean manned() {
+        return this.crewHere().stream().anyMatch(p -> p.isAlive() && !p.isSpectator() && this.near(p));
+    }
+
+    void tellCrew(String text, ChatFormatting color) {
         this.crewHere().forEach(p -> Galaxy.say(p, text, color));
     }
 
@@ -500,7 +505,7 @@ final class Cracker extends Vessel {
         });
         if (this.finished()) {
             this.shield = 0;
-            this.galaxy.announce((c == null ? "Someone" : c.name()) + " finished " + (this.name.isEmpty() ? "a Planet Cracker" : "the Planet Cracker " + this.name) + "! It can destroy planets", ChatFormatting.DARK_RED);
+            this.galaxy.announce((c == null ? "Someone" : this.galaxy.actor(c)) + " finished " + (this.name.isEmpty() ? "a Planet Cracker" : "the Planet Cracker " + this.name) + "! It can destroy planets", ChatFormatting.DARK_RED);
             this.tellCrew("It flies, but the weapon needs power: load fuel rods in engineering and a fusion core at the weapon desk", ChatFormatting.YELLOW);
         }
     }
@@ -947,7 +952,14 @@ final class Cracker extends Vessel {
         if (planet.owner != null && this.crewed(planet.owner)) {
             return planet.owner.equals(this.owner) ? planet.name + " is your own commander's planet" : this.galaxy.ownerName(planet) + " is in the crew";
         }
-        return Invasion.refuse(this.galaxy, p, planet);
+        String bound = p.getUUID().equals(this.owner) ? null : this.bound(planet);
+        return bound != null ? bound : Invasion.refuse(this.galaxy, p, planet);
+    }
+
+    /** Why its commander can't attack who lives there: they're in one empire. Or null. */
+    private String bound(Planet planet) {
+        Civ boss = this.galaxy.civ(this.owner);
+        return boss == null || this.galaxy.empires.bound(boss, planet) == null ? null : planet.name + " is in one empire with " + this.title();
     }
 
     /** Starts to charge for this planet, after `cantCrack` said nothing. Everyone is told. */
@@ -957,6 +969,12 @@ final class Cracker extends Vessel {
         this.aimed = false;
         Invasion.unshield(this.galaxy, this.galaxy.civ(this.owner));
         Invasion.unshield(this.galaxy, this.galaxy.civ(p));
+        if (planet.alien()) {
+            this.galaxy.aliens.attackedBy(this.galaxy.civ(this.owner), planet, "You're cracking their planet");
+            if (!p.getUUID().equals(this.owner)) {
+                this.galaxy.aliens.attackedBy(this.galaxy.civ(p), planet, "You're cracking their planet");
+            }
+        }
         this.galaxy.changed();
         this.galaxy.save(true);
         this.galaxy.announce(this.title() + " is charging its weapon next to " + planet.name + "! In " + CHARGE / 1200 + " minutes it takes aim. Stop it: shoot at the ship out in space, or build a Shield Generator", ChatFormatting.RED);
@@ -1009,7 +1027,8 @@ final class Cracker extends Vessel {
             return;
         }
         if (!this.aimed && this.age % 20 == 0) {
-            String no = !this.galaxy.cracking ? "An op stopped " + this.title() : planet.owner == null ? "Nobody lives on " + planet.name + " any more"
+            String no = !this.galaxy.cracking ? "An op stopped " + this.title() : planet.owner == null && !planet.alien() ? "Nobody lives on " + planet.name + " any more"
+                : planet.alien() && !this.galaxy.aliens.on ? "The " + planet.aliens.title + " are away" : this.bound(planet) != null ? this.bound(planet)
                 : planet.generator != null ? "A Shield Generator went up on " + planet.name : this.galaxy.shielded(planet) ? planet.name + " is shielded" : null;
             if (no != null) {
                 this.callOff(no, false);
@@ -1304,7 +1323,7 @@ final class Cracker extends Vessel {
         }
         this.end("You got out of " + title + " just in time");
         Vec3 at = this.pos;
-        this.galaxy.announce((w == null ? "Nobody stopped its meltdown: " : (p != null ? who(p) : w.name()) + " destroyed ") + title + "!", ChatFormatting.DARK_RED);
+        this.galaxy.announce((w == null ? "Nobody stopped its meltdown: " : this.galaxy.actor(w) + " destroyed ") + title + "!", ChatFormatting.DARK_RED);
         this.particle(ParticleTypes.EXPLOSION_EMITTER, at, 40, 12);
         this.galaxy.space.boom(at, 28);
         Wreck.leftOf(this.galaxy.vessels, at);
@@ -1333,11 +1352,11 @@ final class Cracker extends Vessel {
             double d = p.position().distanceTo(this.pos);
             Rig rig = Rig.under(p);
             boolean angry = this.angryAt(p.getUUID()) || rig != null && rig.players().stream().anyMatch(x -> this.angryAt(x.getUUID()));
-            if (this.mode == Mode.WARN && !angry && d < WARNS && this.warned.putIfAbsent(p.getUUID(), now) == null) {
+            if (this.mode == Mode.WARN && !angry && !this.galaxy.empires.linked(this.owner, p.getUUID()) && d < WARNS && this.warned.putIfAbsent(p.getUUID(), now) == null) {
                 Galaxy.say(p, "This is " + this.title() + ". Stay away: in " + LAST_WORD / 20 + " seconds its turrets shoot at everyone closer than " + (int) TURRETS_REACH + " blocks", ChatFormatting.RED);
                 p.level().playSound(null, p.blockPosition(), SoundEvents.NOTE_BLOCK_BELL.value(), SoundSource.HOSTILE, 1.0F, 0.6F);
             }
-            boolean late = this.mode == Mode.WARN && now - this.warned.getOrDefault(p.getUUID(), now) > LAST_WORD;
+            boolean late = this.mode == Mode.WARN && !this.galaxy.empires.linked(this.owner, p.getUUID()) && now - this.warned.getOrDefault(p.getUUID(), now) > LAST_WORD;
             if (this.mode != Mode.OFF && (angry || late) && d < TURRETS_REACH + 25 && this.galaxy.space.near(p.position(), 0) == null) {
                 targets.add(p);
             }

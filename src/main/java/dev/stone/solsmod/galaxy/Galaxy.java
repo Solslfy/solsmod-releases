@@ -62,7 +62,7 @@ public final class Galaxy {
     /** Straight down from here (below a planet's lowest point) its gravity pulls you back up onto it. */
     private static final int FALL = 14;
     /** For many blocks at once: only the players see it, nothing falls, drops or reacts. */
-    private static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
+    static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
 
     final String name;
     final long seed;
@@ -94,9 +94,15 @@ public final class Galaxy {
     private int nextHaul = 1;
     /** What lay around, hung or stood on a planet, and was counted since the world was saved: after a crash it's there again, and then it goes. */
     final java.util.Set<UUID> taken = new java.util.HashSet<>();
+    /** Reactors, missiles and radiation. */
+    final Nuclear nuclear = new Nuclear(this);
     /** Who broke or hurt something on someone else's planet, and until when (server ticks) every turret shoots at them for it. */
     final Map<UUID, Integer> hostile = new java.util.HashMap<>();
     private static final int ANGRY = 20 * 60 * 5;
+    /** The alien planets' ids begin here, so which planet a new player gets never depends on them. */
+    static final int ALIENS = 100_000;
+    final Aliens aliens = new Aliens(this);
+    final Empires empires = new Empires(this);
     private int nextPlanet = 1;
     private boolean dirty;
     /** Ticks until the planet that's being reset has to be kept loaded again. */
@@ -131,6 +137,8 @@ public final class Galaxy {
             g.invasions.forEach(Invasion::hide);
             g.vessels.hide();
             g.space.collision.hide();
+            g.aliens.clear();
+            g.nuclear.hide();
         }
     }
 
@@ -140,10 +148,13 @@ public final class Galaxy {
     }
 
     static void closeAll() {
+        ALL.values().forEach(g -> g.nuclear.closing());
         ALL.values().forEach(g -> g.save(true));
         ALL.values().forEach(g -> g.invasions.forEach(Invasion::hide));
         ALL.values().forEach(g -> g.vessels.hide());
         ALL.values().forEach(g -> g.space.collision.hide());
+        ALL.values().forEach(g -> g.aliens.clear());
+        ALL.values().forEach(g -> g.nuclear.hide());
         ALL.clear();
     }
 
@@ -209,6 +220,8 @@ public final class Galaxy {
             this.protection = t.getIntOr("protection", 120);
             this.offlineRaids = t.getBooleanOr("offline_raids", true);
             this.cracking = t.getBooleanOr("cracking", true);
+            this.aliens.on = t.getBooleanOr("aliens", true);
+            this.aliens.raidsOn = t.getBooleanOr("alien_raids", true);
             for (var e : t.getListOrEmpty("planets")) {
                 if (e instanceof CompoundTag p) {
                     this.add(Planet.load(p));
@@ -247,6 +260,7 @@ public final class Galaxy {
             if (!t.contains("space_clock")) { // from when people flew between the planets right here
                 this.hangar.findOld(f.resolveSibling("entities"));
             }
+            this.nuclear.load(t.getCompoundOrEmpty("nuclear"));
         } catch (IOException | RuntimeException e) {
             // the unreadable file is kept: starting without it is better than a server that can't start
             SolsMod.LOGGER.error("Couldn't read the galaxy of sub server {}. It's kept as {}.broken; restore a backup with /solsmod-backup restore", this.name, f, e);
@@ -256,6 +270,7 @@ public final class Galaxy {
             this.invasions.clear();
             this.hauls.clear();
             this.vessels.clear();
+            this.nuclear.clear();
             try {
                 Files.move(f, f.resolveSibling(FILE + ".broken"), StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException ignored) {
@@ -274,6 +289,8 @@ public final class Galaxy {
         t.putInt("protection", this.protection);
         t.putBoolean("offline_raids", this.offlineRaids);
         t.putBoolean("cracking", this.cracking);
+        t.putBoolean("aliens", this.aliens.on);
+        t.putBoolean("alien_raids", this.aliens.raidsOn);
         ListTag list = new ListTag();
         this.planets.values().forEach(p -> list.add(p.save()));
         t.put("planets", list);
@@ -295,6 +312,7 @@ public final class Galaxy {
         t.put("hauls", hauls);
         t.putLongArray("taken", this.taken.stream().flatMapToLong(id -> java.util.stream.LongStream.of(id.getMostSignificantBits(), id.getLeastSignificantBits())).toArray());
         this.vessels.save(t);
+        t.put("nuclear", this.nuclear.save());
         Path f = this.file();
         Path part = f.resolveSibling(FILE + ".part");
         try {
@@ -384,13 +402,61 @@ public final class Galaxy {
         this.changed();
     }
 
+    /**
+     * A new planet of this alien people, in a free square a flight away from the station. Squares where a chunk was made
+     * already stay as they are, so it can also come into a galaxy that exists. Null when there's no such square.
+     */
+    synchronized Planet createAlien(People people) {
+        int id = ALIENS;
+        while (this.planets.containsKey(id)) {
+            id++;
+        }
+        Random r = new Random(this.seed ^ id * 0x9E3779B97F4A7C15L);
+        for (int i = 0; i < 600; i++) {
+            int ring = 2 + i / 30; // close by first, further out when it's full there
+            int x = r.nextInt(ring * 2 + 1) - ring;
+            int z = r.nextInt(ring * 2 + 1) - ring;
+            long key = Planet.cellKey(x, z);
+            if (Math.max(Math.abs(x), Math.abs(z)) < 2 || this.cells.containsKey(key) || this.spoiled.contains(key)
+                || this.planets.values().stream().anyMatch(p -> p.aliens != null && Math.max(Math.abs(p.cellX - x), Math.abs(p.cellZ - z)) < 2)) {
+                continue;
+            }
+            Planet p = Planet.alien(id, x, z, r.nextLong(), people);
+            if (this.planets.values().stream().anyMatch(o -> o.name.equalsIgnoreCase(p.name))) {
+                continue;
+            }
+            this.space.place(p);
+            this.add(p);
+            this.changed();
+            return p;
+        }
+        return null;
+    }
+
     List<Planet> ownedBy(UUID who) {
         return this.planets.values().stream().filter(p -> !p.destroyed && who.equals(p.owner)).toList();
     }
 
     String ownerName(Planet p) {
         Civ c = p.owner == null ? null : this.civs.get(p.owner);
-        return c == null ? "nobody" : c.name();
+        return c != null ? c.name() : p.alien() ? "the " + p.aliens.title : "nobody";
+    }
+
+    /** Their name in what others are told about something they did: never that of someone who's vanished. */
+    String actor(Civ c) {
+        return this.actor(c.id, c.realName);
+    }
+
+    /** The same for someone this galaxy may not know (any more). */
+    String actor(UUID who, String otherwise) {
+        ServerPlayer p = this.server.getPlayerList().getPlayer(who);
+        Civ c = this.civ(who);
+        return p != null && dev.stone.solsmod.sub.Vanish.is(p) ? "Someone" : c == null ? otherwise : c.name();
+    }
+
+    /** The same for whoever gets there or looks at it. */
+    String whose(Planet p) {
+        return p.owner != null ? this.ownerName(p) + "'s planet" : p.alien() ? "home of the " + p.aliens.title : "nobody's planet";
     }
 
     /** Is this someone's new home that can't be attacked yet, or is it being reset for them? */
@@ -424,7 +490,7 @@ public final class Galaxy {
 
     /** Do this planet's turrets shoot at this player? Also at a guest or op who started to break things here. */
     boolean turretsShoot(Planet p, ServerPlayer who) {
-        return p.owner != null && !this.welcome(p, who) && (!this.mayVisit(p, who) || this.hostile.getOrDefault(who.getUUID(), 0) > this.server.getTickCount());
+        return p.owner != null && !this.welcome(p, who) && (!this.mayVisit(p, who) && !this.empires.linked(p.owner, who.getUUID()) || this.hostile.getOrDefault(who.getUUID(), 0) > this.server.getTickCount());
     }
 
     static boolean op(ServerPlayer p) {
@@ -665,6 +731,9 @@ public final class Galaxy {
         this.space.forget(c.id);
         Planet planet = this.settle(p, c);
         p.inventoryMenu.sendAllDataToRemote();
+        if (!c.kits.isEmpty()) {
+            say(p, "The kits you bought are still yours: /galaxy kits. Each unlocks again in its age", ChatFormatting.GREEN);
+        }
         title(p, "Start over", gaveUp ? planet.name + " is like new again" : "Your planet is gone. Rebuild on a new one", gaveUp ? ChatFormatting.GREEN : ChatFormatting.RED);
     }
 
@@ -716,7 +785,7 @@ public final class Galaxy {
             return;
         }
         SubServers.teleportTo(op, this.level(), this.standOn(planet), op.getYRot(), 0.0F);
-        say(op, "You're on " + planet.name + " (" + (planet.owner == null ? "nobody's planet" : this.ownerName(planet) + "'s planet") + "). /galaxy mod takes you to the next one", ChatFormatting.LIGHT_PURPLE);
+        say(op, "You're on " + planet.name + " (" + this.whose(planet) + "). /galaxy mod takes you to the next one", ChatFormatting.LIGHT_PURPLE);
     }
 
     /** A safe place to stand near the middle of the planet's top, whatever was built or dug there since. */
@@ -768,6 +837,7 @@ public final class Galaxy {
             return;
         }
         g.vessels.leaving(p);
+        g.nuclear.left(p.getUUID());
         Rig rig = Rig.under(p);
         if (rig != null && rig.pilot() == p && rig.players().size() == 1) {
             c.flying = rig.stored();
@@ -903,6 +973,7 @@ public final class Galaxy {
             c.home = -1;
             c.startOver = true;
             c.flying = null;
+            this.empires.fall(c);
             if (p != null) {
                 say(p, "Your home " + planet.name + " " + how + ". You have no planet left: you start over on a new one.", ChatFormatting.RED);
             }
@@ -923,6 +994,8 @@ public final class Galaxy {
         String loser = this.ownerName(planet);
         this.lost(planet, "was conquered by " + winnerName);
         planet.owner = winner;
+        this.aliens.changedHands(planet);
+        this.nuclear.changedHands(planet.id);
         Civ w = this.civs.get(winner);
         if (w != null && this.home(w) == null) {
             // their last planet fell while their troops were still fighting for this one: they live on here
@@ -958,10 +1031,12 @@ public final class Galaxy {
         if (by != null) { // (nobody collects anything when no one did it)
             haul = this.newHaul(by, ship, planet.id, planet.name);
         }
+        this.aliens.changedHands(planet);
+        this.nuclear.forget(planet.id);
         this.announce(byName + " destroyed " + planet.name + ", the planet of " + loser + "!", ChatFormatting.DARK_RED);
         for (Rig rig : Rig.all()) {
             if (rig.root.level() == level && rig.position().distanceTo(planet.center()) <= planet.skyRadius()) {
-                if (haul != null && rig.invasion == null) {
+                if (haul != null && rig.invasion == null && rig.missile == null) {
                     haul.addRig(rig.state().getStringOr("ship", ""), Salvage.packed(rig.type, rig.state()), level.registryAccess());
                 }
                 rig.blowUp();
@@ -1013,6 +1088,9 @@ public final class Galaxy {
         } else if (rig != null) {
             rig.nextPilot(); // someone still in it takes over
         }
+        this.aliens.changedHands(home);
+        this.empires.fall(c);
+        this.nuclear.forget(home.id);
         this.add(home.again());
         c.home = -1;
         c.shield = 0;
@@ -1026,7 +1104,7 @@ public final class Galaxy {
         wipe(p);
         SubServers.teleportTo(p, this.level(), station(), p.getYRot(), 0.0F);
         SubServers.savePlayer(p);
-        this.announce(c.name() + " gave up and starts over on " + home.name, ChatFormatting.YELLOW);
+        this.announce(this.actor(c) + " gave up and starts over on " + home.name, ChatFormatting.YELLOW);
         say(p, home.name + " is being made new again. Wait here on the station: it usually takes less than a minute.", ChatFormatting.GREEN);
         return true;
     }
@@ -1319,6 +1397,7 @@ public final class Galaxy {
             this.taken.clear();
             this.changed();
         }
+        this.nuclear.worldSaved();
         for (Planet p : this.planets.values()) {
             if (p.grownSaved != p.grown || p.blownSaved != p.blown || p.resetSaved != p.reset) {
                 p.grownSaved = p.grown;
@@ -1345,6 +1424,21 @@ public final class Galaxy {
         if (p.generatorMissing >= 3) {
             p.generator = null;
             p.generatorMissing = 0;
+            this.changed();
+        }
+    }
+
+    /** The same for a Citadel: it would keep order for ever. */
+    private void checkCitadel(Planet p) {
+        if (p.citadel == null || !this.level().isPositionEntityTicking(p.citadel)) {
+            return;
+        }
+        BlockPos at = p.citadel;
+        boolean there = Rig.all().stream().anyMatch(r -> r.type == RigType.CITADEL && r.root.level() == this.level() && r.root.blockPosition().equals(at));
+        p.citadelMissing = there ? 0 : p.citadelMissing + 1;
+        if (p.citadelMissing >= 3) {
+            p.citadel = null;
+            p.citadelMissing = 0;
             this.changed();
         }
     }
@@ -1478,14 +1572,19 @@ public final class Galaxy {
             if (!p.isDeadOrDying() && !SubServers.waitsForLobby(p)) {
                 this.tick(p, now);
                 ShieldDome.show(this, p, now);
+                this.nuclear.radiate(p, now);
             }
         }
         for (Invasion i : List.copyOf(this.invasions)) {
             i.tick();
         }
+        this.aliens.tick(now);
+        this.empires.tick(now);
+        this.nuclear.tick();
         for (Planet p : this.planets.values()) {
             if (now % 100 == 0) {
                 this.checkGenerator(p);
+                this.checkCitadel(p);
             }
         }
         for (Planet p : this.planets.values()) {
@@ -1550,7 +1649,7 @@ public final class Galaxy {
             c.seen = id;
             if (here != null) {
                 boolean mine = c.id.equals(here.owner);
-                p.sendOverlayMessage(Component.literal(here.name + ", " + (mine ? "your planet" : here.owner == null ? "nobody's planet" : this.ownerName(here) + "'s planet"))
+                p.sendOverlayMessage(Component.literal(here.name + ", " + (mine ? "your planet" : this.whose(here)))
                     .withStyle(mine ? ChatFormatting.GREEN : ChatFormatting.YELLOW));
             } else if (now % 20 == 0 || Rig.under(p) == null) {
                 p.sendOverlayMessage(Component.literal("Space").withStyle(ChatFormatting.DARK_AQUA));

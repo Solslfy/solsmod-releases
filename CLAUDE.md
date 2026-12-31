@@ -21,7 +21,7 @@ Code layout (`splitEnvironmentSourceSets`: `src/main` runs on both sides, `src/c
   `FastHoppers.java`, `ItemPassMemory.java`, and packages: `sub/` (sub servers, lobby, ranks, homes, `/rtp`,
   `/tpa`, backups, disguise, vanish, world export/import, per-sub settings), `pearl/` (Pearl Drop, NPCs),
   `copycat/`, `sorter/` (sorter hopper), `autodropper/`, `sensor/`, `glass/`, `guardian/`, `pulse/`,
-  `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions),
+  `galaxy/` (galaxy sub servers: planets, ages, ships, guns, invasions, nuclear things, power armor, kits),
   `assistant/` (AI assistant NPC, `AssistantPlayer` + `FakeConnection` fake players),
   `agent/` (`/agent`: the owner talks to their code agent from the game, only the account Solslfy).
 - `dev/stone/eventdetector/`: Event Detector. `com/stone/wirelessredstone/`: Wireless Redstone (`FrequencyData` knows every
@@ -147,7 +147,7 @@ Before you call anything done, go through who can meet it, and test the ones it 
   planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
 - **Space in a galaxy** (`SolarSystem`, the galaxy's `_end` world): `Galaxy.of(level)` is only the planets' world, `SolarSystem.of(level)` only space,
-  `Galaxy.around(level)` either. Where something is comes from the saved clock alone (`space.at(planet, clock)`: its `Orbit`, or `Collision` while two
+  `Galaxy.around(level)` either. `galaxy.players()` is everyone in both: for who's on a planet use `galaxy.on(player)` or `playersOn(planet)`, never a player's position alone. Where something is comes from the saved clock alone (`space.at(planet, clock)`: its `Orbit`, or `Collision` while two
   planets are leaving theirs), never store it. A planet's `orbit` number is its own: two planets may never share one. The sun and the balls are only on each player's
   screen (`SkyView`, looks in `BallLook`): what's further than they can see is drawn closer and smaller, riding on them.
   A ship goes from one world to the other with `Rig.travel` only, on a new entity (`Rig.root` changes). `Galaxy.trips` knows how often each went, so any copy from before a crash is thrown
@@ -155,6 +155,21 @@ Before you call anything done, go through who can meet it, and test the ones it 
   y 200, over every orbit). The Explorer Rocket (`SpaceProgram`) flies in stages kept in `Rig.more`, and gets shorter (`Rig.lift`, `Rig.height`); only who has been in space (`Civ.program`) can build ships.
   A `Collision` never touches ground that isn't `wild` (like the planet was made, far from houses, beds and rigs). Hurt someone before you move them to another world, not after: nothing hurts a player who's changing worlds.
 - **Someone leaves**: use `PlayerLeaves.EVENT`, never `ServerPlayConnectionEvents.DISCONNECT`: Fabric calls that on the network's thread when the player's game closes the connection.
+- **Galaxy's Nuclear Age** (`Nuclear`, `Missile`, `Reactor`, `Machines`, `Suit`, `Kit`): `galaxy.nuclear` holds and saves radiation, craters and missiles;
+  whatever makes a planet new or takes it away calls `nuclear.forget`, and one that only gets another owner `nuclear.changedHands` (its craters are finished). A rig that's used up for good (launched, melted down) goes through `nuclear.spend`, or a
+  crash brings it back. What a machine keeps is in `Rig.more` (saved, and packed up with it), and a rig's `age` runs twice as fast while a reactor runs
+  (`Reactor.powers`): time real seconds with the game time. `RigType.WARHEAD` has the same gear as `MISSILE` and must stay after it. A power armor's
+  `Gear` is only its icon in the workshop: the pieces come from `Suit.pieces` (`Gear.stacks`), with their own tag (`Gear.of` is null for them), power and modules
+  on the chest piece, and boosts that are never saved (transient modifiers). A material with no cost (`Gear.built`) can't be built. A kit has
+  nothing from a later age and no diamonds. A new item look goes in `SolsPolymer.LOOKS_SINCE`.
+- **Aliens and empires** (`galaxy/Aliens`, `Empires`): `Planet.aliens` is whose land and `Village` a planet has, for good (it comes from the seed: changing
+  `Village`, `People` or an alien `Land` changes planets that exist). `Planet.alien()` = they still have it themselves: `owner` is null then too, so "nobody's planet" is
+  `owner == null && !alien()`. Their planets' ids begin at `Galaxy.ALIENS`, so which planet a new player gets never depends on them.
+  Who lives there, guards, raiders and soldiers (`Fighter`) are never saved (`Rig.TEMP`): only who's dead (`Town.dead`), how many soldiers there are and how many rebels are
+  left, and they're made again when a player is there. A new kind of fighter needs a side in `Fighter.fights`, `with` and `attacks` (turrets). Nothing they do drops anything.
+  Before a planet gets another owner or is reset, call `Aliens.changedHands`. What the traders sell can never be made into what one of them buys (a test looks at every recipe):
+  keep that when you add a `Deal`. Tribute is made for time played, never taken from anyone. `Empires.bound` says who can't attack whom. Who may hurt a guard or soldier is
+  `Fighter.with` and `foe`: nothing hurts them that they wouldn't shoot back at. What others are told about someone's doing names them with `Galaxy.actor` ("Someone" while vanished).
 - **Ships you walk around in** (`galaxy/Vessel`, `Vessels`): the Planet Cracker (`Cracker`) and wrecks (`Wreck`) are a look out in space
   (`CrackerHull`, `Arms.prop`) plus rooms of real blocks at x 30,000 and up in the same world, 512 blocks for each slot. Whoever is in there is at a
   completely different place than the ship: everything that looks for people or things in space must skip `Vessels.zone(level, pos)`, and what they see
@@ -162,6 +177,7 @@ Before you call anything done, go through who can meet it, and test the ones it 
   them, or ships that exist keep the old ones. `Civ.aboard` is what lets someone stay in there after a restart, `Vessel.docked` says which ships are in
   the hangar (the truth after a crash). A vessel only goes through `end`, which brings everyone home and gives their ships back.
   Its shot ends in an `Invasion` with `ship` set (90 seconds, the focus over the planet); one without a ship is from before 1.104.0.
+  Over an alien planet that countdown only goes on while someone of the crew is with the ship (`Cracker.manned`) or somebody is on the planet, and they mind from the moment it charges.
 - **What a destroyed planet leaves** (`Haul`, `Salvage`): counted chunk by chunk right before each chunk is blown up, and saved together with
   `Planet.counted`, so nothing counts twice after a crash. Everything taken out of a hold or crate saves the galaxy and the player at once.
 - **Settings**: a new server setting needs the config field in all five places above, an

@@ -1,7 +1,9 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.sub.Disguise;
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
@@ -32,6 +34,8 @@ final class Civ {
     final Set<UUID> helpers = new LinkedHashSet<>();
     /** Anyone may visit: the shield lets them through (they still can't touch anything while it's up) and turrets leave them alone. */
     boolean open;
+    /** The kits they bought (`Kit.id()`), and when they can take each again (milliseconds since 1970). They stay when they start over. */
+    final java.util.Map<String, Long> kits = new java.util.LinkedHashMap<>();
     /** The planet their ship points them to, or -1. */
     int course = -1;
     /** They've been in space: from then on the workshop builds them ships that go anywhere. */
@@ -42,6 +46,15 @@ final class Civ {
     int aboard = -1;
     /** The wreck or Planet Cracker their ship points them to, or -1. */
     int seek = -1;
+    /** What each alien people they've met thinks of them. */
+    final Map<People, Standing> standings = new EnumMap<>(People.class);
+    /** The empire they founded, or null. */
+    Empire empire;
+    /** Whose vassal they are, or null, and how many ticks of playing they still have to stay after giving in to an invasion. */
+    UUID lord;
+    int sworn;
+    /** Ticks of playing since their lord's last tribute. */
+    int served;
     /** The planet they were on a moment ago, to say it when they get to another one. Not saved. */
     int seen = -1;
 
@@ -74,9 +87,23 @@ final class Civ {
         t.put("friends", list(this.friends));
         t.put("helpers", list(this.helpers));
         t.putBoolean("open", this.open);
+        CompoundTag bought = new CompoundTag();
+        this.kits.forEach(bought::putLong);
+        t.put("kits", bought);
         if (this.flying != null) {
             t.put("flying", this.flying);
         }
+        CompoundTag aliens = new CompoundTag();
+        this.standings.forEach((people, s) -> aliens.put(people.name(), s.save()));
+        t.put("aliens", aliens);
+        if (this.empire != null) {
+            t.put("empire", this.empire.save());
+        }
+        if (this.lord != null) {
+            t.putString("lord", this.lord.toString());
+        }
+        t.putInt("sworn", this.sworn);
+        t.putInt("served", this.served);
         return t;
     }
 
@@ -100,7 +127,17 @@ final class Civ {
         read(t.getListOrEmpty("friends"), c.friends);
         read(t.getListOrEmpty("helpers"), c.helpers);
         c.open = t.getBooleanOr("open", false);
+        CompoundTag bought = t.getCompoundOrEmpty("kits");
+        bought.keySet().forEach(k -> c.kits.put(k, bought.getLongOr(k, 0L)));
         c.flying = t.getCompound("flying").orElse(null);
+        CompoundTag aliens = t.getCompoundOrEmpty("aliens");
+        for (People people : People.values()) {
+            aliens.getCompound(people.name()).ifPresent(s -> c.standings.put(people, Standing.load(s)));
+        }
+        c.empire = t.getCompound("empire").map(Empire::load).orElse(null);
+        c.lord = Galaxy.uuid(t.getStringOr("lord", ""));
+        c.sworn = t.getIntOr("sworn", 0);
+        c.served = t.getIntOr("served", 0);
         return c;
     }
 

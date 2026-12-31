@@ -315,8 +315,8 @@ abstract class CrackerMenu extends Panel {
                 Planet p = all.get(i);
                 boolean on = s.course == p.id;
                 Item look = PlanetType.block(p.type.ground).getBlock().asItem();
-                this.put(FIRST + i, new ItemStack(look == Items.AIR ? Items.STONE : look), p.name, on ? ChatFormatting.AQUA : p.owner == null ? ChatFormatting.GRAY : s.crewed(p.owner) ? ChatFormatting.GREEN : ChatFormatting.RED, List.of(
-                    Gear.line(p.owner == null ? "Nobody lives here" : "Owner: " + this.galaxy.ownerName(p), ChatFormatting.WHITE), Gear.line(Math.round(s.gap(p)) + " blocks away", ChatFormatting.GRAY),
+                this.put(FIRST + i, new ItemStack(look == Items.AIR ? Items.STONE : look), p.name, on ? ChatFormatting.AQUA : p.alien() ? ChatFormatting.LIGHT_PURPLE : p.owner == null ? ChatFormatting.GRAY : s.crewed(p.owner) ? ChatFormatting.GREEN : ChatFormatting.RED, List.of(
+                    Gear.line(p.alien() ? "Home of the " + p.aliens.title : p.owner == null ? "Nobody lives here" : "Owner: " + this.galaxy.ownerName(p), ChatFormatting.WHITE), Gear.line(Math.round(s.gap(p)) + " blocks away", ChatFormatting.GRAY),
                     Gear.line(on ? "The autopilot flies there now" : "Click: the autopilot flies there", ChatFormatting.YELLOW)), on, right -> {
                     if (!s.can(this.player, Cracker.Role.PILOT)) {
                         this.no("The commander didn't make you a pilot");

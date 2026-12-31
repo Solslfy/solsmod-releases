@@ -62,6 +62,17 @@ final class Arms {
         return exploding;
     }
 
+    /** Runs one of our own explosions that isn't one of the game's. */
+    static void whileExploding(Runnable what) {
+        boolean was = exploding;
+        exploding = true;
+        try {
+            what.run();
+        } finally {
+            exploding = was;
+        }
+    }
+
     /** Is this spot inside a new planet's shield, which this shooter can't hurt anything in? */
     private static boolean shielded(ServerLevel level, Entity by, Vec3 at) {
         Galaxy g = Galaxy.of(level);
@@ -216,7 +227,7 @@ final class Arms {
         double best = from.distanceToSqr(end);
         Entity ride = by.getRootVehicle();
         for (Entity e : level.getEntities(by, new AABB(from, end).inflate(1.0), x -> x.isPickable() && x.isAlive() && !x.isSpectator() && !Vanish.is(x))) {
-            if (e.getRootVehicle() == ride || Invasion.friendly(by, e) || Guard.friendly(by, e) || own != null && (Rig.of(e) == own || Rig.under(e) == own)) {
+            if (e.getRootVehicle() == ride || Invasion.friendly(by, e) || Fighter.friendly(by, e) || Guard.friendly(by, e) || own != null && (Rig.of(e) == own || Rig.under(e) == own)) {
                 continue;
             }
             AABB box = e.getBoundingBox().inflate(0.12);
@@ -258,11 +269,15 @@ final class Arms {
     static void hurt(ServerLevel level, Entity by, Entity hit, float damage) {
         Rig rig = Rig.of(hit);
         if (rig != null) {
-            rig.hurt(damage, by);
+            rig.hurt(rig.invasion != null && Fighter.of(by) != null ? 1 : damage, by); // guards alone take a while for a beacon, so an attacker has time to beat them
             return;
         }
         hit.invulnerableTime = 0; // every bullet counts, not only the first of each half second
-        hit.hurtServer(level, source(level, by), damage);
+        DamageSource source = source(level, by);
+        if (source.getEntity() == null && Fighter.of(hit) != null) {
+            source = new DamageSource(source.typeHolder(), by); // a turret whose owner is away: soldiers look at who shoots them
+        }
+        hit.hurtServer(level, source, damage);
         hit.invulnerableTime = 0;
     }
 
@@ -414,14 +429,16 @@ final class Arms {
         Galaxy galaxy = Galaxy.of(level);
         if (galaxy != null && by instanceof ServerPlayer p) {
             galaxy.attacked(p, at);
+            galaxy.aliens.blewUp(p, at);
         }
         LivingEntity who = by instanceof LivingEntity l ? l : null;
         breaks &= !Vessels.zone(level, at); // the rooms of ships stay whole
+        boolean was = exploding;
         exploding = true;
         try {
             level.explode(who, level.damageSources().explosion(who, who), null, at.x, at.y, at.z, power, false, breaks && galaxy == Galaxy.around(level) ? Level.ExplosionInteraction.TNT : Level.ExplosionInteraction.NONE);
         } finally {
-            exploding = false;
+            exploding = was;
         }
         Vessels.explosion(level, by, at, power);
         double reach = power * 2;

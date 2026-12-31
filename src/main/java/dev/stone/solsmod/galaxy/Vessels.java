@@ -234,7 +234,7 @@ final class Vessels {
         this.add(made);
         this.galaxy.save(true);
         SubServers.savePlayer(p);
-        this.galaxy.announce((Vanish.is(p) ? "Someone" : c.name()) + " began to build a Planet Cracker out in space", ChatFormatting.GOLD);
+        this.galaxy.announce(this.galaxy.actor(c) + " began to build a Planet Cracker out in space", ChatFormatting.GOLD);
         Galaxy.title(p, "Your Planet Cracker", "/galaxy cracker shows what it needs", ChatFormatting.GOLD);
         return true;
     }
