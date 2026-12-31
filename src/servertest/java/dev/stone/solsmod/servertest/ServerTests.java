@@ -188,6 +188,28 @@ public final class ServerTests implements ModInitializer {
         return this.server.getPlayerList().getPlayer(c.uuid());
     }
 
+    /** Where they are for the server and in their own game, and whether the world around them runs: for what a failed test says. */
+    public String where(TestClient c) {
+        return fromServer(() -> {
+            ServerPlayer p = player(c);
+            if (p == null) {
+                return c.name + " is gone (" + c.disconnected() + ")";
+            }
+            var chunks = p.level().getChunkSource();
+            String tickets;
+            try {
+                var field = chunks.getClass().getDeclaredField("ticketStorage");
+                field.setAccessible(true);
+                tickets = ((net.minecraft.world.level.TicketStorage) field.get(chunks)).getTickets(p.chunkPosition().pack()).toString();
+            } catch (ReflectiveOperationException e) {
+                tickets = "?";
+            }
+            return c.name + " is in " + p.level().dimension().identifier() + " at " + p.position() + (p.isDeadOrDying() ? ", dead" : "") + (p.isSpectator() ? ", watching" : "") + ", in their game at " + c.position()
+                + ", their chunk " + p.chunkPosition() + " (last " + p.getLastSectionPos() + ") " + (p.level().isPositionEntityTicking(p.blockPosition()) ? "runs" : "stands still") + ", tickets " + tickets
+                + ", " + chunks.getChunkDebugData(p.chunkPosition()) + ", tick " + this.server.getTickCount();
+        });
+    }
+
     /** Runs a command from the console. */
     public void command(String command) {
         onServer(() -> this.server.getCommands().performPrefixedCommand(this.server.createCommandSourceStack(), command));

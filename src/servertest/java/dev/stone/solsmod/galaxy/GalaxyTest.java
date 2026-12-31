@@ -76,6 +76,7 @@ public final class GalaxyTest {
         tests.put("galaxy: station and shield can't be touched", t -> new GalaxyTest(t).untouchable());
         tests.put("galaxy: a shield covers sorter hoppers, sensors and wireless redstone", t -> new GalaxyTest(t).shieldedSettings());
         tests.put("galaxy: two in a ship", t -> new GalaxyTest(t).crew());
+        tests.put("galaxy: quitting the game in a ship", t -> new GalaxyTest(t).quits());
         tests.put("galaxy: logging in without a lobby", t -> new GalaxyTest(t).noLobby());
         tests.put("galaxy: server crash after joining", t -> new GalaxyTest(t).crash());
         tests.put("galaxy: crash right after a new start", t -> new GalaxyTest(t).crashAfterStart());
@@ -153,7 +154,11 @@ public final class GalaxyTest {
     }
 
     private void ready(TestClient c) {
-        this.t.waitFor("the chunks around " + c.name, () -> this.p(c).level().isPositionEntityTicking(this.p(c).blockPosition()));
+        try {
+            this.t.waitFor("the chunks around " + c.name, () -> this.p(c).level().isPositionEntityTicking(this.p(c).blockPosition()));
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + ". " + this.t.where(c), e);
+        }
         sleep(600);
     }
 
@@ -2228,6 +2233,34 @@ public final class GalaxyTest {
         } finally {
             this.t.command("solsmod-sub lobby on");
         }
+        this.clearRigs();
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger ELSEWHERE = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * When a player's game closes the connection, Fabric says so on the network's thread. Taking their ship out of the world
+     * there broke the world's lists now and then: the server crashed, or nothing around them moved any more when they came back.
+     */
+    private void quits() {
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_UNLOAD.register((e, level) -> {
+            if (!level.getServer().isSameThread()) {
+                ELSEWHERE.incrementAndGet();
+            }
+        });
+        for (int i = 0; i < 3; i++) {
+            this.in(this.a);
+            this.clearRigs();
+            BlockPos at = this.floor(this.a);
+            this.t.onServer(() -> this.p(this.a).getInventory().clearContent());
+            Rig ship = this.place(this.a, Gear.FIGHTER, at.offset(3, -1, 3));
+            this.board(this.a, ship);
+            this.t.leave(this.a);
+            check(this.t.fromServer(ship.root::isRemoved), "the ship stayed behind");
+            check(ELSEWHERE.get() == 0, ELSEWHERE.get() + " entities were taken out of the world by another thread");
+            this.a = this.t.join("GalA");
+        }
+        this.in(this.a);
         this.clearRigs();
     }
 

@@ -169,8 +169,8 @@ public final class NuclearTest {
         try {
             this.t.waitFor(c.name + " to place a " + gear.title, () -> this.rig(RigType.of(gear)) != null);
         } catch (AssertionError e) {
-            throw new AssertionError(e.getMessage() + ". They're at " + this.t.fromServer(() -> this.p(c).position()) + " (their game says " + c.position() + "), clicked " + on + " with "
-                + this.t.fromServer(() -> this.p(c).getMainHandItem()) + " and were told " + c.overlays().stream().skip(Math.max(0, c.overlays().size() - 3)).toList(), e);
+            throw new AssertionError(e.getMessage() + ", who clicked " + on + " with " + this.t.fromServer(() -> this.p(c).getMainHandItem()) + " and was told "
+                + c.overlays().stream().skip(Math.max(0, c.overlays().size() - 3)).toList() + ". " + this.t.where(c), e);
         }
         check(this.t.fromServer(() -> this.p(c).getInventory().getItem(c.slot()).isEmpty()), "placing a " + gear.title + " should use it up");
         sleep(300);
@@ -365,10 +365,10 @@ public final class NuclearTest {
         int age = this.t.fromServer(drill::age);
         try {
             this.t.waitFor("a drill to find uranium", () -> this.in(chest, is(Gear.URANIUM)) > 0);
-        } catch (AssertionError e) { // it happened once and never again: this says why, if it does
+        } catch (AssertionError e) {
             throw new AssertionError(e.getMessage() + this.t.fromServer(() -> ": the drill at " + drill.position() + " (gone: " + drill.root.isRemoved() + ") worked for " + (drill.age() - age) + " ticks for "
                 + drill.owner() + " in the " + this.g.civ(drill.owner()).age + ", " + BlockPos.betweenClosedStream(at.offset(1, -4, -2), at.offset(4, -3, 2)).filter(pos -> Rig.isOre(level.getBlockState(pos))).count()
-                + " of 40 ores left, " + this.p(this.a).getUUID() + " is at " + this.p(this.a).position() + " in " + this.p(this.a).level().dimension().identifier() + ", planet around " + at));
+                + " of 40 ores left. ") + this.t.where(this.a), e);
         }
         // it stacks, and does nothing when it's clicked
         this.hold(this.a, Gear.URANIUM.stack().copyWithCount(3));
