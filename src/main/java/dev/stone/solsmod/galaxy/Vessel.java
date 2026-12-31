@@ -63,6 +63,9 @@ abstract class Vessel {
     int age;
     /** Its hangar was looked at since it was loaded. */
     private boolean counted;
+    /** How many ticks its hangar has been loaded. Ships in it are there a moment after its chunks are. */
+    private int open;
+    private static final int OPENS = 5;
     /** It's over: destroyed, or drifted away. */
     boolean gone;
 
@@ -281,6 +284,8 @@ abstract class Vessel {
 
     void tick() {
         this.age++;
+        this.open = this.plan().spots("bay").stream().allMatch(b -> this.level().areEntitiesLoaded(ChunkPos.pack(this.block(b)))) ? this.open + 1 : 0;
+        this.counted &= this.open > 0;
         this.look();
         List<ServerPlayer> aboard = this.aboard();
         if (aboard.isEmpty()) {
@@ -328,13 +333,19 @@ abstract class Vessel {
         return d;
     }
 
-    /** What's in the hangar now. Only right while someone is there: else its chunks may not be loaded. */
+    /** Loads the hangar, for a ship that comes near. */
+    private void openHangar() {
+        for (BlockPos b : this.plan().spots("bay")) {
+            this.level().getChunkSource().addTicketWithRadius(TicketType.PORTAL, ChunkPos.containing(this.block(b)), 0);
+        }
+    }
+
+    /** What's in the hangar now. Nothing changes while it isn't loaded: it isn't empty then. */
     void countRigs() {
+        if (this.open < OPENS) {
+            return;
+        }
         if (!this.counted) {
-            List<BlockPos> bays = this.plan().spots("bay").stream().map(this::block).toList();
-            if (!bays.stream().allMatch(b -> this.level().areEntitiesLoaded(ChunkPos.pack(b)))) {
-                return;
-            }
             this.counted = true;
             this.missing(); // the world was saved before the ship flew in, and then the server crashed
         }
@@ -539,9 +550,18 @@ abstract class Vessel {
             return true;
         }
         List<ServerPlayer> crew = rig.players();
+        if (!crew.isEmpty() && (this.open == 0 || this.age % 40 == 0)) {
+            this.openHangar();
+        }
         if (!crew.isEmpty() && at.distanceTo(this.mouth()) < this.mouthSize() + rig.type.half * 0.5) {
             String no = rig.type == RigType.EXPLORER ? "This rocket can't dock here: it only goes back to its planet" : crew.stream().map(this::refuse).filter(x -> x != null).findFirst().orElse(null);
+            if (no == null && this.open < OPENS) {
+                rig.velocity = Vec3.ZERO; // which places are free is only known once the ships in it are there
+                crew.forEach(p -> p.sendOverlayMessage(Component.literal("The hangar opens...").withStyle(ChatFormatting.AQUA)));
+                return true;
+            }
             if (no == null) {
+                this.countRigs(); // (also puts back a ship a crash took out of it)
                 this.enter(rig);
                 return false;
             }

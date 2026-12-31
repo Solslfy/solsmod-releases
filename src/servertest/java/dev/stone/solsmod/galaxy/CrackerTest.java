@@ -42,6 +42,10 @@ public final class CrackerTest extends GalaxyPlay {
         tests.put("cracker: beaten", t -> new CrackerTest(t).beaten());
         tests.put("cracker: what it may not do", t -> new CrackerTest(t).refused());
         tests.put("cracker: wrecks", t -> new CrackerTest(t).wrecks());
+        tests.put("cracker: ops stop it, and it waits for who's away", t -> new CrackerTest(t).stopped());
+        tests.put("cracker: who it leaves alone, and the shuttle", t -> new CrackerTest(t).leftAlone());
+        tests.put("cracker: a hangar that isn't loaded", t -> new CrackerTest(t).unloaded());
+        tests.put("cracker: its pilot when it blows up, and dying in a wreck", t -> new CrackerTest(t).thrownOut());
     }
 
     private CrackerTest(ServerTests t) {
@@ -1057,6 +1061,178 @@ public final class CrackerTest extends GalaxyPlay {
         sleep(8000);
         check(this.t.fromServer(() -> this.g.vessels.wrecks().size()) <= Vessels.WRECKS, "there are too many wrecks");
         this.t.leave(b);
+    }
+
+    private int charge(Cracker ship) {
+        return this.t.fromServer(() -> ship.charge);
+    }
+
+    /** `crackers off` stops it at any moment, and nobody loses a planet right after a restart, or while they're away when that's not allowed. */
+    private void stopped() throws Exception {
+        TestClient a = this.join("CrackA");
+        TestClient b = this.join("CrackB");
+        Planet victim = this.home(b);
+        Cracker ship = this.shipNextTo(a, victim);
+        this.aboard(a, ship, "bridge");
+        try {
+            this.t.onServer(() -> charged(ship, this.p(a), victim));
+            this.t.waitFor("it to take aim", () -> this.g.invasionOf(victim) != null);
+            this.t.command("solsmod-sub galaxy " + NAME + " crackers off");
+            sleep(500);
+            check(this.t.fromServer(() -> this.g.invasionOf(victim) == null && ship.target < 0 && !ship.faults.containsKey(Cracker.Fault.LENS)), "an op can't stop a shot that has been aimed");
+            // one from before they were ships
+            this.t.onServer(() -> {
+                this.g.cracking = true;
+                net.minecraft.nbt.CompoundTag old = new net.minecraft.nbt.CompoundTag();
+                old.putInt("planet", victim.id);
+                old.putString("attacker", a.uuid().toString());
+                old.putBoolean("crack", true);
+                old.putDouble("x", victim.x());
+                old.putDouble("y", victim.spawn().getY() + 34);
+                old.putDouble("z", victim.z());
+                this.g.invasions.add(Invasion.load(this.g, old));
+                this.g.cracking = false;
+            });
+            sleep(500);
+            check(this.t.fromServer(() -> this.g.invasionOf(victim)) == null, "an op can't stop an old Planet Cracker");
+            this.t.command("solsmod-sub galaxy " + NAME + " crackers on");
+
+            // the owner is away: after a restart it waits for them
+            this.t.onServer(() -> {
+                finish(ship);
+                charged(ship, this.p(a), victim);
+                ship.charge = 1000;
+            });
+            this.t.leave(b);
+            this.reopen();
+            Cracker same = this.shipOf(a);
+            int was = this.charge(same);
+            sleep(2000);
+            check(this.charge(same) - was < 5, "after a restart it charges on while nobody's back: " + (this.charge(same) - was));
+            TestClient back = this.join("CrackB");
+            this.t.waitFor("it to charge on once they're back", () -> same.charge > was + 20);
+
+            // only while they're here
+            this.t.leave(back);
+            this.t.onServer(() -> {
+                this.g.offlineRaids = false;
+                same.charge = Cracker.CHARGE - 20;
+            });
+            sleep(2500);
+            check(this.t.fromServer(() -> !same.aimed && same.target == victim.id && this.g.invasionOf(this.now(victim)) == null), "it took aim at someone who's away, though raids on them are off");
+            this.join("CrackB");
+            this.t.waitFor("it to take aim once they're back", () -> same.aimed);
+        } finally {
+            this.t.onServer(() -> {
+                this.g.cracking = true;
+                this.g.offlineRaids = true;
+                List.copyOf(this.g.invasions).forEach(i -> i.settle("The test is over"));
+            });
+        }
+    }
+
+    /** Turrets don't shoot at who's new or can't shoot back, and the shuttle only takes who stands still. */
+    private void leftAlone() throws Exception {
+        TestClient a = this.join("CrackA");
+        TestClient b = this.join("CrackB");
+        TestClient c = this.join("CrackC");
+        Cracker ship = this.shipNextTo(a, this.home(a));
+        Rig rig = this.fly(c, RigType.FIGHTER, this.t.fromServer(() -> ship.outside(6, -1.5, -60)));
+        this.t.onServer(() -> this.civ(c).shield = 24000);
+        sleep(14000);
+        check(this.t.fromServer(() -> rig.health) == RigType.FIGHTER.health && !c.wasTold("Stay away: in 10 seconds"), "it shoots at someone who's new here");
+        this.t.onServer(() -> this.civ(c).shield = 0);
+        this.t.command("solsmod-sub lock " + NAME + " pvp rank owner");
+        try {
+            sleep(14000);
+            check(this.t.fromServer(() -> rig.health) == RigType.FIGHTER.health, "it shoots at someone who can't shoot back");
+        } finally {
+            this.t.command("solsmod-sub lock " + NAME + " pvp clear");
+        }
+        this.t.waitFor("the turrets to hit them without all that", () -> rig.health < RigType.FIGHTER.health);
+        this.t.onServer(() -> {
+            rig.remove();
+            this.g.toHome(this.p(c), this.civ(c));
+            ship.crew.put(b.uuid(), java.util.EnumSet.noneOf(Cracker.Role.class));
+            this.g.toHome(this.p(b), this.civ(b));
+            ship.pos = nextTo(this.g, this.home(this.civ(b)), this.g.space.radius(this.home(this.civ(b))) + 60);
+        });
+        this.ready(b);
+        for (String why : List.of("you moved", "you were hit", "you're frozen", "")) {
+            int told = b.overlays().size();
+            this.t.onServer(() -> ship.fetch(this.p(b)));
+            sleep(1000);
+            if (why.equals("you moved")) {
+                this.t.onServer(() -> this.p(b).teleportTo(this.p(b).getX() + 2, this.p(b).getY(), this.p(b).getZ()));
+            } else if (why.equals("you were hit")) {
+                this.t.onServer(() -> this.p(b).hurtServer(this.p(b).level(), this.p(b).damageSources().magic(), 1));
+            } else if (why.equals("you're frozen")) {
+                this.t.command("freeze CrackB");
+            }
+            sleep(5500);
+            boolean aboard = this.t.fromServer(() -> Vessels.aboard(this.p(b)) == ship);
+            if (why.equals("you're frozen")) {
+                this.t.command("unfreeze CrackB");
+            }
+            check(aboard == why.isEmpty(), why.isEmpty() ? "it didn't come: " + b.overlays().stream().skip(told).toList() : "it took them though " + why);
+            check(why.isEmpty() || b.overlays().stream().skip(told).anyMatch(s -> s.contains(why)), "nobody told them why: " + why);
+        }
+    }
+
+    private Planet home(Civ c) {
+        return this.g.home(c);
+    }
+
+    /** A ship stands in the hangar, everyone's away and its chunks aren't loaded: the next one gets another place. */
+    private void unloaded() throws Exception {
+        TestClient a = this.join("CrackA");
+        TestClient b = this.join("CrackB");
+        Planet home = this.home(a);
+        Cracker ship = this.shipNextTo(a, home);
+        this.t.onServer(() -> ship.crew.put(b.uuid(), java.util.EnumSet.noneOf(Cracker.Role.class)));
+        String first = this.t.fromServer(this.fly(a, RigType.FIGHTER, this.t.fromServer(() -> ship.outside(0, -1.5, -75)))::ship);
+        this.flyTo(a, ship::mouth, () -> Vessels.aboard(this.p(a)) == ship, "into the hangar");
+        this.t.waitFor("the ship to be known", () -> ship.docked.containsKey(first));
+        sleep(1500);
+        this.t.onServer(() -> {
+            this.p(a).stopRiding();
+            this.g.vessels.back(this.p(a), this.civ(a));
+        });
+        this.t.waitFor("the hangar to be unloaded", () -> Rig.all().stream().noneMatch(r -> r.ship().equals(first)) && ship.plan().spots("bay").stream().noneMatch(x -> ship.level().areEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(ship.block(x)))));
+        check(this.t.fromServer(() -> ship.docked.containsKey(first)), "it forgot the ship when its hangar was unloaded");
+        String second = this.t.fromServer(this.fly(b, RigType.FIGHTER, this.t.fromServer(() -> ship.outside(0, -1.5, -75)))::ship);
+        this.flyTo(b, ship::mouth, () -> Vessels.aboard(this.p(b)) == ship, "into the hangar");
+        this.t.waitFor("both ships", () -> Rig.all().stream().filter(r -> r.ship().equals(first) || r.ship().equals(second)).count() == 2);
+        double apart = this.t.fromServer(() -> {
+            List<Rig> both = Rig.all().stream().filter(r -> r.ship().equals(first) || r.ship().equals(second)).toList();
+            return both.get(0).position().distanceTo(both.get(1).position());
+        });
+        check(apart > 4, "the second ship landed on the first one: " + apart + " blocks apart");
+        sleep(1500);
+        check(this.t.fromServer(() -> ship.docked.keySet().containsAll(List.of(first, second)) && ship.docked.size() == 2), "it doesn't know both ships");
+    }
+
+    /** The pilot of a ship that blows up is brought home, and a wreck doesn't wait for someone who died in it. */
+    private void thrownOut() throws Exception {
+        TestClient a = this.join("CrackA");
+        Planet home = this.home(a);
+        Cracker ship = this.shipNextTo(a, home);
+        this.click(a, ship, Cracker.HELM);
+        this.t.waitFor("a to be at the helm", () -> Cracker.steers(this.p(a)) == ship);
+        this.t.onServer(ship::blowUp);
+        this.t.onServer(() -> check(this.p(a).isAlive() && this.g.on(this.p(a)) == home, "its pilot was left at " + this.p(a).position()));
+        check(a.wasTold("just in time"), "nobody told the pilot");
+        Wreck wreck = this.t.fromServer(() -> Wreck.put(this.g.vessels, nextTo(this.g, home, 160).add(0, 40, 0), WreckRooms.Kind.SHUTTLE, 42));
+        this.ready(wreck);
+        this.aboard(a, wreck, "arrive");
+        this.t.onServer(() -> this.p(a).kill(this.p(a).level()));
+        sleep(500);
+        a.respawn();
+        this.t.waitFor("a to be home", () -> this.p(a).isAlive() && this.g.on(this.p(a)) == home);
+        sleep(300);
+        check(this.t.fromServer(() -> this.civ(a).aboard) == -1, "the wreck still waits for who died in it");
+        this.t.onServer(() -> wreck.stays = 5);
+        this.t.waitFor("it to drift away", () -> this.g.vessels.get(wreck.id) == null);
     }
 
     private static int sum(List<ItemStack> of) {

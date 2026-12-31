@@ -1,6 +1,7 @@
 package dev.stone.solsmod.galaxy;
 
 import dev.stone.solsmod.sub.Disguise;
+import dev.stone.solsmod.sub.Freeze;
 import dev.stone.solsmod.sub.SubServers;
 import dev.stone.solsmod.sub.Vanish;
 import java.util.ArrayList;
@@ -183,6 +184,8 @@ final class Cracker extends Vessel {
     int charge;
     /** Charged: the attack on the planet is going on (`Invasion` with this ship). */
     boolean aimed;
+    /** Ticks its charging still waits for the planet's owner after a restart. */
+    int waits;
     int fired;
     float core = MOST_CORE;
     /** Ticks until the reactor blows up, or 0. */
@@ -209,7 +212,12 @@ final class Cracker extends Vessel {
     private int beamLeft;
     private final List<Display> holo = new ArrayList<>();
     private List<Integer> holoPlanets = List.of();
-    private final Map<UUID, Integer> shuttles = new HashMap<>();
+    private final Map<UUID, Shuttle> shuttles = new HashMap<>();
+
+    /** On its way to someone who has to wait where they were, without being hit (`hurt`: their `hurtTime` a tick ago). */
+    private record Shuttle(Vec3 from, int left, int hurt) {
+    }
+
 
     private static final Map<UUID, Cracker> SEATS = new HashMap<>();
 
@@ -374,6 +382,7 @@ final class Cracker extends Vessel {
         c.target = t.getIntOr("target", -1);
         c.charge = t.getIntOr("charge", 0);
         c.aimed = t.getBooleanOr("aimed", false);
+        c.waits = c.target >= 0 && !c.aimed ? Invasion.COME_BACK : 0;
         c.fired = t.getIntOr("fired", 0);
         c.core = t.getFloatOr("core", MOST_CORE);
         c.meltdown = t.getIntOr("meltdown", 0);
@@ -966,6 +975,7 @@ final class Cracker extends Vessel {
     void aim(ServerPlayer p, Planet planet) {
         this.target = planet.id;
         this.charge = 0;
+        this.waits = 0;
         this.aimed = false;
         Invasion.unshield(this.galaxy, this.galaxy.civ(this.owner));
         Invasion.unshield(this.galaxy, this.galaxy.civ(p));
@@ -1026,8 +1036,12 @@ final class Cracker extends Vessel {
             this.callOff(this.title() + " got too far away from " + planet.name, false);
             return;
         }
+        if (!this.galaxy.cracking) { // also when it has taken aim already
+            this.callOff("An op stopped " + this.title(), false);
+            return;
+        }
         if (!this.aimed && this.age % 20 == 0) {
-            String no = !this.galaxy.cracking ? "An op stopped " + this.title() : planet.owner == null && !planet.alien() ? "Nobody lives on " + planet.name + " any more"
+            String no = planet.owner == null && !planet.alien() ? "Nobody lives on " + planet.name + " any more"
                 : planet.alien() && !this.galaxy.aliens.on ? "The " + planet.aliens.title + " are away" : this.bound(planet) != null ? this.bound(planet)
                 : planet.generator != null ? "A Shield Generator went up on " + planet.name : this.galaxy.shielded(planet) ? planet.name + " is shielded" : null;
             if (no != null) {
@@ -1036,6 +1050,18 @@ final class Cracker extends Vessel {
             }
         }
         if (!this.aimed) {
+            if (this.waits > 0) { // after a restart whoever lives there gets the time to come back, as in Invasion
+                this.waits = planet.owner == null || Invasion.back(this.galaxy, planet.owner) ? 0 : this.waits - 1;
+                if (this.waits > 0) {
+                    return;
+                }
+            }
+            if (this.charge >= CHARGE - 1 && !this.galaxy.offlineRaids && planet.owner != null && (!Invasion.back(this.galaxy, planet.owner) || Vanish.is(this.galaxy.online(planet.owner)))) {
+                if (this.age % 200 == 0) { // it stays charged: logging out saves nobody's planet for good
+                    this.tellCrew(this.galaxy.ownerName(planet) + " isn't here: the weapon takes aim as soon as they are", ChatFormatting.YELLOW);
+                }
+                return;
+            }
             float use = SHOT / CHARGE;
             if (this.energy < use) {
                 if (this.age % 200 == 0) {
@@ -1333,7 +1359,12 @@ final class Cracker extends Vessel {
 
     @Override
     void end(String why) {
+        ServerPlayer pilot = this.steersman(); // sits out in space, not in its rooms
+        this.gone = true;
         this.clearSeat();
+        if (pilot != null) {
+            this.out(pilot, why);
+        }
         super.end(why);
     }
 
@@ -1352,6 +1383,11 @@ final class Cracker extends Vessel {
             double d = p.position().distanceTo(this.pos);
             Rig rig = Rig.under(p);
             boolean angry = this.angryAt(p.getUUID()) || rig != null && rig.players().stream().anyMatch(x -> this.angryAt(x.getUUID()));
+            Civ c = this.galaxy.civ(p.getUUID());
+            if (!SubServers.pvpAllowed(p, this.level(), p.blockPosition()) || !angry && c != null && c.shield > 0) {
+                this.warned.remove(p.getUUID()); // they can't shoot back, or are new here and did nothing
+                continue;
+            }
             if (this.mode == Mode.WARN && !angry && !this.galaxy.empires.linked(this.owner, p.getUUID()) && d < WARNS && this.warned.putIfAbsent(p.getUUID(), now) == null) {
                 Galaxy.say(p, "This is " + this.title() + ". Stay away: in " + LAST_WORD / 20 + " seconds its turrets shoot at everyone closer than " + (int) TURRETS_REACH + " blocks", ChatFormatting.RED);
                 p.level().playSound(null, p.blockPosition(), SoundEvents.NOTE_BLOCK_BELL.value(), SoundSource.HOSTILE, 1.0F, 0.6F);
@@ -1518,14 +1554,15 @@ final class Cracker extends Vessel {
     }
 
     void fetch(ServerPlayer p) {
-        this.shuttles.put(p.getUUID(), 100);
-        Galaxy.title(p, "Shuttle on its way", "Stay where you are for 5 seconds", ChatFormatting.AQUA);
+        this.shuttles.put(p.getUUID(), new Shuttle(p.position(), 100, p.hurtTime));
+        Galaxy.title(p, "Shuttle on its way", "Don't move for 5 seconds", ChatFormatting.AQUA);
     }
 
     private void shuttles() {
-        for (Map.Entry<UUID, Integer> e : List.copyOf(this.shuttles.entrySet())) {
+        for (Map.Entry<UUID, Shuttle> e : List.copyOf(this.shuttles.entrySet())) {
+            Shuttle s = e.getValue();
             ServerPlayer p = this.galaxy.online(e.getKey());
-            String no = p == null || !p.isAlive() ? "gone" : this.cantFetch(p);
+            String no = p == null || !p.isAlive() ? "gone" : Freeze.is(p) ? "you're frozen" : p.position().distanceToSqr(s.from) > 0.25 ? "you moved" : p.hurtTime > s.hurt ? "you were hit" : this.cantFetch(p);
             if (no != null || !this.ready()) {
                 this.shuttles.remove(e.getKey());
                 if (p != null && no != null) {
@@ -1533,9 +1570,9 @@ final class Cracker extends Vessel {
                 }
                 continue;
             }
-            if (e.getValue() > 0) {
-                this.shuttles.put(e.getKey(), e.getValue() - 1);
-                if (e.getValue() % 5 == 0) {
+            if (s.left > 0) {
+                this.shuttles.put(e.getKey(), new Shuttle(s.from, s.left - 1, p.hurtTime));
+                if (s.left % 5 == 0) {
                     p.level().sendParticles(ParticleTypes.CLOUD, p.getX(), p.getY() + 0.2, p.getZ(), 12, 0.6, 0.1, 0.6, 0.05);
                 }
                 continue;

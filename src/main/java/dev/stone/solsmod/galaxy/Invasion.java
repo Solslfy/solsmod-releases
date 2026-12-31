@@ -54,7 +54,7 @@ final class Invasion {
     /** Ticks without any attacker on the planet before the invasion fails. */
     static final int GIVE_UP = 20 * 60;
     /** After a restart everyone gets this long to come back. */
-    private static final int COME_BACK = 20 * 60 * 5;
+    static final int COME_BACK = 20 * 60 * 5;
     /** What's at least left of a Planet Cracker's countdown when it goes on after a restart. */
     private static final int LAST_CHANCE = 20 * 30;
     private static final int MOST_TROOPS = 14;
@@ -312,9 +312,22 @@ final class Invasion {
         }
     }
 
+    /** Is this player here? Logging in goes through the galaxy on the way to the lobby: that's not being back yet. */
+    static boolean back(Galaxy g, UUID who) {
+        ServerPlayer p = g.online(who);
+        return p != null && !SubServers.waitsForLobby(p) && p.connection.hasClientLoaded();
+    }
+
     private void tickCrack(ServerLevel level, boolean loaded) {
         if (this.ship >= 0 && this.galaxy.vessels.cracker(this.ship) == null) {
             this.callOff(); // (it tells everyone itself when it's destroyed)
+            return;
+        }
+        if (!this.galaxy.cracking && this.ship < 0) { // (a ship calls it off itself)
+            this.fail("An op stopped the Planet Cracker over " + this.planet.name + ". It's safe");
+            return;
+        }
+        if (!this.galaxy.cracking) {
             return;
         }
         if (loaded && this.age % 4 == 0) {
@@ -337,10 +350,7 @@ final class Invasion {
             this.absent = 0;
         }
         if (this.waits > 0) {
-            ServerPlayer owner = this.galaxy.online(this.planet.owner);
-            // logging in goes through the galaxy on the way to the lobby: that's not being back yet
-            boolean back = owner != null && !SubServers.waitsForLobby(owner) && owner.connection.hasClientLoaded();
-            this.waits = back ? 0 : this.waits - 1;
+            this.waits = back(this.galaxy, this.planet.owner) ? 0 : this.waits - 1;
             if (this.waits > 0) {
                 return;
             }
