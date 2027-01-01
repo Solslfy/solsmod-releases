@@ -524,8 +524,8 @@ public final class SpaceTest {
         Rig ship = this.ship(RigType.FIGHTER, this.a);
         this.t.onServer(() -> {
             this.p(this.a).stopRiding();
+            this.g.toHome(this.p(this.a), this.civ(this.a)); // (first: the field is made where they are)
             ship.moveTo(Vec3.atBottomCenterOf(this.field(this.a).offset(3, 0, 0)));
-            this.g.toHome(this.p(this.a), this.civ(this.a));
         });
         sleep(500);
         this.t.onServer(() -> ship.moveTo(this.p(this.a).position().add(3, 0.5, 0)));
@@ -1001,7 +1001,17 @@ public final class SpaceTest {
             check(this.g.hangar.size() == 0, "a ship still waits for them");
             return data;
         });
-        this.t.waitFor("the planet to be new", () -> this.home(this.a) != null && this.home(this.a).id == was.id && this.g.on(this.p(this.a)) != null);
+        // a few milliseconds of work each tick: on a busy machine it takes over a minute, and only a minute without any progress is too long
+        int before = -1;
+        long since = System.currentTimeMillis();
+        while (!this.t.fromServer(() -> this.home(this.a) != null && this.home(this.a).id == was.id && this.g.on(this.p(this.a)) != null)) {
+            Planet made = this.t.fromServer(() -> this.g.planet(was.id));
+            int now = made.reset * 256 + made.column;
+            since = now == before ? since : System.currentTimeMillis();
+            before = now;
+            check(System.currentTimeMillis() - since < 60000, "a minute without any progress at chunk " + made.reset + " of " + Galaxy.RESET_CHUNKS + ", column " + made.column + ", starting over " + this.civ(this.a).startOver + ", no saving " + this.g.level().noSave);
+            sleep(200);
+        }
         this.t.onServer(() -> {
             // the chunk with the third one is loaded now
             Rig copy = Rig.place(this.g.space.level(), RigType.TANK, new Vec3(0, 190, 260), 0, null, null);
@@ -1441,8 +1451,14 @@ public final class SpaceTest {
         People people = this.alien().aliens;
         String was = this.t.fromServer(() -> this.t.server.overworld().getDifficulty().getSerializedName());
         this.t.command("difficulty easy"); // nobody fights on Peaceful
+        // a big roof high over their home: whoever comes, comes under it
+        BlockPos roof = this.t.fromServer(() -> this.g.home(c).spawn().above(18));
         try {
             this.t.onServer(() -> {
+                this.roof(roof, net.minecraft.world.level.block.Blocks.STONE);
+                this.g.toHome(this.p(this.a), c);
+                check(this.p(this.a).getY() < roof.getY() - 2, "they came home on top of their roof, at " + this.p(this.a).position());
+                check(this.g.ground(roof.getX() + 9, roof.getZ(), roof.getY() - 18).getY() < roof.getY() && this.g.ground(roof.getX() + 9, roof.getZ(), roof.getY() - 70).getY() > roof.getY(), "drop pods land on the roof, or someone comes into a cave");
                 c.empire = new Empire("Red Sun", net.minecraft.world.item.DyeColor.RED);
                 c.empire.soldiers = 3;
                 this.p(this.a).setInvulnerable(true);
@@ -1473,9 +1489,14 @@ public final class SpaceTest {
                 c.empire = null;
                 c.standings.clear();
                 this.p(this.a).setInvulnerable(false);
+                this.roof(roof, net.minecraft.world.level.block.Blocks.AIR);
             });
             this.t.command("difficulty " + was);
         }
+    }
+
+    private void roof(BlockPos at, net.minecraft.world.level.block.Block block) {
+        BlockPos.betweenClosed(at.offset(-20, 0, -20), at.offset(20, 0, 20)).forEach(pos -> this.g.level().setBlock(pos, block.defaultBlockState(), 18));
     }
 
     /** All three are there, or why not: how many are left, where they'd stand, and what the ground around is like. */
@@ -1594,7 +1615,7 @@ public final class SpaceTest {
             double ms = this.t.fromServer(() -> {
                 extra.forEach(p -> p.owner = this.a.uuid());
                 double best = Double.MAX_VALUE;
-                for (int i = 0; i < 4; i++) {
+                for (int i = 0; i < 12; i++) { // (the fastest: the machine may be busy with something else)
                     this.stopCollision();
                     long since = System.nanoTime();
                     String no = this.g.space.collision.start(null, null);

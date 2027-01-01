@@ -519,11 +519,11 @@ final class Invasion {
             double d = 5 + r.nextDouble() * 9;
             int x = (int) Math.floor(this.at.x + Math.cos(a) * d);
             int z = (int) Math.floor(this.at.z + Math.sin(a) * d);
-            int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+            int ground = this.galaxy.ground(x, z, this.at.y).getY(); // (through a roof that's high over the beacon)
             if (ground <= level.getMinY() + 1) {
                 x = (int) Math.floor(this.at.x) + 2; // over the edge: next to the beacon instead
                 z = (int) Math.floor(this.at.z);
-                ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                ground = this.galaxy.ground(x, z, this.at.y).getY();
             }
             Pod pod = new Pod();
             pod.ground = ground;
