@@ -406,11 +406,11 @@ final class Cracker extends Vessel {
 
     /** May this player do that here? The commander does everything. */
     boolean can(ServerPlayer p, Role role) {
-        return p.getUUID().equals(this.owner) || this.crew.getOrDefault(p.getUUID(), Set.of()).contains(role) || p.isCreative() && Galaxy.op(p);
+        return p.getUUID().equals(this.owner) || this.crew.getOrDefault(p.getUUID(), Set.of()).contains(role) || p.isCreative() && Galaxy.moderates(p);
     }
 
     boolean commands(ServerPlayer p) {
-        return p.getUUID().equals(this.owner) || p.isCreative() && Galaxy.op(p);
+        return p.getUUID().equals(this.owner) || p.isCreative() && Galaxy.moderates(p);
     }
 
     private boolean angryAt(UUID who) {
@@ -419,7 +419,7 @@ final class Cracker extends Vessel {
 
     /** Someone aboard who has no business there: the droids go after them. An op who looks around is fine until they break something. */
     boolean intruder(ServerPlayer p) {
-        return p.isAlive() && !this.friend(p.getUUID()) && !Vessels.looksAround(p) && (!Galaxy.op(p) || this.angryAt(p.getUUID()));
+        return p.isAlive() && !this.friend(p.getUUID()) && !Vessels.looksAround(p) && (!Galaxy.moderates(p) || this.angryAt(p.getUUID()));
     }
 
     /** The people of its crew who are in the galaxy. */
@@ -446,7 +446,7 @@ final class Cracker extends Vessel {
         if (this.stage == 0) {
             return "Only its frame is there yet: /galaxy cracker shows what it needs";
         }
-        if (this.friend(p.getUUID()) || Vessels.looksAround(p) || Galaxy.op(p) && !this.angryAt(p.getUUID())) {
+        if (this.friend(p.getUUID()) || Vessels.looksAround(p) || Galaxy.moderates(p) && !this.angryAt(p.getUUID())) {
             return null;
         }
         return !this.finished() ? "Only its crew can go in while it's being built" : this.shield > 0 ? "Its shield keeps you out: shoot it down first" : null;
@@ -1043,7 +1043,7 @@ final class Cracker extends Vessel {
         if (!this.aimed && this.age % 20 == 0) {
             String no = planet.owner == null && !planet.alien() ? "Nobody lives on " + planet.name + " any more"
                 : planet.alien() && !this.galaxy.aliens.on ? "The " + planet.aliens.title + " are away" : this.bound(planet) != null ? this.bound(planet)
-                : planet.generator != null ? "A Shield Generator went up on " + planet.name : this.galaxy.shielded(planet) ? planet.name + " is shielded" : null;
+                : planet.generator != null ? "A Shield Generator went up on " + planet.name : this.galaxy.shielded(planet) ? this.galaxy.shieldedText(planet) : null;
             if (no != null) {
                 this.callOff(no, false);
                 return;
@@ -1376,7 +1376,7 @@ final class Cracker extends Vessel {
             return;
         }
         List<ServerPlayer> around = this.level().players().stream().filter(p -> slotAt(p.position()) < 0 && p.isAlive() && !Vessels.looksAround(p) && !this.friend(p.getUUID())
-            && !this.galaxy.vessels.inPod(p) && (!Galaxy.op(p) || this.angryAt(p.getUUID())) && p.position().distanceTo(this.pos) < WARNS + 30).toList();
+            && !this.galaxy.vessels.inPod(p) && (!Galaxy.moderates(p) || this.angryAt(p.getUUID())) && p.position().distanceTo(this.pos) < WARNS + 30).toList();
         this.warned.keySet().removeIf(id -> around.stream().noneMatch(p -> p.getUUID().equals(id)));
         List<ServerPlayer> targets = new ArrayList<>();
         for (ServerPlayer p : around) {
@@ -1384,7 +1384,7 @@ final class Cracker extends Vessel {
             Rig rig = Rig.under(p);
             boolean angry = this.angryAt(p.getUUID()) || rig != null && rig.players().stream().anyMatch(x -> this.angryAt(x.getUUID()));
             Civ c = this.galaxy.civ(p.getUUID());
-            if (!SubServers.pvpAllowed(p, this.level(), p.blockPosition()) || !angry && c != null && c.shield > 0) {
+            if (!SubServers.pvpAllowed(p, this.level(), p.blockPosition()) || !angry && c != null && (c.shield > 0 || this.galaxy.forever(c))) {
                 this.warned.remove(p.getUUID()); // they can't shoot back, or are new here and did nothing
                 continue;
             }
@@ -1519,7 +1519,7 @@ final class Cracker extends Vessel {
             for (Planet p : planets) {
                 this.holo.add(this.dot(p.type.ground, 0.32F, middle));
             }
-            this.holo.add(text(this.level(), middle, "", CrackerRooms.WHITE, 0.5F));
+            this.holo.add(text(this.level(), middle, "", CrackerRooms.WHITE, 0.9F));
         }
         this.holo.get(1).setPos(middle.add(this.flat(this.pos, scale)));
         for (int i = 0; i < planets.size(); i++) {

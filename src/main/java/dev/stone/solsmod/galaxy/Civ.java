@@ -22,6 +22,10 @@ final class Civ {
     int shield;
     /** How much playing the shield was for when they got it (in ticks), or 0 when an op gave them their own time. */
     int shieldFull;
+    /** An op gave them a shield that nothing takes down but an op. A rank can give it too ({@link Galaxy#forever}). */
+    boolean forever;
+    /** Do they know that their shield is always on? They're told when that changes, also after being away. */
+    boolean toldForever;
     /** They lost everything, or gave up: they start over as soon as they're here and their planet is ready. */
     boolean startOver;
     /** They gave up: the planet that's made like new for them to start over on, or -1. */
@@ -80,6 +84,8 @@ final class Civ {
         t.putInt("home", this.home);
         t.putInt("shield", this.shield);
         t.putInt("shield_full", this.shieldFull);
+        t.putBoolean("shield_forever", this.forever);
+        t.putBoolean("told_forever", this.toldForever);
         t.putBoolean("start_over", this.startOver);
         t.putInt("again", this.again);
         t.putInt("lives", this.lives);
@@ -121,6 +127,8 @@ final class Civ {
         c.home = t.getIntOr("home", -1);
         c.shield = t.getIntOr("shield", 0);
         c.shieldFull = t.getIntOr("shield_full", Math.max(c.shield, protection));
+        c.forever = t.getBooleanOr("shield_forever", false);
+        c.toldForever = t.getBooleanOr("told_forever", false);
         c.startOver = t.getBooleanOr("start_over", false);
         c.again = t.getIntOr("again", -1);
         c.lives = t.getIntOr("lives", 0);

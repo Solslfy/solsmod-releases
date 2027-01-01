@@ -75,7 +75,8 @@ public final class Ranks {
         MUTE("mute", "mute and unmute players", true),
         WARN("warn", "warn players", true),
         FREEZE("freeze", "freeze and unfreeze players", true),
-        INVSEE("invsee", "look in inventories and ender chests", true);
+        INVSEE("invsee", "look in inventories and ender chests", true),
+        GALAXY_MOD("galaxy_mod", "moderate galaxies (/galaxy mod: go to any planet)", true);
 
         final String id;
         final String what;
@@ -183,6 +184,23 @@ public final class Ranks {
 
     static boolean isOwner(NameAndId who) {
         return SET.get(who.id()) == Rank.OWNER;
+    }
+
+    /** The names of every rank: owner, op, builder and the made ones. */
+    public static List<String> ids() {
+        List<String> all = new java.util.ArrayList<>(List.of("owner", "op", "builder"));
+        all.addAll(CUSTOM.keySet());
+        return all;
+    }
+
+    /** Does this account have this rank, also while offline and when another one shows? */
+    public static boolean hasRank(NameAndId who, String id) {
+        return switch (id) {
+            case "owner" -> isOwner(who);
+            case "op" -> server != null && server.getPlayerList().isOp(who);
+            case "builder" -> SET.get(who.id()) == Rank.BUILDER;
+            default -> id.equals(CUSTOM_SET.get(who.id()));
+        };
     }
 
     /** How high up the staff this player is (their rank's layer), or 0 for no staff. */
@@ -671,16 +689,13 @@ public final class Ranks {
         r.color = col;
         r.bold = bold;
         CUSTOM.put(id, r);
+        dev.stone.solsmod.galaxy.Galaxy.rankDeleted(id); // a galaxy from a backup can still list an older rank with this name
         return ok(c, "Made the rank " + describe(r) + ". Give it with /solsmod-rank <player> " + id + ", pick what it can do with /solsmod-rank perms " + id);
     }
 
     private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> CUSTOM_IDS =
         (c, b) -> SharedSuggestionProvider.suggest(CUSTOM.keySet(), b);
-    private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> ALL_IDS = (c, b) -> {
-        List<String> all = new java.util.ArrayList<>(List.of("owner", "op", "builder"));
-        all.addAll(CUSTOM.keySet());
-        return SharedSuggestionProvider.suggest(all, b);
-    };
+    private static final com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> ALL_IDS = (c, b) -> SharedSuggestionProvider.suggest(ids(), b);
 
     private static int ok(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c, String text) {
         save();
@@ -751,6 +766,7 @@ public final class Ranks {
                     }
                     CUSTOM.remove(r.id);
                     CUSTOM_SET.values().removeIf(r.id::equals);
+                    dev.stone.solsmod.galaxy.Galaxy.rankDeleted(r.id);
                     var team = server.getScoreboard().getPlayerTeam("solsmod_rank_c_" + r.id);
                     if (team != null) {
                         server.getScoreboard().removePlayerTeam(team);
@@ -1008,7 +1024,7 @@ public final class Ranks {
 
     private static final String FIXED = "Owner and OP can do everything, and Builder's permissions are fixed (only its game modes aren't: /solsmod-rank edit builder gamemodes). Make your own rank for other permission sets.";
     /** Everything staff need, in one go: the staff permissions and /tp. */
-    static final java.util.Set<Perm> MODERATION = EnumSet.of(Perm.TELEPORT, Perm.KICK, Perm.BAN, Perm.MUTE, Perm.WARN, Perm.FREEZE, Perm.INVSEE);
+    static final java.util.Set<Perm> MODERATION = EnumSet.of(Perm.TELEPORT, Perm.KICK, Perm.BAN, Perm.MUTE, Perm.WARN, Perm.FREEZE, Perm.INVSEE, Perm.GALAXY_MOD);
 
     private static List<String> permNames() {
         List<String> names = new java.util.ArrayList<>(List.of("moderation"));

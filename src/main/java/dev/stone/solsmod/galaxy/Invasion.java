@@ -141,7 +141,7 @@ final class Invasion {
             return bound;
         }
         if (g.shielded(planet)) {
-            return planet.name + " is shielded: " + g.ownerName(planet) + " is new here";
+            return g.shieldedText(planet);
         }
         if (g.invasionOf(planet) != null) {
             return planet.name + " is already under attack";
@@ -187,7 +187,7 @@ final class Invasion {
 
     /** Whoever attacks can be attacked. */
     static void unshield(Galaxy g, Civ c) {
-        if (c != null && c.shield > 0) {
+        if (c != null && c.shield > 0 && !g.forever(c)) {
             c.shield = 0;
             g.changed();
             ServerPlayer p = g.online(c.id);

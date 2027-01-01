@@ -184,7 +184,10 @@ final class PearlDropBigTest {
                 t.onServer(() -> ((NpcCrowd.Member)hurt).solsmod$happened());
                 check(hurt.getHealth() >= 11.0F, "an NPC should heal while it rests, it has " + hurt.getHealth());
                 t.command("solsmod-setting npc-smart-shield false");
-                List<Mannequin> r = t.fromServer(() -> b.npcs().stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).limit(6).toList());
+                List<Mannequin> r = t.fromServer(() -> b.npcs().stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).limit(6).collect(java.util.stream.Collectors.toCollection(ArrayList::new)));
+                // (with shields on they moved a little, and one that stands across two blocks doesn't fall when one of them is gone)
+                r.removeFirst();
+                r.addFirst(t.fromServer(() -> b.npcs().stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting() && onOneBlock(m) && !r.contains(m)).findFirst().get()));
                 float health = r.get(1).getHealth();
                 Vec3 at = r.get(2).position();
                 double y = r.get(0).getY();
@@ -366,7 +369,7 @@ final class PearlDropBigTest {
                 t.command("forceload remove " + area);
                 t.waitFor("NPCs PearlB sees but that don't tick", () -> b.farAway().size() > 500);
                 t.waitFor("those to rest", () -> b.farAway().stream().filter(m -> ((NpcCrowd.Member)m).solsmod$resting()).count() >= b.farAway().size() * 0.95);
-                Mannequin one = t.fromServer(() -> b.farAway().getFirst());
+                Mannequin one = t.fromServer(() -> b.farAway().stream().filter(PearlDropBigTest::onOneBlock).findFirst().get());
                 double y = one.getY();
                 t.onServer(() -> b.level.setBlockAndUpdate(one.blockPosition().below(), Blocks.AIR.defaultBlockState()));
                 sleep(4000);
@@ -379,8 +382,14 @@ final class PearlDropBigTest {
                 t.waitFor("the NPCs to unload", () -> b.npcs().isEmpty());
                 t.command("npc-kill");
                 t.command("forceload add " + area);
-                t.waitFor("the chunks", () -> b.level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(far)));
-                sleep(2000);
+                t.waitFor("all of the chunks", () -> net.minecraft.world.level.ChunkPos.rangeClosed(net.minecraft.world.level.ChunkPos.containing(far.offset(-24, 0, -24)), net.minecraft.world.level.ChunkPos.containing(far.offset(24, 0, 24)))
+                    .allMatch(c -> b.level.areEntitiesLoaded(c.pack())));
+                // they leave a few per tick, as many as there's time for: on a busy machine that takes a while
+                long since = System.currentTimeMillis();
+                int first = t.fromServer(() -> b.npcs().size());
+                t.waitFor("the NPCs that npc-kill removed to go once they load", () -> b.npcs().isEmpty());
+                System.out.println("SOLSTEST " + first + " NPCs still had to go, that took " + (System.currentTimeMillis() - since) + " ms");
+                sleep(1000);
                 int left = t.fromServer(() -> b.npcs().size());
                 check(left == 0, left + " NPCs came back after npc-kill");
             } finally {
@@ -416,6 +425,12 @@ final class PearlDropBigTest {
                 b.clear();
             }
         });
+    }
+
+    /** Does it fall when the block under its middle is gone? */
+    private static boolean onOneBlock(Entity e) {
+        var box = e.getBoundingBox();
+        return Math.floor(box.minX) == Math.floor(box.maxX) && Math.floor(box.minZ) == Math.floor(box.maxZ);
     }
 
     private static boolean landing() {

@@ -144,7 +144,9 @@ Before you call anything done, go through who can meet it, and test the ones it 
   people built. `BallShape` is the small planets of before 1.92.0, which stay as they are, or the middle of the bigger one. `/galaxy giveup` (`Galaxy.giveUp`, `resetMore`) makes the
   same planet like a new one (so one from before 1.100.0 gets the new lands), while its owner (`Civ.startOver`) waits on the station; `/galaxy stuck` only gets
   someone home. Players are shown `Civ.name()` (the disguise, also offline); `Civ.realName` is only for ops. A shield is seen as particles (`ShieldDome`). Who may be on a
-  planet is `mayVisit` (visitors, ops); who may build and hurt there is `welcome`. The game mode has its own license,
+  planet is `mayVisit` (visitors, `moderates`: ops and ranks with `galaxy_mod`); who may build and hurt there is `welcome`. A shield that's
+  always on (`Galaxy.forever`: an op gave it to the player or their rank) is only taken down by an op: whatever ends or
+  lowers `Civ.shield` must skip those. Whether a planet can be attacked is `shielded(planet)`, never `Civ.shield > 0`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
 - **Space in a galaxy** (`SolarSystem`, the galaxy's `_end` world): `Galaxy.of(level)` is only the planets' world, `SolarSystem.of(level)` only space,
   `Galaxy.around(level)` either. `galaxy.players()` is everyone in both: for who's on a planet use `galaxy.on(player)` or `playersOn(planet)`, never a player's position alone. Where something is comes from the saved clock alone (`space.at(planet, clock)`: its `Orbit`, or `Collision` while two
@@ -227,7 +229,8 @@ before every PR (about 15 minutes), or only the ones with a word in their name (
 ./gradlew runServerTest --no-daemon -Ponly=drop > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
 ```
 
-Only one server test runs at a time on a machine: a second one waits its turn.
+Only one server test runs at a time on a machine: a second one waits its turn. Others may be running theirs on the same VPS, so stop only your own:
+end the background command you started, or look at `readlink /proc/<pid>/cwd` first. Exit code 143 means someone stopped yours.
 
 Give it at least 30 minutes (the VPS can be busy), and run it in the background when that's longer than your shell
 allows. It exits with 0 only when every test passed. It stops itself when one test takes over 5 minutes.

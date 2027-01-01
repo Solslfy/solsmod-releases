@@ -307,7 +307,7 @@ abstract class Vessel {
                 return;
             }
             for (Plan.Label l : this.plan().labels) {
-                this.labels.add(text(this.level(), this.at(l.x(), l.y(), l.z()), l.text(), l.color(), 0.7F));
+                this.labels.add(text(this.level(), this.at(l.x(), l.y(), l.z()), l.text(), l.color(), 1.1F));
             }
         }
     }

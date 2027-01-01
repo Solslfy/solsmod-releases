@@ -380,6 +380,7 @@ final class RankMenu {
                 case WARN -> Items.BELL;
                 case FREEZE -> Items.BLUE_ICE;
                 case INVSEE -> Items.CHEST;
+                case GALAXY_MOD -> Items.SPYGLASS;
                 case TELEPORT -> Items.ENDER_PEARL;
                 case LOBBY_BUILD -> Items.BRICKS;
                 case GAMEMODE -> Items.GRASS_BLOCK;

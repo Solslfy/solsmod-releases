@@ -6,6 +6,8 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import dev.stone.solsmod.sub.Disguise;
+import dev.stone.solsmod.sub.Moderation;
+import dev.stone.solsmod.sub.Ranks;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -15,7 +17,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.permissions.Permissions;
 
 /** (c) Solslfy, bot.solslfy.dev (see LICENSE-GALAXY.md). /galaxy for players, and /solsmod-sub galaxy <name> for ops. */
 public final class GalaxyCommands {
@@ -55,7 +56,7 @@ public final class GalaxyCommands {
                 return 1;
             })))
             .then(vassal())
-            .then(Commands.literal("mod").requires(s -> s.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)).executes(c -> here(c, (p, g, civ) -> {
+            .then(Commands.literal("mod").requires(s -> Moderation.may(s, Ranks.Perm.GALAXY_MOD)).executes(c -> here(c, (p, g, civ) -> {
                 GalaxyMenu.open(p, g, GalaxyMenu.Page.MOD);
                 return 1;
             })))
@@ -86,6 +87,10 @@ public final class GalaxyCommands {
             .then(Commands.literal("rename").then(Commands.argument("name", StringArgumentType.greedyString())
                 .executes(c -> here(c, (p, g, civ) -> rename(p, g, civ, StringArgumentType.getString(c, "name"))))))
             .then(Commands.literal("shield").then(Commands.literal("off").executes(c -> here(c, (p, g, civ) -> {
+                if (g.forever(civ)) {
+                    Galaxy.say(p, "Your shield is always on: only an op can turn it off. /galaxy open on lets everyone visit", ChatFormatting.RED);
+                    return 0;
+                }
                 if (civ.shield <= 0) {
                     Galaxy.say(p, "Your shield is already gone", ChatFormatting.GRAY);
                     return 0;
@@ -340,10 +345,20 @@ public final class GalaxyCommands {
                     Galaxy g = Galaxy.named(StringArgumentType.getString(c, "name"));
                     return SharedSuggestionProvider.suggest(g == null ? List.<String>of() : g.civs().stream().map(x -> x.realName).toList(), b);
                 })
-                .executes(c -> shield(c, -1))
+                .executes(c -> shield(c, ASK))
+                .then(Commands.literal("forever").executes(c -> shield(c, FOREVER)))
                 .then(Commands.literal("off").executes(c -> shield(c, 0)))
                 .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 10080))
                     .executes(c -> shield(c, IntegerArgumentType.getInteger(c, "minutes"))))))
+            .then(Commands.literal("shieldrank").then(Commands.argument("rank", StringArgumentType.word())
+                .suggests((c, b) -> {
+                    Galaxy g = Galaxy.named(StringArgumentType.getString(c, "name"));
+                    java.util.Set<String> ranks = new java.util.LinkedHashSet<>(Ranks.ids());
+                    ranks.addAll(g == null ? List.of() : g.shieldRanks);
+                    return SharedSuggestionProvider.suggest(ranks, b);
+                })
+                .then(Commands.literal("on").executes(c -> shieldRank(c, true)))
+                .then(Commands.literal("off").executes(c -> shieldRank(c, false)))))
             .then(Commands.literal("protection").then(Commands.argument("minutes", IntegerArgumentType.integer(0, 10080))
                 .executes(c -> op(c, g -> g.protect(IntegerArgumentType.getInteger(c, "minutes"))))))
             .then(Commands.literal("collisions")
@@ -443,7 +458,37 @@ public final class GalaxyCommands {
         return g;
     }
 
-    /** Someone's shield: how long it lasts (minutes -1), off (0) or this many minutes of playing from now. */
+    /** Turns the shields that are always on for everyone with this rank on or off. */
+    private static int shieldRank(CommandContext<CommandSourceStack> c, boolean on) {
+        Galaxy g = named(c);
+        if (g == null) {
+            return 0;
+        }
+        String rank = StringArgumentType.getString(c, "rank").toLowerCase(java.util.Locale.ROOT);
+        // one that's still listed can always be taken off, also when the rank is gone (a galaxy from a backup can have those)
+        boolean gone = !Ranks.ids().contains(rank) && (on || !g.shieldRanks.contains(rank));
+        String no = gone ? "No rank called " + rank + ". Ranks: " + String.join(", ", Ranks.ids())
+            : on == g.shieldRanks.contains(rank) ? "Shields of the rank " + rank + (on ? " are already always on in " : " aren't always on in ") + g.name : null;
+        if (no != null) {
+            c.getSource().sendFailure(Component.literal(no));
+            return 0;
+        }
+        if (on) {
+            g.shieldRanks.add(rank);
+        } else {
+            g.shieldRanks.remove(rank);
+        }
+        g.changed();
+        g.civs().forEach(g::tellForever);
+        c.getSource().sendSuccess(() -> Component.literal(on ? "Shields of everyone with the rank " + rank + " are always on in " + g.name + " now. Undo it with shieldrank " + rank + " off"
+            : "Shields of the rank " + rank + " aren't always on in " + g.name + " any more: they're as they were before").withStyle(ChatFormatting.GOLD), true);
+        return 1;
+    }
+
+    private static final int ASK = -1;
+    private static final int FOREVER = -2;
+
+    /** Someone's shield: how long it lasts (ASK), always on (FOREVER), off (0) or this many minutes of playing from now. */
     private static int shield(CommandContext<CommandSourceStack> c, int minutes) {
         Galaxy g = named(c);
         if (g == null) {
@@ -452,18 +497,25 @@ public final class GalaxyCommands {
         String who = StringArgumentType.getString(c, "player");
         Civ civ = called(c.getSource(), g, who);
         Planet home = civ == null ? null : g.home(civ);
+        String rank = civ == null ? null : g.shieldRank(civ);
         String no = civ == null ? who + " has never been in " + g.name
             : home == null ? civ.realName + " has no planet right now: they get a new one, with a new shield, when they're back in " + g.name
-            : minutes == 0 && civ.shield <= 0 ? civ.realName + " has no shield"
-            : minutes > 0 && g.invasionOf(home) != null ? home.name + " is under attack right now: try again when that's over" : null;
+            : minutes >= 0 && rank != null ? civ.realName + "'s shield is always on because of their rank " + rank + ". Turn that off first with shieldrank " + rank + " off"
+            : minutes == FOREVER && civ.forever ? civ.realName + "'s shield is already always on"
+            : minutes == 0 && civ.shield <= 0 && !civ.forever ? civ.realName + " has no shield"
+            : (minutes > 0 || minutes == FOREVER) && g.invasionOf(home) != null ? home.name + " is under attack right now: try again when that's over" : null;
         if (no != null) {
             c.getSource().sendFailure(Component.literal(no));
             return 0;
         }
         if (minutes >= 0) {
             g.setShield(civ, minutes);
+        } else if (minutes == FOREVER) {
+            g.setForever(civ);
         }
         String text = minutes == 0 ? civ.realName + "'s shield is off: anyone can land on " + home.name + " and invade it now"
+            : minutes == FOREVER ? civ.realName + "'s shield is always on now: nobody can take it down until an op does with shield " + civ.realName + " off"
+            : g.forever(civ) ? civ.realName + "'s shield is always on" + (rank != null ? " because of their rank " + rank : "")
             : civ.shield > 0 ? civ.realName + "'s shield lasts " + Galaxy.minutes(civ.shield) + " of playing from now" : civ.realName + " has no shield";
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
         return 1;
@@ -478,11 +530,18 @@ public final class GalaxyCommands {
         String more = change.apply(g);
         long planets = g.planets().stream().filter(p -> !p.destroyed).count();
         String text = g.name + ": " + g.civs().size() + " players, " + planets + " planets, " + g.invasions.size() + " attacks going on. New players are shielded for "
-            + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|<minutes>)." + more + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off). Planet Crackers can" + (g.cracking ? "" : "'t") + " destroy planets (crackers on|off). Nuclear missiles are "
+            + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|forever|<minutes>)." + more + always(g) + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off). Planet Crackers can" + (g.cracking ? "" : "'t") + " destroy planets (crackers on|off). Nuclear missiles are "
             + (g.nuclear.nukes ? "on: they and reactors that melt down leave craters and radiation" : "off, and reactors only stop when they overheat") + " (nukes on|off). "
             + (g.aliens.on ? "Aliens live here, " + (g.aliens.raidsOn ? "and raid players who are at war with them (alienraids on|off)." : "but never raid anyone (alienraids on|off).") + " aliens off sends them away." : "The aliens are turned off (aliens on|off).") + " " + g.space.collision.about();
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
         return 1;
+    }
+
+    /** Whose shields are always on. */
+    private static String always(Galaxy g) {
+        List<String> who = new ArrayList<>(g.shieldRanks.stream().map(r -> "rank " + r + (Ranks.ids().contains(r) ? "" : " (deleted)")).toList());
+        g.civs().stream().filter(x -> x.forever).forEach(x -> who.add(x.realName));
+        return " Shields that are always on: " + (who.isEmpty() ? "none" : String.join(", ", who)) + " (shield <player> forever, or shieldrank <rank> on|off).";
     }
 
     private GalaxyCommands() {
