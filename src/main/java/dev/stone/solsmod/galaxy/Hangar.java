@@ -277,12 +277,7 @@ final class Hangar {
                 if (!level.isLoaded(new BlockPos(x, middle.getY(), z))) {
                     continue;
                 }
-                double y = middle.getY() - 8;
-                for (int dx = -1; dx <= 1; dx++) {
-                    for (int dz = -1; dz <= 1; dz++) {
-                        y = Math.max(y, level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(x + dx * type.half), (int) Math.floor(z + dz * type.half)));
-                    }
-                }
+                double y = Math.max(middle.getY() - 8, top(level, type, x, z));
                 Vec3 at = new Vec3(x + 0.5, y + 0.05, z + 0.5);
                 AABB box = new AABB(at.x - type.half, at.y, at.z - type.half, at.x + type.half, at.y + type.height, at.z + type.half);
                 if (y < middle.getY() + 5 && level.noCollision(null, box) && Rig.all().stream().noneMatch(o -> o.root.level() == level && o.bounds(o.position()).intersects(box))) {
@@ -290,7 +285,18 @@ final class Hangar {
                 }
             }
         }
-        return Vec3.atBottomCenterOf(middle.above(22));
+        return new Vec3(middle.getX() + 0.5, Math.max(middle.getY() + 22, top(level, type, middle.getX(), middle.getZ()) + 0.05), middle.getZ() + 0.5); // (not inside what's built up there)
+    }
+
+    /** The highest block under a ship of this size here. */
+    private static int top(ServerLevel level, RigType type, int x, int z) {
+        int y = Integer.MIN_VALUE;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                y = Math.max(y, level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(x + dx * type.half), (int) Math.floor(z + dz * type.half)));
+            }
+        }
+        return y;
     }
 
     // ------------------------------------------------------------------ saving

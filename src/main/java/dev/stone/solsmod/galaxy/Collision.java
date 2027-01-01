@@ -4,6 +4,7 @@ import dev.stone.solsmod.sub.SubServers;
 import dev.stone.solsmod.sub.Vanish;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import net.minecraft.ChatFormatting;
@@ -286,11 +287,12 @@ final class Collision {
         List<Planet> can = this.galaxy.planets().stream().filter(p -> this.cant(p) == null).toList();
         Event best = null;
         double most = -1;
+        Map<Planet, Vec3[]> orbits = this.orbits(warning);
         for (Planet[] two : this.pairs(a, b, can)) {
             for (int i = 0; i < 3; i++) {
                 Event e = this.plan(two[0], two[1], warning, i);
                 // not always the same two: how good a way it is and luck count
-                double worth = Math.min(40, this.room(e)) + this.random.nextDouble() * 30 - this.apart(e) * 6;
+                double worth = Math.min(40, this.room(e, orbits)) + this.random.nextDouble() * 30 - this.apart(e) * 6;
                 if (best == null || worth > most) {
                     best = e;
                     most = worth;
@@ -394,19 +396,39 @@ final class Collision {
         return Math.abs(Math.IEEEremainder(Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x), Math.PI * 2));
     }
 
+    /** How many moments of their way `room` looks at. */
+    private static final int MOMENTS = 13;
+
+    /** Where every planet on its orbit is at each of those moments: worked out once, and not again for every two that could collide. */
+    private Map<Planet, Vec3[]> orbits(int warning) {
+        Map<Planet, Vec3[]> all = new java.util.IdentityHashMap<>();
+        double start = this.galaxy.space.clock();
+        for (Planet p : this.galaxy.planets()) {
+            if (!p.destroyed) {
+                Vec3[] at = new Vec3[MOMENTS];
+                for (int i = 0; i < MOMENTS; i++) {
+                    at[i] = this.galaxy.space.orbit(p).at(start + warning * i / (MOMENTS - 1.0));
+                }
+                all.put(p, at);
+            }
+        }
+        return all;
+    }
+
     /** How close the two come to any other planet on their way. */
-    private double room(Event e) {
+    private double room(Event e, Map<Planet, Vec3[]> orbits) {
         Event was = this.event;
         this.event = e;
         double least = Double.MAX_VALUE;
         try {
-            for (int i = 0; i <= 12; i++) {
-                double clock = net.minecraft.util.Mth.lerp(i / 12.0, e.start, e.hit);
+            for (int i = 0; i < MOMENTS; i++) {
+                double clock = net.minecraft.util.Mth.lerp(i / (MOMENTS - 1.0), e.start, e.hit);
                 for (Planet moving : List.of(this.galaxy.planet(e.a), this.galaxy.planet(e.b))) {
                     Vec3 at = this.at(moving, clock);
-                    for (Planet p : this.galaxy.planets()) {
-                        if (p.id != e.a && p.id != e.b && !p.destroyed) {
-                            least = Math.min(least, this.galaxy.space.orbit(p).at(clock).distanceTo(at) - this.galaxy.space.radius(p) - this.galaxy.space.radius(moving));
+                    for (var other : orbits.entrySet()) {
+                        Planet p = other.getKey();
+                        if (p.id != e.a && p.id != e.b) {
+                            least = Math.min(least, other.getValue()[i].distanceTo(at) - this.galaxy.space.radius(p) - this.galaxy.space.radius(moving));
                         }
                     }
                 }

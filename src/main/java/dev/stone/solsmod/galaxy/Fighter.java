@@ -195,6 +195,7 @@ final class Fighter {
 
     /** A spot on the ground near here where someone can stand, or null when there's none (yet). */
     static Vec3 near(ServerLevel level, Vec3 around, double from, double to) {
+        Galaxy g = Galaxy.of(level);
         for (int i = 0; i < 16; i++) {
             double a = level.getRandom().nextDouble() * Math.PI * 2;
             double d = from + level.getRandom().nextDouble() * (to - from);
@@ -202,9 +203,8 @@ final class Fighter {
             if (!level.isPositionEntityTicking(at)) {
                 continue;
             }
-            int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ());
-            BlockPos feet = at.atY(y);
-            if (y > level.getMinY() + 1 && Math.abs(y - around.y) < 16 && level.getBlockState(feet).getFluidState().isEmpty() && level.getBlockState(feet.below()).getFluidState().isEmpty()) {
+            BlockPos feet = g.ground(at.getX(), at.getZ(), around.y);
+            if (feet.getY() > level.getMinY() + 1 && Math.abs(feet.getY() - around.y) < Galaxy.NEAR && level.getBlockState(feet).getFluidState().isEmpty() && level.getBlockState(feet.below()).getFluidState().isEmpty()) {
                 return Vec3.atBottomCenterOf(feet);
             }
         }
@@ -243,7 +243,12 @@ final class Fighter {
 
     private boolean against(Fighter f) {
         return switch (f.kind) {
-            case RAIDER -> this.kind != Kind.RAIDER && f.side.equals(this.kind == Kind.GUARD ? this.planet.owner : this.side);
+            case RAIDER -> switch (this.kind) {
+                case RAIDER -> false;
+                case GUARD -> f.side.equals(this.planet.owner);
+                case HELPER -> f.side.equals(this.side);
+                case SOLDIER -> f.side.equals(this.side) || this.galaxy.empires.rules(this.side, this.planet); // (also on a vassal's planet)
+            };
             case SOLDIER, HELPER -> this.fights(f.side, null);
             case GUARD -> false; // a guard knows itself who it shoots at
         };
@@ -399,8 +404,7 @@ final class Fighter {
             case GUARD -> this.galaxy.aliens.guardFell(this, p);
             case RAIDER -> this.galaxy.aliens.raiderFell(this);
             case SOLDIER -> this.galaxy.empires.soldierFell(this);
-            case HELPER -> {
-            }
+            case HELPER -> this.galaxy.aliens.helperFell(this);
         }
     }
 

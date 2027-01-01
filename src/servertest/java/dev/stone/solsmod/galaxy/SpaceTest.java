@@ -178,6 +178,29 @@ public final class SpaceTest {
         check(seen.length() < 160, key + " is drawn " + seen.length() + " away: too far for the game to show it");
     }
 
+    /** The names of what goes along with them hang over what they belong to, wherever they look, and can be read from where they are. */
+    private void namesRight(TestClient c) {
+        int names = 0;
+        for (Planet planet : this.t.fromServer(() -> List.copyOf(this.g.planets()))) {
+            for (String key : List.of(planet.id + "", planet.id + "s")) {
+                int id = this.t.fromServer(() -> this.g.space.view(this.p(c)).real(key) ? -1 : this.g.space.view(this.p(c)).label(key));
+                TestClient.TextLook look = id < 0 ? null : c.textLook(id);
+                if (look == null) {
+                    continue;
+                }
+                names++;
+                Vec3 way = this.t.fromServer(() -> this.g.space.at(planet).subtract(this.p(c).getEyePosition()));
+                check(!look.billboard(), "the name of " + planet.name + " hangs at the same spot of the screen wherever they look");
+                Vec3 at = new Vec3(look.move().x(), look.move().y() + 0.18, look.move().z()).normalize();
+                double side = Math.toDegrees(Math.abs(Math.atan2(at.x, at.z) - Math.atan2(way.x, way.z)));
+                check(Math.min(side, 360 - side) < 4 && at.y > way.normalize().y, "the name of " + planet.name + " hangs " + side + " degrees next to it");
+                org.joml.Vector3f front = new org.joml.Vector3f(0, 0, 1).rotate(look.turn());
+                check(-at.dot(new Vec3(front.x, front.y, front.z)) > 0.99, "the name of " + planet.name + " isn't turned towards them");
+            }
+        }
+        check(names > 0, "no planet far away has its name over it");
+    }
+
     // ------------------------------------------------------------------ tests
 
     /** Off a planet, to someone else's and out again, all by flying. */
@@ -196,6 +219,7 @@ public final class SpaceTest {
         this.looksRight(this.a, "sun", Orbit.SUN, SolarSystem.SUN_RADIUS);
         this.looksRight(this.a, other.id + "", null, this.g.space.radius(other));
         this.looksRight(this.a, home.id + "", null, this.g.space.radius(home));
+        this.namesRight(this.a);
         // everything is on its way
         Vec3 was = this.t.fromServer(() -> this.g.space.at(other));
         sleep(1000);
@@ -524,8 +548,8 @@ public final class SpaceTest {
         Rig ship = this.ship(RigType.FIGHTER, this.a);
         this.t.onServer(() -> {
             this.p(this.a).stopRiding();
+            this.g.toHome(this.p(this.a), this.civ(this.a)); // (first: the field is made where they are)
             ship.moveTo(Vec3.atBottomCenterOf(this.field(this.a).offset(3, 0, 0)));
-            this.g.toHome(this.p(this.a), this.civ(this.a));
         });
         sleep(500);
         this.t.onServer(() -> ship.moveTo(this.p(this.a).position().add(3, 0.5, 0)));
@@ -860,7 +884,8 @@ public final class SpaceTest {
         Planet nb = this.g.planet(pb.id);
         this.t.waitFor("the last seconds", () -> this.g.space.clock() > start + 1150);
         double big = this.looms(this.a, nb);
-        double real = this.t.fromServer(() -> this.g.space.radius(nb) / this.g.space.at(na).distanceTo(this.g.space.at(nb)));
+        // (they stand on the side of their planet, not in its middle, so the other one is closer to them than the two middles are to each other)
+        double real = this.t.fromServer(() -> this.g.space.radius(nb) / (this.g.space.at(na).distanceTo(this.g.space.at(nb)) - this.g.space.radius(na) * 0.6));
         check(big > small * 2 && Math.abs(big / real - 1) < 0.25, "it looked " + small + " big at first, and " + big + " right before instead of " + real);
         this.t.waitFor("the impact", () -> !this.g.space.collision.coming(na));
         double gap = this.t.fromServer(() -> this.g.space.at(na).distanceTo(this.g.space.at(nb)) - this.g.space.radius(na) - this.g.space.radius(nb));
@@ -1000,7 +1025,17 @@ public final class SpaceTest {
             check(this.g.hangar.size() == 0, "a ship still waits for them");
             return data;
         });
-        this.t.waitFor("the planet to be new", () -> this.home(this.a) != null && this.home(this.a).id == was.id && this.g.on(this.p(this.a)) != null);
+        // a few milliseconds of work each tick: on a busy machine it takes over a minute, and only a minute without any progress is too long
+        int before = -1;
+        long since = System.currentTimeMillis();
+        while (!this.t.fromServer(() -> this.home(this.a) != null && this.home(this.a).id == was.id && this.g.on(this.p(this.a)) != null)) {
+            Planet made = this.t.fromServer(() -> this.g.planet(was.id));
+            int now = made.reset * 256 + made.column;
+            since = now == before ? since : System.currentTimeMillis();
+            before = now;
+            check(System.currentTimeMillis() - since < 60000, "a minute without any progress at chunk " + made.reset + " of " + Galaxy.RESET_CHUNKS + ", column " + made.column + ", starting over " + this.civ(this.a).startOver + ", no saving " + this.g.level().noSave);
+            sleep(200);
+        }
         this.t.onServer(() -> {
             // the chunk with the third one is loaded now
             Rig copy = Rig.place(this.g.space.level(), RigType.TANK, new Vec3(0, 190, 260), 0, null, null);
@@ -1440,13 +1475,19 @@ public final class SpaceTest {
         People people = this.alien().aliens;
         String was = this.t.fromServer(() -> this.t.server.overworld().getDifficulty().getSerializedName());
         this.t.command("difficulty easy"); // nobody fights on Peaceful
+        // a big roof high over their home: whoever comes, comes under it
+        BlockPos roof = this.t.fromServer(() -> this.g.home(c).spawn().above(18));
         try {
             this.t.onServer(() -> {
+                this.roof(roof, net.minecraft.world.level.block.Blocks.STONE);
+                this.g.toHome(this.p(this.a), c);
+                check(this.p(this.a).getY() < roof.getY() - 2, "they came home on top of their roof, at " + this.p(this.a).position());
+                check(this.g.ground(roof.getX() + 9, roof.getZ(), roof.getY() - 18).getY() < roof.getY() && this.g.ground(roof.getX() + 9, roof.getZ(), roof.getY() - 70).getY() > roof.getY(), "drop pods land on the roof, or someone comes into a cave");
                 c.empire = new Empire("Red Sun", net.minecraft.world.item.DyeColor.RED);
                 c.empire.soldiers = 3;
                 this.p(this.a).setInvulnerable(true);
             });
-            this.t.waitFor("the soldiers", () -> this.g.empires.soldiers(c.id).size() == 3);
+            this.soldiersCome(c, "the soldiers");
             check(this.t.fromServer(() -> {
                 this.g.aliens.raidsOn = true;
                 this.g.aliens.standing(c, people).points = -100;
@@ -1466,14 +1507,42 @@ public final class SpaceTest {
                 ship.remove();
                 this.g.toHome(this.p(this.a), c);
             });
-            this.t.waitFor("the soldiers to be back with their leader", () -> this.g.empires.soldiers(c.id).size() == 3);
+            this.soldiersCome(c, "the soldiers to be back with their leader");
         } finally {
             this.t.onServer(() -> {
                 c.empire = null;
                 c.standings.clear();
                 this.p(this.a).setInvulnerable(false);
+                this.roof(roof, net.minecraft.world.level.block.Blocks.AIR);
             });
             this.t.command("difficulty " + was);
+        }
+    }
+
+    private void roof(BlockPos at, net.minecraft.world.level.block.Block block) {
+        BlockPos.betweenClosed(at.offset(-20, 0, -20), at.offset(20, 0, 20)).forEach(pos -> this.g.level().setBlock(pos, block.defaultBlockState(), 18));
+    }
+
+    /** All three are there, or why not: how many are left, where they'd stand, and what the ground around is like. */
+    private void soldiersCome(Civ c, String what) {
+        try {
+            this.t.waitFor(what, () -> this.g.empires.soldiers(c.id).size() == 3);
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + ": " + this.t.fromServer(() -> {
+                ServerPlayer p = this.p(this.a);
+                BlockPos at = p.blockPosition();
+                List<String> ground = new java.util.ArrayList<>();
+                for (int x = -6; x <= 6; x += 3) {
+                    for (int z = -6; z <= 6; z += 3) {
+                        BlockPos feet = at.offset(x, 0, z).atY(this.g.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX() + x, at.getZ() + z));
+                        ground.add(feet.getY() + " " + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(this.g.level().getBlockState(feet.below()).getBlock()).getPath());
+                    }
+                }
+                Planet on = this.g.on(p);
+                return this.g.empires.soldiers(c.id).size() + " there, the empire has " + (c.empire == null ? "gone" : c.empire.soldiers + ", order " + c.empire.order) + ", SpaceA at " + p.position() + " in " + p.level().dimension().identifier()
+                    + " on " + (on == null ? "nothing" : on.name + " with its spawn at " + on.spawn()) + ", alive " + p.isAlive() + ", " + p.gameMode() + ", starts over " + c.startOver + ", lord " + c.lord + ", in a rig " + (Rig.under(p) != null)
+                    + ", ticking " + this.g.level().isPositionEntityTicking(at) + ", the ground every 3 blocks " + ground + ", told " + this.a.overlays().stream().filter(s -> s.contains("soldier")).toList();
+            }));
         }
     }
 
@@ -1570,7 +1639,7 @@ public final class SpaceTest {
             double ms = this.t.fromServer(() -> {
                 extra.forEach(p -> p.owner = this.a.uuid());
                 double best = Double.MAX_VALUE;
-                for (int i = 0; i < 4; i++) {
+                for (int i = 0; i < 12; i++) { // (the fastest: the machine may be busy with something else)
                     this.stopCollision();
                     long since = System.nanoTime();
                     String no = this.g.space.collision.start(null, null);

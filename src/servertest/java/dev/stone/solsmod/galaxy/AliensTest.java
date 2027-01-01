@@ -187,6 +187,7 @@ public final class AliensTest extends AlienWorld {
         this.t.onServer(() -> this.g.toHome(this.p(this.a), this.civ(this.a)));
         sleep(1500);
         this.village(this.a, p);
+        this.t.waitFor("the guards after coming back", () -> this.fighters(p, Fighter.Kind.GUARD).size() >= 6); // (each comes once the chunk they stand in runs)
         sleep(1500);
         check(this.folk(p).size() == 7 && this.fighters(p, Fighter.Kind.GUARD).size() == 6, "after coming back there are " + this.folk(p).size() + " aliens and " + this.fighters(p, Fighter.Kind.GUARD).size() + " guards");
         // what a crash leaves in the world's files: they're thrown away when they load
@@ -628,9 +629,25 @@ public final class AliensTest extends AlienWorld {
         this.t.waitFor("four friends", () -> this.fighters(home, Fighter.Kind.HELPER).size() == 4);
         this.told(this.b, "came to help AlienA");
         this.t.waitFor("them to fight", () -> this.g.invasionOf(home).troops().stream().anyMatch(x -> x.getHealth() < x.getMaxHealth()) || this.g.invasionOf(home).save().getFloatOr("health", 0) < 250);
-        this.fighters(home, Fighter.Kind.HELPER).forEach(f -> this.hit(this.b, f.mob, 1000));
+        // whoever is left of them is still there after a restart, and only those
+        this.t.onServer(() -> this.g.invasionOf(home).troops().forEach(net.minecraft.world.entity.Entity::discard));
+        this.hit(this.b, this.fighters(home, Fighter.Kind.HELPER).getFirst().mob, 1000);
+        int left = this.fighters(home, Fighter.Kind.HELPER).size();
+        check(left > 0 && left < 4, left + " friends are left of four after one fell");
+        this.restart();
+        Planet same = this.t.fromServer(() -> this.g.planet(home.id));
+        this.t.waitFor("the friends after a restart", () -> !this.fighters(same, Fighter.Kind.HELPER).isEmpty());
+        sleep(2500);
+        int again = this.fighters(same, Fighter.Kind.HELPER).size();
+        check(again > 0 && again <= left, "a restart made " + again + " friends of " + left);
+        check(this.t.fromServer(() -> this.fighters(same, Fighter.Kind.HELPER).stream().allMatch(f -> f.people == people && this.a.uuid().equals(f.side))), "other friends came back");
+        this.fighters(same, Fighter.Kind.HELPER).forEach(f -> this.hit(this.b, f.mob, 1000));
         sleep(3000);
-        check(this.fighters(home, Fighter.Kind.HELPER).isEmpty(), "there's no end to the friends");
+        check(this.fighters(same, Fighter.Kind.HELPER).isEmpty(), "there's no end to the friends");
+        this.restart();
+        sleep(3000);
+        Planet last = this.t.fromServer(() -> this.g.planet(home.id));
+        check(this.t.fromServer(() -> this.g.invasionOf(last)) != null && this.fighters(last, Fighter.Kind.HELPER).isEmpty(), "the dead come back with a restart");
         this.t.onServer(() -> this.rig(RigType.BEACON).blowUp());
     }
 

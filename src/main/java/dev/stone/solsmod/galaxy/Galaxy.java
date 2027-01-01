@@ -808,6 +808,31 @@ public final class Galaxy {
         say(op, "You're on " + planet.name + " (" + this.whose(planet) + "). /galaxy mod takes you to the next one", ChatFormatting.LIGHT_PURPLE);
     }
 
+    /** This close to where someone should be, up or down, is near enough. */
+    static final int NEAR = 16;
+
+    /**
+     * Where someone comes to stand here: on top of everything. When that's high over `around` because someone built a tower or a
+     * big roof there, on the planet's own ground under it: it mustn't keep anyone away.
+     */
+    BlockPos ground(int x, int z, double around) {
+        ServerLevel level = this.level();
+        BlockPos top = new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+        Planet planet = top.getY() < around + NEAR ? null : this.cellPlanet(x, z);
+        int own = planet == null ? Integer.MIN_VALUE : planet.shape().top(x - planet.x(), z - planet.z());
+        if (own == Integer.MIN_VALUE || Math.abs(own + 1 - around) >= NEAR) {
+            return top; // (or `around` is deep in a cave: nobody comes to one that may have no way out)
+        }
+        for (int off = 0; off < NEAR; off++) {
+            for (BlockPos feet : List.of(top.atY(own + 1 + off), top.atY(own + 1 - off))) {
+                if (Math.abs(feet.getY() - around) < NEAR && safe(level, feet)) {
+                    return feet;
+                }
+            }
+        }
+        return top;
+    }
+
     /** A safe place to stand near the middle of the planet's top, whatever was built or dug there since. */
     Vec3 standOn(Planet planet) {
         ServerLevel level = this.level();
@@ -821,7 +846,7 @@ public final class Galaxy {
                     int x = middle.getX() + dx;
                     int z = middle.getZ() + dz;
                     level.getChunk(x >> 4, z >> 4);
-                    BlockPos feet = new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+                    BlockPos feet = this.ground(x, z, middle.getY());
                     if (safe(level, feet)) {
                         return Vec3.atBottomCenterOf(feet);
                     }
