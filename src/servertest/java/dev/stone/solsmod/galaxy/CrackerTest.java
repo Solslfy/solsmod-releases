@@ -1171,7 +1171,7 @@ public final class CrackerTest extends GalaxyPlay {
             this.t.onServer(() -> ship.fetch(this.p(b)));
             sleep(1000);
             if (why.equals("you moved")) {
-                this.t.onServer(() -> this.p(b).teleportTo(this.p(b).getX() + 2, this.p(b).getY(), this.p(b).getZ()));
+                this.t.onServer(() -> this.p(b).teleportTo(this.p(b).getX() + 0.7, this.p(b).getY(), this.p(b).getZ())); // (still on the same block: in the air they'd be kicked)
             } else if (why.equals("you were hit")) {
                 this.t.onServer(() -> this.p(b).hurtServer(this.p(b).level(), this.p(b).damageSources().magic(), 1));
             } else if (why.equals("you're frozen")) {
