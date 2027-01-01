@@ -161,6 +161,28 @@ final class Hangar {
         }
     }
 
+    /** They start over: no ship of theirs is left in space or in here. The ones that aren't loaded go once they are (`Civ.lives`). */
+    void startOver(java.util.UUID owner) {
+        for (Rig rig : List.copyOf(Rig.all())) {
+            if (rig.type.vehicle() && rig.level() == this.galaxy.space.level() && owner.equals(rig.owner())) {
+                if (rig.players().isEmpty()) {
+                    this.galaxy.knows(rig.ship(), rig.trips() + 1);
+                    rig.remove();
+                } else if (rig.pilot() == null) {
+                    rig.nextPilot(); // whoever is still in it takes over
+                }
+            }
+        }
+        for (var e : List.copyOf(this.ships.entrySet())) {
+            // (one that's out there now still has someone in it)
+            if (owner.toString().equals(e.getValue().getStringOr("owner", "")) && Rig.all().stream().noneMatch(r -> r.ship().equals(e.getKey()))) {
+                this.galaxy.knows(e.getKey(), e.getValue().getIntOr("trips", 0) + 1); // any copy that's still in a world is an old one
+                this.ships.remove(e.getKey());
+            }
+        }
+        this.galaxy.changed();
+    }
+
     /** Someone got in, it was blown up or packed up. */
     void forget(Rig rig) {
         if (this.ships.remove(rig.ship()) != null) {

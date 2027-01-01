@@ -286,19 +286,14 @@ final class Collision {
         List<Planet> can = this.galaxy.planets().stream().filter(p -> this.cant(p) == null).toList();
         Event best = null;
         double most = -1;
-        for (Planet x : a == null ? can : List.of(a)) {
-            for (Planet y : b == null ? can : List.of(b)) {
-                if (x == y || a == null && b == null && (x.id > y.id || !this.plays(x) && !this.plays(y))) {
-                    continue;
-                }
-                for (int i = 0; i < 3; i++) {
-                    Event e = this.plan(x, y, warning, i);
-                    // not always the same two: how good a way it is and luck count
-                    double worth = Math.min(40, this.room(e)) + this.random.nextDouble() * 30 - this.apart(e) * 6;
-                    if (best == null || worth > most) {
-                        best = e;
-                        most = worth;
-                    }
+        for (Planet[] two : this.pairs(a, b, can)) {
+            for (int i = 0; i < 3; i++) {
+                Event e = this.plan(two[0], two[1], warning, i);
+                // not always the same two: how good a way it is and luck count
+                double worth = Math.min(40, this.room(e)) + this.random.nextDouble() * 30 - this.apart(e) * 6;
+                if (best == null || worth > most) {
+                    best = e;
+                    most = worth;
                 }
             }
         }
@@ -323,6 +318,28 @@ final class Collision {
         return null;
     }
 
+    /** Any of the planets that can collide, two by two, at most this many: looking at all of them would hold up the server. */
+    private static final int PAIRS = 20;
+
+    private List<Planet[]> pairs(Planet a, Planet b, List<Planet> can) {
+        List<Planet> first = new ArrayList<>(a != null ? List.of(a) : b != null ? can : can.stream().filter(this::plays).toList());
+        List<Planet> second = new ArrayList<>(b != null ? List.of(b) : can);
+        java.util.Collections.shuffle(first, this.random);
+        java.util.Collections.shuffle(second, this.random);
+        List<Planet[]> pairs = new ArrayList<>();
+        // each of the first with the next one of the second, then with the one after that, and so on
+        for (int off = 0; off < second.size() && pairs.size() < PAIRS; off++) {
+            for (int i = 0; i < first.size() && pairs.size() < PAIRS; i++) {
+                Planet x = first.get(i);
+                Planet y = second.get((i + off) % second.size());
+                if (x != y) {
+                    pairs.add(new Planet[]{x, y});
+                }
+            }
+        }
+        return pairs;
+    }
+
     String start(Planet a, Planet b) {
         return this.start(a, b, WARNING);
     }
@@ -344,6 +361,8 @@ final class Collision {
     /** They meet in between two rings, where nobody else flies, halfway between where they'd be by then. */
     private Event plan(Planet x, Planet y, int warning, int which) {
         Event e = new Event();
+        this.galaxy.space.place(x);
+        this.galaxy.space.place(y);
         e.a = x.id;
         e.b = y.id;
         e.orbitA = x.orbit;
@@ -682,7 +701,7 @@ final class Collision {
                 return false;
             }
             BlockState was = shape.at(pos.getX() - p.x(), pos.getY(), pos.getZ() - p.z());
-            if (was == null ? !is.isAir() && !natural(is) : is.getBlock() != was.getBlock() && !(natural(was) && (is.isAir() || natural(is)))) {
+            if (is.getBlock() != (was == null ? Blocks.AIR : was.getBlock()) && !byItself(level, pos, was, is)) {
                 if (++changed > 3) {
                     return false;
                 }
@@ -706,11 +725,40 @@ final class Collision {
         return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
     }
 
-    /** What grows, spreads, falls or flows by itself. */
-    private static boolean natural(BlockState s) {
-        return s.is(BlockTags.DIRT) || s.is(BlockTags.LEAVES) || s.is(BlockTags.LOGS) || s.canBeReplaced() || !s.getFluidState().isEmpty() || !s.isSolid()
-            || s.is(BlockTags.SAND) || s.is(Blocks.GRAVEL) || s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.MYCELIUM) || s.is(Blocks.PODZOL) || s.is(BlockTags.ICE) || s.is(Blocks.SNOW_BLOCK)
-            || s.is(Blocks.BAMBOO) || s.is(Blocks.CACTUS) || s.is(Blocks.MUSHROOM_STEM) || s.is(Blocks.RED_MUSHROOM_BLOCK) || s.is(Blocks.BROWN_MUSHROOM_BLOCK) || s.is(Blocks.OBSIDIAN) || s.is(Blocks.STONE) || s.is(Blocks.COBBLESTONE);
+    /** Could this block have changed without anyone: did something grow, wither, spread, melt or flow there? `was` is null for air. */
+    private static boolean byItself(ServerLevel level, BlockPos pos, BlockState was, BlockState is) {
+        if (was == null || was.isAir() || passes(was)) {
+            return is.isAir() || passes(is)
+                || (is.is(Blocks.STONE) || is.is(Blocks.COBBLESTONE) || is.is(Blocks.OBSIDIAN)) && beside(level, pos, s -> !s.getFluidState().isEmpty()) // water met lava
+                || is.is(BlockTags.LOGS) && beside(level, pos, Collision::grownLeaves);
+        }
+        return soil(was) && soil(is);
+    }
+
+    private static boolean beside(ServerLevel level, BlockPos pos, java.util.function.Predicate<BlockState> what) {
+        for (net.minecraft.core.Direction side : net.minecraft.core.Direction.values()) {
+            if (what.test(level.getBlockState(pos.relative(side)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Grass and what it's on turn into each other. */
+    private static boolean soil(BlockState s) {
+        return s.is(BlockTags.DIRT) || s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.MYCELIUM) || s.is(Blocks.PODZOL);
+    }
+
+    private static boolean grownLeaves(BlockState s) {
+        return s.is(BlockTags.LEAVES) && !s.getValueOrElse(net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT, false);
+    }
+
+    /** Plants, leaves, snow, ice and fluids come and go. Not what someone sows: a field is theirs. */
+    private static boolean passes(BlockState s) {
+        Block b = s.getBlock();
+        return grownLeaves(s) || s.canBeReplaced() || b instanceof net.minecraft.world.level.block.LiquidBlock || s.is(Blocks.SNOW) || s.is(BlockTags.ICE)
+            || b instanceof net.minecraft.world.level.block.VegetationBlock && !(b instanceof net.minecraft.world.level.block.CropBlock) && !(b instanceof net.minecraft.world.level.block.StemBlock)
+            || b instanceof net.minecraft.world.level.block.GrowingPlantBlock || s.is(Blocks.SUGAR_CANE) || s.is(Blocks.CACTUS) || s.is(Blocks.CACTUS_FLOWER) || s.is(Blocks.BAMBOO) || s.is(Blocks.BAMBOO_SAPLING);
     }
 
     /** Where it lands: a bowl of burnt rock with what's left of it, and its ore, in the middle. */
@@ -762,15 +810,34 @@ final class Collision {
 
     /** What ops read about it. */
     String about() {
-        String now = this.event == null ? "" : this.event.over || this.event.missed ? " (one was just now)" : " (" + this.galaxy.planet(this.event.a).name + " and " + this.galaxy.planet(this.event.b).name + " in " + this.left() + ")";
+        String now = this.event == null ? "" : this.event.over ? " (one was just now)" : this.event.missed ? " (one was just called off or pushed away)" : " (" + this.galaxy.planet(this.event.a).name + " and " + this.galaxy.planet(this.event.b).name + " in " + this.left() + ")";
         return (this.hours > 0 ? "Planets collide after about " + (this.hours == Math.rint(this.hours) ? String.valueOf((int) this.hours) : String.valueOf(this.hours)) + (this.hours == 1 ? " hour" : " hours") + " of playing" : "Planets don't collide on their own") + now
             + " (collisions on|off|<hours>|start).";
     }
 
-    /** 0 is off. */
-    void every(double hours) {
+    /** 0 is off: then one that's on its way is called off, too. Says what that stopped, or "". */
+    String every(double hours) {
         this.hours = hours;
         this.wait = this.next();
         this.galaxy.changed();
+        Event e = hours > 0 ? null : this.event;
+        if (e == null) {
+            return "";
+        }
+        if (!e.over && !e.missed) {
+            this.miss(e, this.galaxy.space.clock(), "An op called it off");
+            return " The collision of " + this.galaxy.planet(e.a).name + " and " + this.galaxy.planet(e.b).name + " is called off.";
+        }
+        List<Meteor> due = this.falling.stream().filter(m -> !m.again).toList();
+        int count = e.leftA + e.leftB + due.size();
+        e.leftA = 0;
+        e.leftB = 0;
+        due.forEach(m -> {
+            if (m.prop != null) {
+                Arms.removeProp(m.prop);
+            }
+        });
+        this.falling.removeAll(due);
+        return count == 0 ? "" : " The " + count + " meteors that were still to come are called off.";
     }
 }

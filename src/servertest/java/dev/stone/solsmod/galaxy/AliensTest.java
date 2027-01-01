@@ -146,23 +146,25 @@ public final class AliensTest extends AlienWorld {
             Aliens.Folk elder = this.one(p, Village.Role.ELDER);
             this.t.waitFor("AlienB to see the elder of " + p.name, () -> this.b.sees(elder.mob().getId()));
             this.told(this.b, "You found the " + people.title);
-            Map<String, Integer> wrong = this.t.fromServer(() -> {
-                Map<String, Integer> out = new java.util.TreeMap<>();
-                ServerLevel level = this.g.level();
-                int top = p.spawn().getY();
-                for (BlockPos pos : BlockPos.betweenClosed(p.x() - 62, top - 14, p.z() - 62, p.x() + 62, top + 22, p.z() + 62)) {
-                    if (Math.hypot(pos.getX() - p.x(), pos.getZ() - p.z()) > 62 || !level.isLoaded(pos)) {
-                        continue;
+            Map<String, Integer> wrong = new java.util.TreeMap<>();
+            for (int i = p.x() - 62; i <= p.x() + 62; i += 5) {
+                int x = i;
+                this.t.onServer(() -> { // a slice at a time: the server has to go on in between
+                    ServerLevel level = this.g.level();
+                    int top = p.spawn().getY();
+                    for (BlockPos pos : BlockPos.betweenClosed(x, top - 14, p.z() - 62, x + 4, top + 22, p.z() + 62)) {
+                        if (Math.hypot(pos.getX() - p.x(), pos.getZ() - p.z()) > 62 || !level.isLoaded(pos)) {
+                            continue;
+                        }
+                        BlockState s = level.getBlockState(pos);
+                        String why = s.isAir() ? null : !s.canSurvive(level, pos) ? "can't stay" : (s.is(Blocks.WATER) || s.is(Blocks.LAVA)) && runs(level, pos) ? "runs out"
+                            : s.getBlock() instanceof net.minecraft.world.level.block.FallingBlock && level.getBlockState(pos.below()).isAir() ? "would fall" : null;
+                        if (why != null) {
+                            wrong.merge(BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath() + " " + why + " (one at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + ")", 1, Integer::sum);
+                        }
                     }
-                    BlockState s = level.getBlockState(pos);
-                    String why = s.isAir() ? null : !s.canSurvive(level, pos) ? "can't stay" : (s.is(Blocks.WATER) || s.is(Blocks.LAVA)) && runs(level, pos) ? "runs out"
-                        : s.getBlock() instanceof net.minecraft.world.level.block.FallingBlock && level.getBlockState(pos.below()).isAir() ? "would fall" : null;
-                    if (why != null) {
-                        out.merge(BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath() + " " + why + " (one at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + ")", 1, Integer::sum);
-                    }
-                }
-                return out;
-            });
+                });
+            }
             check(wrong.isEmpty(), "on " + p.name + " of the " + people.title + ": " + wrong.toString().substring(0, Math.min(700, wrong.toString().length())));
             check(this.b.disconnected() == null, "AlienB was disconnected on " + p.name + ": " + this.b.disconnected());
         }

@@ -77,6 +77,7 @@ public final class GalaxyTest {
         tests.put("galaxy: station and shield can't be touched", t -> new GalaxyTest(t).untouchable());
         tests.put("galaxy: a shield covers sorter hoppers, sensors and wireless redstone", t -> new GalaxyTest(t).shieldedSettings());
         tests.put("galaxy: two in a ship", t -> new GalaxyTest(t).crew());
+        tests.put("galaxy: quitting the game in a ship", t -> new GalaxyTest(t).quits());
         tests.put("galaxy: logging in without a lobby", t -> new GalaxyTest(t).noLobby());
         tests.put("galaxy: server crash after joining", t -> new GalaxyTest(t).crash());
         tests.put("galaxy: crash right after a new start", t -> new GalaxyTest(t).crashAfterStart());
@@ -154,7 +155,11 @@ public final class GalaxyTest {
     }
 
     private void ready(TestClient c) {
-        this.t.waitFor("the chunks around " + c.name, () -> this.p(c).level().isPositionEntityTicking(this.p(c).blockPosition()));
+        try {
+            this.t.waitFor("the chunks around " + c.name, () -> this.p(c).level().isPositionEntityTicking(this.p(c).blockPosition()));
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + ". " + this.t.where(c), e);
+        }
         sleep(600);
     }
 
@@ -257,23 +262,21 @@ public final class GalaxyTest {
         Map<String, Integer> ore = this.t.fromServer(() -> pa.shape().oreCount());
         System.out.println("SOLSTEST ore on a planet: " + ore);
         // what the shape says is really in the world, and there's nothing outside the planet
-        this.t.onServer(() -> {
-            ServerLevel level = this.g.level();
-            int iron = 0;
-            int outside = 0;
-            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 90, 5, pa.z() - 90, pa.x() + 90, 180, pa.z() + 90)) {
-                var state = level.getBlockState(pos);
+        int[] found = new int[2];
+        this.slices(pa.x() - 90, pa.x() + 90, (from, to) -> {
+            for (BlockPos pos : BlockPos.betweenClosed(from, 5, pa.z() - 90, to, 180, pa.z() + 90)) {
+                var state = this.g.level().getBlockState(pos);
                 if (state.is(Blocks.IRON_ORE) || state.is(Blocks.DEEPSLATE_IRON_ORE)) {
-                    iron++;
+                    found[0]++;
                 }
                 if (!state.isAir() && Vec3.atCenterOf(pos).distanceTo(pa.center()) > pa.skyRadius()) {
-                    outside++;
+                    found[1]++;
                 }
             }
-            check(iron > 4000, "only " + iron + " iron ore in the planet");
-            check(outside == 0, outside + " blocks float outside the planet");
-            check(SubServers.portalTarget(this.t.server, level, Level.NETHER) == null, "portals should lead nowhere");
         });
+        check(found[0] > 4000, "only " + found[0] + " iron ore in the planet");
+        check(found[1] == 0, found[1] + " blocks float outside the planet");
+        this.t.onServer(() -> check(SubServers.portalTarget(this.t.server, this.g.level(), Level.NETHER) == null, "portals should lead nowhere"));
         // the quick ways out are closed
         BlockPos before = this.t.fromServer(() -> this.p(this.a).blockPosition());
         for (String command : List.of("rtp", "home", "back", "tpa GalB")) {
@@ -421,22 +424,40 @@ public final class GalaxyTest {
      * and the tower of this test are up to 200 blocks.
      */
     private void checkBlocks(Planet p) {
-        this.t.onServer(() -> {
-            List<PlanetShape> sizes = java.util.Arrays.stream(Planet.RADII).filter(r -> r <= p.radius).mapToObj(p::shape).toList();
-            Map<String, Integer> all = new java.util.TreeMap<>();
-            int reach = p.radius + 6;
-            for (int cx = p.x() - reach >> 4; cx <= p.x() + reach >> 4; cx++) {
-                for (int cz = p.z() - reach >> 4; cz <= p.z() + reach >> 4; cz++) {
-                    Map<String, Integer> least = null;
-                    for (int from = 0; from < sizes.size() && (least == null || !least.isEmpty()); from++) {
-                        Map<String, Integer> now = this.differs(p, cx, cz, sizes.subList(from, sizes.size()));
-                        least = least == null || total(now) < total(least) ? now : least;
-                    }
-                    least.forEach((kind, count) -> all.merge(kind, count, Integer::sum));
-                }
+        List<PlanetShape> sizes = this.t.fromServer(() -> java.util.Arrays.stream(Planet.RADII).filter(r -> r <= p.radius).mapToObj(p::shape).toList());
+        Map<String, Integer> all = new java.util.TreeMap<>();
+        this.chunks(p, p.radius + 6, (cx, cz) -> {
+            Map<String, Integer> least = null;
+            for (int from = 0; from < sizes.size() && (least == null || !least.isEmpty()); from++) {
+                Map<String, Integer> now = this.differs(p, cx, cz, sizes.subList(from, sizes.size()));
+                least = least == null || total(now) < total(least) ? now : least;
             }
-            check(total(all) < 200, total(all) + " blocks aren't what a planet of " + p.radius + " has: " + all);
+            least.forEach((kind, count) -> all.merge(kind, count, Integer::sum));
         });
+        check(total(all) < 200, total(all) + " blocks aren't what a planet of " + p.radius + " has: " + all);
+    }
+
+    private interface Two {
+        void at(int a, int b);
+    }
+
+    /** Looks at a lot of blocks in small steps, each its own call: the server has to go on in between, or players time out. */
+    private void slices(int from, int to, Two look) {
+        for (int i = from; i <= to; i += 8) {
+            int x = i;
+            this.t.onServer(() -> look.at(x, Math.min(to, x + 7)));
+        }
+    }
+
+    /** The same for every chunk this close to a planet. */
+    private void chunks(Planet p, int reach, Two look) {
+        for (int i = p.x() - reach >> 4; i <= p.x() + reach >> 4; i++) {
+            for (int j = p.z() - reach >> 4; j <= p.z() + reach >> 4; j++) {
+                int cx = i;
+                int cz = j;
+                this.t.onServer(() -> look.at(cx, cz));
+            }
+        }
     }
 
     private static int total(Map<String, Integer> counts) {
@@ -715,30 +736,28 @@ public final class GalaxyTest {
 
     /** Block for block what planets of before 1.100.0 were: chunks nobody has seen yet are still made from this. */
     private void oldLand() {
-        this.t.onServer(() -> {
-            check(Planet.load(Planet.make(1, 1, 1, 99L).save()).shape() instanceof LandShape, "a new planet forgot its lands");
-            Map.of(new Planet(1, 1, 1, 4243L, PlanetType.TERRA, 64, 0, "x"), 559794578857151836L,
-                new Planet(1, 1, 1, 4244L, PlanetType.FOREST, 64, 41, "x"), -815296576287352995L,
-                new Planet(1, 1, 1, 4249L, PlanetType.ICE, 64, 0, "x"), -4539695003485030293L).forEach((planet, was) -> {
-                    var saved = planet.save();
-                    saved.remove("land");
-                    if (planet.type == PlanetType.FOREST) {
-                        saved.remove("house"); // even older
-                    }
-                    Planet p = Planet.load(saved);
-                    check(p.radius == 64 && p.shape() instanceof IslandShape && p.lands().isEmpty(), "an old " + p.type + " planet became a new one");
-                    long hash = 7;
-                    for (int x = -68; x <= 68; x++) {
-                        for (int z = -68; z <= 68; z++) {
-                            for (int y = GalaxyGenerator.LOW; y <= GalaxyGenerator.HIGH; y++) {
-                                BlockState b = p.shape().at(x, y, z);
-                                hash = hash * 31 + (b == null ? 0 : b.toString().hashCode());
-                            }
+        check(Planet.load(Planet.make(1, 1, 1, 99L).save()).shape() instanceof LandShape, "a new planet forgot its lands");
+        Map.of(new Planet(1, 1, 1, 4243L, PlanetType.TERRA, 64, 0, "x"), 559794578857151836L,
+            new Planet(1, 1, 1, 4244L, PlanetType.FOREST, 64, 41, "x"), -815296576287352995L,
+            new Planet(1, 1, 1, 4249L, PlanetType.ICE, 64, 0, "x"), -4539695003485030293L).forEach((planet, was) -> {
+                var saved = planet.save();
+                saved.remove("land");
+                if (planet.type == PlanetType.FOREST) {
+                    saved.remove("house"); // even older
+                }
+                Planet p = Planet.load(saved);
+                check(p.radius == 64 && p.shape() instanceof IslandShape && p.lands().isEmpty(), "an old " + p.type + " planet became a new one");
+                long hash = 7;
+                for (int x = -68; x <= 68; x++) {
+                    for (int z = -68; z <= 68; z++) {
+                        for (int y = GalaxyGenerator.LOW; y <= GalaxyGenerator.HIGH; y++) {
+                            BlockState b = p.shape().at(x, y, z);
+                            hash = hash * 31 + (b == null ? 0 : b.toString().hashCode());
                         }
                     }
-                    check(hash == was, "an old " + p.type + " planet looks different: " + hash);
-                });
-        });
+                }
+                check(hash == was, "an old " + p.type + " planet looks different: " + hash);
+            });
     }
 
     /** One planet of each type in the world: all its lands are there, and every block can stay where it is. */
@@ -756,9 +775,10 @@ public final class GalaxyTest {
             int around = 6;
             for (int cx = -around; cx < around; cx++) {
                 int row = (p.x() >> 4) + cx;
-                this.t.onServer(() -> {
-                    ServerLevel level = this.g.level();
-                    for (int cz = -around; cz < around; cz++) {
+                for (int i = -around; i < around; i++) {
+                    int cz = i;
+                    this.t.onServer(() -> { // one chunk at a time: the server has to go on in between, or players time out
+                        ServerLevel level = this.g.level();
                         for (BlockPos pos : BlockPos.betweenClosed(row * 16, GalaxyGenerator.LOW, p.z() + cz * 16, row * 16 + 15, GalaxyGenerator.HIGH, p.z() + cz * 16 + 15)) {
                             BlockState s = level.getBlockState(pos);
                             if (s.isAir()) {
@@ -771,20 +791,21 @@ public final class GalaxyTest {
                                 wrong.merge(id + " " + problem, 1, Integer::sum);
                             }
                         }
-                    }
-                });
+                    });
+                }
             }
-            this.t.onServer(() -> {
-                LandShape shape = (LandShape) p.shape();
-                for (int x = -p.radius; x <= p.radius; x += 2) {
+            for (int i = -p.radius; i <= p.radius; i += 2) {
+                int x = i;
+                this.t.onServer(() -> {
+                    LandShape shape = (LandShape) p.shape();
                     for (int z = -p.radius; z <= p.radius; z += 2) {
                         if (shape.top(x, z) != Integer.MIN_VALUE) {
                             size.merge(shape.land(x, z), 4, Integer::sum);
                             biomes.add(this.g.level().getBiome(new BlockPos(p.x() + x, shape.top(x, z) + 1, p.z() + z)).unwrapKey().orElseThrow().identifier().getPath());
                         }
                     }
-                }
-            });
+                });
+            }
             System.out.println("SOLSTEST " + type + ": " + size + ", biomes " + biomes + ", " + kinds.size() + " kinds of blocks, wrong " + wrong);
             check(wrong.isEmpty(), type + " has blocks that can't stay where they are: " + wrong);
             check(size.size() == 6 && size.values().stream().allMatch(n -> n > 600), type + " has a land that's too small: " + size);
@@ -915,15 +936,10 @@ public final class GalaxyTest {
         sleep(500);
         Planet p = this.t.fromServer(() -> this.home(fresh));
         check(p.id == was.id && p.x() == was.x() && p.z() == was.z() && p.name.equals(was.name) && p.radius == Planet.RADIUS && p.lands().size() == 6, "they're on another planet: " + p.name + ", " + p.radius);
+        Map<String, Integer> wrong = new java.util.TreeMap<>();
+        this.chunks(p, 130, (cx, cz) -> this.differs(p, cx, cz, List.of(p.shape())).forEach((kind, count) -> wrong.merge(kind, count, Integer::sum)));
         this.t.onServer(() -> {
             ServerLevel level = this.g.level();
-            Map<String, Integer> wrong = new java.util.TreeMap<>();
-            int reach = 130;
-            for (int cx = p.x() - reach >> 4; cx <= p.x() + reach >> 4; cx++) {
-                for (int cz = p.z() - reach >> 4; cz <= p.z() + reach >> 4; cz++) {
-                    this.differs(p, cx, cz, List.of(p.shape())).forEach((kind, count) -> wrong.merge(kind, count, Integer::sum));
-                }
-            }
             check(total(wrong) < 20, total(wrong) + " blocks aren't like on a new planet: " + wrong);
             check(level.getBlockState(sky).isAir(), "a block high above the planet is still there");
             check(level.getFluidState(top.offset(-9, 8, -9)).isEmpty() && level.getFluidState(top.offset(-9, 7, -9)).isEmpty(), "their water is still there");
@@ -2081,15 +2097,15 @@ public final class GalaxyTest {
             pa.blown = saved;
         });
         this.t.waitFor("the planet to be cleared away", () -> pa.blown == Integer.MAX_VALUE);
-        this.t.onServer(() -> {
-            int left = 0;
-            for (BlockPos pos : BlockPos.betweenClosed(pa.x() - 84, 10, pa.z() - 84, pa.x() + 84, 162, pa.z() + 84)) {
-                left += this.g.level().getBlockState(pos).isAir() ? 0 : 1;
+        int[] left = new int[1];
+        this.slices(pa.x() - 84, pa.x() + 84, (from, to) -> {
+            for (BlockPos pos : BlockPos.betweenClosed(from, 10, pa.z() - 84, to, 162, pa.z() + 84)) {
+                left[0] += this.g.level().getBlockState(pos).isAir() ? 0 : 1;
             }
-            System.out.println("SOLSTEST blocks of rubble left: " + left);
-            check(left < 40000, left + " blocks are still there");
-            this.g.vessels.of(this.b.uuid()).end("");
         });
+        System.out.println("SOLSTEST blocks of rubble left: " + left[0]);
+        check(left[0] < 40000, left[0] + " blocks are still there");
+        this.t.onServer(() -> this.g.vessels.of(this.b.uuid()).end(""));
     }
 
     private void untouchable() {
@@ -2260,6 +2276,34 @@ public final class GalaxyTest {
         } finally {
             this.t.command("solsmod-sub lobby on");
         }
+        this.clearRigs();
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger ELSEWHERE = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * When a player's game closes the connection, Fabric says so on the network's thread. Taking their ship out of the world
+     * there broke the world's lists now and then: the server crashed, or nothing around them moved any more when they came back.
+     */
+    private void quits() {
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_UNLOAD.register((e, level) -> {
+            if (!level.getServer().isSameThread()) {
+                ELSEWHERE.incrementAndGet();
+            }
+        });
+        for (int i = 0; i < 3; i++) {
+            this.in(this.a);
+            this.clearRigs();
+            BlockPos at = this.floor(this.a);
+            this.t.onServer(() -> this.p(this.a).getInventory().clearContent());
+            Rig ship = this.place(this.a, Gear.FIGHTER, at.offset(3, -1, 3));
+            this.board(this.a, ship);
+            this.t.leave(this.a);
+            check(this.t.fromServer(ship.root::isRemoved), "the ship stayed behind");
+            check(ELSEWHERE.get() == 0, ELSEWHERE.get() + " entities were taken out of the world by another thread");
+            this.a = this.t.join("GalA");
+        }
+        this.in(this.a);
         this.clearRigs();
     }
 

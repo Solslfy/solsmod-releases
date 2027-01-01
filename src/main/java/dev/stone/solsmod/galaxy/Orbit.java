@@ -23,6 +23,9 @@ record Orbit(int ring, double distance, double turn, double start, double stretc
 
     /** The orbit with this number. Every planet has its own, given out from 0 up. */
     static Orbit of(int slot, long seed) {
+        if (slot < 0) {
+            throw new IllegalArgumentException("a planet without an orbit"); // (counting down from there held up the server for a minute)
+        }
         int ring = 0;
         int place = slot;
         int within = 0;

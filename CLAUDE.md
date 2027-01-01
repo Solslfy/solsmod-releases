@@ -151,7 +151,7 @@ Before you call anything done, go through who can meet it, and test the ones it 
   planets are leaving theirs), never store it. A planet's `orbit` number is its own: two planets may never share one. The sun and the balls are only on each player's
   screen (`SkyView`, looks in `BallLook`): what's further than they can see is drawn closer and smaller, riding on them.
   A ship goes from one world to the other with `Rig.travel` only, on a new entity (`Rig.root` changes). `Galaxy.trips` knows how often each went, so any copy from before a crash is thrown
-  away; `Hangar` keeps ships nobody is in. Nothing may stay in space: whoever floats there is taken home after 15 seconds, except at an `Orbital` (someone's own station, real blocks at
+  away; `Hangar` keeps ships nobody is in. Starting over takes their ships in space too (`Civ.lives`: one from an older life is thrown away when it loads there). Nothing may stay in space: whoever floats there is taken home after 15 seconds, except at an `Orbital` (someone's own station, real blocks at
   y 200, over every orbit). The Explorer Rocket (`SpaceProgram`) flies in stages kept in `Rig.more`, and gets shorter (`Rig.lift`, `Rig.height`); only who has been in space (`Civ.program`) can build ships.
   A `Collision` never touches ground that isn't `wild` (like the planet was made, far from houses, beds and rigs). Hurt someone before you move them to another world, not after: nothing hurts a player who's changing worlds.
 - **Someone leaves**: use `PlayerLeaves.EVENT`, never `ServerPlayConnectionEvents.DISCONNECT`: Fabric calls that on the network's thread when the player's game closes the connection.

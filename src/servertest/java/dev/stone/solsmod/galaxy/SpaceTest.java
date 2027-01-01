@@ -9,6 +9,7 @@ import dev.stone.solsmod.sub.SubServers;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Input;
@@ -43,6 +44,11 @@ public final class SpaceTest {
         tests.put("space: the map", t -> new SpaceTest(t).map());
         tests.put("space: two planets collide", t -> new SpaceTest(t).collide());
         tests.put("space: a thruster pushes a planet away", t -> new SpaceTest(t).thruster());
+        tests.put("space: meteors leave every build alone", t -> new SpaceTest(t).builds());
+        tests.put("space: starting over takes the ships in space", t -> new SpaceTest(t).startsOver());
+        tests.put("space: a rocket goes on up when its pilot is back", t -> new SpaceTest(t).climbsOn());
+        tests.put("space: a jump that was cut off", t -> new SpaceTest(t).cutOff());
+        tests.put("space: the pilot leaves at the edge of the sky", t -> new SpaceTest(t).edge());
         tests.put("space: a restart", t -> new SpaceTest(t).restart());
         tests.put("space: a crash", t -> new SpaceTest(t).crash());
         tests.put("space: a crash with two in a ship", t -> new SpaceTest(t).crashWithTwo());
@@ -626,6 +632,7 @@ public final class SpaceTest {
         this.hold(this.a, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 4));
         this.a.useOn(floor.west(), true);
         this.t.waitFor("the owner to build", () -> this.g.space.level().getBlockState(floor.west().above()).is(net.minecraft.world.level.block.Blocks.STONE));
+        this.leavesThings(o, BlockPos.containing(door));
         this.t.onServer(() -> check(!Orbital.mayBuild(this.g, this.p(this.a), o.at.offset(40, 0, 0)), "building anywhere in space is possible"));
         // off the edge
         this.t.onServer(() -> this.p(this.b).teleportTo(o.at.getX() + 14.5, o.at.getY() - 5, o.at.getZ() + 0.5));
@@ -709,6 +716,85 @@ public final class SpaceTest {
         });
     }
 
+    /** A stranger takes nothing from someone's station with an empty hand either, but can walk through its doors. */
+    private void leavesThings(Orbital o, BlockPos at) {
+        ServerLevel level = this.g.space.level();
+        BlockPos pot = at.offset(1, 0, 1);
+        BlockPos lectern = at.offset(-1, 0, 1);
+        BlockPos gate = at.offset(-1, 0, -1);
+        BlockPos under = at.offset(2, 0, 0);
+        net.minecraft.world.entity.Entity[] made = this.t.fromServer(() -> {
+            this.p(this.b).getInventory().clearContent();
+            this.p(this.b).teleportTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+            level.setBlockAndUpdate(pot, net.minecraft.world.level.block.Blocks.POTTED_POPPY.defaultBlockState());
+            level.setBlockAndUpdate(gate, net.minecraft.world.level.block.Blocks.OAK_FENCE_GATE.defaultBlockState());
+            level.setBlockAndUpdate(lectern, net.minecraft.world.level.block.Blocks.LECTERN.defaultBlockState());
+            net.minecraft.world.level.block.LecternBlock.tryPlaceBook(null, level, lectern, level.getBlockState(lectern), new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WRITTEN_BOOK));
+            var frame = new net.minecraft.world.entity.decoration.ItemFrame(level, under, net.minecraft.core.Direction.UP);
+            frame.setItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND));
+            level.addFreshEntity(frame);
+            var stand = new net.minecraft.world.entity.decoration.ArmorStand(level, at.getX() + 0.5, at.getY(), at.getZ() + 2.5);
+            stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_CHESTPLATE));
+            level.addFreshEntity(stand);
+            var cart = net.minecraft.world.entity.EntityTypes.CHEST_MINECART.create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            cart.snapTo(at.getX() + 0.5, at.getY(), at.getZ() - 1.5, 0, 0);
+            level.addFreshEntity(cart);
+            return new net.minecraft.world.entity.Entity[]{frame, stand, cart};
+        });
+        this.b.selectSlot(0);
+        for (var e : made) {
+            this.t.waitFor("SpaceB to see it", () -> this.b.sees(e.getId()));
+        }
+        List<String> taken = new java.util.ArrayList<>();
+        this.b.attack(made[0].getId());
+        sleep(500);
+        this.b.useOn(made[1].getId(), false);
+        sleep(500);
+        this.b.useOn(made[2].getId(), false);
+        sleep(500);
+        check(this.b.disconnected() == null, "SpaceB was disconnected: " + this.b.disconnected());
+        this.t.onServer(() -> {
+            if (((net.minecraft.world.entity.decoration.ItemFrame) made[0]).getItem().isEmpty()) {
+                taken.add("the picture in the item frame");
+            }
+            if (((net.minecraft.world.entity.LivingEntity) made[1]).getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).isEmpty()) {
+                taken.add("the armor stand's armor");
+            }
+            if (this.p(this.b).containerMenu != this.p(this.b).inventoryMenu) {
+                taken.add("what's in the minecart");
+            }
+            this.p(this.b).closeContainer();
+            this.p(this.b).getInventory().clearContent();
+        });
+        this.b.useOn(lectern, false);
+        sleep(500);
+        this.t.onServer(() -> {
+            if (this.p(this.b).containerMenu != this.p(this.b).inventoryMenu) {
+                taken.add("the lectern's book");
+            }
+            this.p(this.b).closeContainer();
+        });
+        this.b.useOn(pot, false);
+        this.b.useOn(gate, false);
+        sleep(500);
+        this.t.onServer(() -> {
+            if (!level.getBlockState(pot).is(net.minecraft.world.level.block.Blocks.POTTED_POPPY)) {
+                taken.add("the flower");
+            }
+            check(level.getBlockState(gate).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN), "a visitor can't open a gate");
+        });
+        check(taken.isEmpty(), "a stranger could take " + taken);
+        this.t.onServer(() -> {
+            for (var e : made) {
+                e.discard();
+            }
+            for (BlockPos pos : List.of(pot, lectern, gate)) {
+                level.removeBlockEntity(pos);
+                level.setBlock(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 18);
+            }
+        });
+    }
+
     private void collide() {
         this.in(this.a, this.b);
         Planet pa = this.home(this.a);
@@ -774,7 +860,8 @@ public final class SpaceTest {
         Planet nb = this.g.planet(pb.id);
         this.t.waitFor("the last seconds", () -> this.g.space.clock() > start + 1150);
         double big = this.looms(this.a, nb);
-        check(big > small * 2 && big > 0.4, "it looked " + small + " big at first, and " + big + " right before");
+        double real = this.t.fromServer(() -> this.g.space.radius(nb) / this.g.space.at(na).distanceTo(this.g.space.at(nb)));
+        check(big > small * 2 && Math.abs(big / real - 1) < 0.25, "it looked " + small + " big at first, and " + big + " right before instead of " + real);
         this.t.waitFor("the impact", () -> !this.g.space.collision.coming(na));
         double gap = this.t.fromServer(() -> this.g.space.at(na).distanceTo(this.g.space.at(nb)) - this.g.space.radius(na) - this.g.space.radius(nb));
         check(gap < 1, "they missed each other by " + gap);
@@ -837,6 +924,172 @@ public final class SpaceTest {
         check(this.t.fromServer(() -> this.p(this.a).isAlive()), "SpaceA died at home");
     }
 
+    /** Builds of what the ground is made of, or of nothing solid, are builds too. What grew there by itself isn't. */
+    private void builds() {
+        this.in(this.a);
+        Planet home = this.home(this.a);
+        this.t.onServer(() -> {
+            Collision c = this.g.space.collision;
+            ServerLevel level = this.g.level();
+            BlockPos at = null;
+            int wild = 0;
+            for (int i = 0; i < 360; i += 5) {
+                int out = 54 + i % 3 * 5;
+                int x = home.x() + (int) (Math.cos(Math.toRadians(i)) * out);
+                int z = home.z() + (int) (Math.sin(Math.toRadians(i)) * out);
+                BlockPos top = new BlockPos(x, home.shape().top(x - home.x(), z - home.z()) + 1, z);
+                if (c.wild(home, top.below(), 3)) {
+                    wild++;
+                    // room for a hut: nothing but air
+                    at = at == null && BlockPos.betweenClosedStream(top, top.offset(3, 2, 3)).allMatch(b -> level.getBlockState(b).isAir()) ? top : at;
+                }
+            }
+            check(wild >= 24, "only " + wild + " of 72 places are wild");
+            check(at != null, "no wild place has room for a hut");
+            var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+            List<String> missed = new java.util.ArrayList<>();
+            for (var block : List.of(net.minecraft.world.level.block.Blocks.COBBLESTONE, net.minecraft.world.level.block.Blocks.STONE, net.minecraft.world.level.block.Blocks.OBSIDIAN,
+                net.minecraft.world.level.block.Blocks.OAK_LOG, net.minecraft.world.level.block.Blocks.DIRT, net.minecraft.world.level.block.Blocks.RAIL, net.minecraft.world.level.block.Blocks.TORCH,
+                net.minecraft.world.level.block.Blocks.OAK_DOOR, net.minecraft.world.level.block.Blocks.WHEAT)) {
+                for (BlockPos pos : BlockPos.betweenClosed(at, at.offset(3, 0, 3))) {
+                    level.setBlock(pos, block.defaultBlockState(), 18 | net.minecraft.world.level.block.Block.UPDATE_SKIP_ON_PLACE); // (or rails without ground under them pop off)
+                }
+                if (c.wild(home, at.below(), 3)) {
+                    missed.add(block.getDescriptionId());
+                }
+                BlockPos.betweenClosed(at, at.offset(3, 0, 3)).forEach(pos -> level.setBlock(pos, air, 18));
+            }
+            // a cellar
+            for (BlockPos pos : BlockPos.betweenClosed(at.offset(0, -3, 0), at.offset(2, -2, 2))) {
+                level.setBlock(pos, air, 18);
+            }
+            if (c.wild(home, at.below(), 3)) {
+                missed.add("a cellar");
+            }
+            for (BlockPos pos : BlockPos.betweenClosed(at.offset(0, -3, 0), at.offset(2, -2, 2))) {
+                var was = home.shape().at(pos.getX() - home.x(), pos.getY(), pos.getZ() - home.z());
+                level.setBlock(pos, was == null ? air : was, 18);
+            }
+            check(missed.isEmpty(), "a meteor could land on a build of " + missed);
+            check(c.wild(home, at.below(), 3), "it isn't wild any more after taking it all away");
+            for (var plant : List.of(net.minecraft.world.level.block.Blocks.SHORT_GRASS, net.minecraft.world.level.block.Blocks.POPPY, net.minecraft.world.level.block.Blocks.SNOW, net.minecraft.world.level.block.Blocks.WATER, net.minecraft.world.level.block.Blocks.OAK_LEAVES)) {
+                BlockPos.betweenClosed(at, at.offset(3, 0, 3)).forEach(pos -> level.setBlock(pos, plant.defaultBlockState(), 18));
+                boolean still = c.wild(home, at.below(), 3);
+                BlockPos.betweenClosed(at, at.offset(3, 0, 3)).forEach(pos -> level.setBlock(pos, air, 18));
+                check(still, "a place where " + plant.getDescriptionId() + " spread isn't wild any more");
+            }
+        });
+    }
+
+    /** Whoever starts over has nothing left: no ship in space, none that waits for them, and none in a chunk that isn't loaded. */
+    private void startsOver() {
+        this.in(this.a);
+        Planet was = this.home(this.a);
+        Rig ship = this.ship(RigType.FIGHTER, this.a);
+        this.launch(ship, this.a);
+        net.minecraft.world.item.component.CustomData asleep = this.t.fromServer(() -> {
+            Rig waits = Rig.place(this.g.space.level(), RigType.DROPSHIP, ship.position().add(0, 20, 0), 0, this.a.uuid(), null);
+            this.g.hangar.take(waits);
+            Rig far = Rig.place(this.g.space.level(), RigType.TANK, ship.position().add(0, 30, 0), 0, this.a.uuid(), null);
+            var data = far.root.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+            far.remove();
+            this.p(this.a).stopRiding();
+            this.g.toHome(this.p(this.a), this.civ(this.a));
+            check(this.g.giveUp(this.p(this.a), this.civ(this.a)), "couldn't give up");
+            check(ship.root.isRemoved(), "the empty ship in space is still there");
+            check(this.g.hangar.size() == 0, "a ship still waits for them");
+            return data;
+        });
+        this.t.waitFor("the planet to be new", () -> this.home(this.a) != null && this.home(this.a).id == was.id && this.g.on(this.p(this.a)) != null);
+        this.t.onServer(() -> {
+            // the chunk with the third one is loaded now
+            Rig copy = Rig.place(this.g.space.level(), RigType.TANK, new Vec3(0, 190, 260), 0, null, null);
+            copy.root.setComponent(net.minecraft.core.component.DataComponents.CUSTOM_DATA, asleep);
+            Rig.unloaded(copy.root);
+            Rig.loaded(copy.root, this.g.space.level());
+        });
+        sleep(6000);
+        check(this.ships(RigType.FIGHTER) + this.ships(RigType.DROPSHIP) + this.ships(RigType.TANK) == 0 && this.t.fromServer(() -> this.g.hangar.size()) == 0 && !this.a.wasTold("came home by itself"), "a ship from before came back");
+        this.in(this.a);
+    }
+
+    /** A rocket in the middle of its flight up, saved with its pilot. */
+    private void climbsOn() {
+        this.in(this.a);
+        this.t.onServer(() -> {
+            Planet home = this.g.home(this.civ(this.a));
+            net.minecraft.nbt.CompoundTag more = new net.minecraft.nbt.CompoundTag();
+            more.putInt("stage", 2);
+            more.putInt("from", home.id);
+            more.putInt("x", home.spawn().getX());
+            more.putInt("z", home.spawn().getZ());
+            net.minecraft.nbt.CompoundTag state = new net.minecraft.nbt.CompoundTag();
+            state.put("more", more);
+            Rig r = Rig.place(this.g.level(), RigType.EXPLORER, Vec3.atBottomCenterOf(home.spawn().above(20)), 0, this.a.uuid(), state);
+            SubServers.teleportTo(this.p(this.a), this.g.level(), r.position(), 0, 0);
+            this.p(this.a).startRiding(r.root, true, false);
+        });
+        this.t.waitFor("the rocket to climb", () -> this.one(RigType.EXPLORER).more.getIntOr("time", 0) > 25);
+        this.t.leave(this.a);
+        this.a = this.t.join("SpaceA");
+        this.t.onServer(() -> SubServers.join(this.p(this.a), NAME));
+        this.t.waitFor("SpaceA to be back in the rocket", () -> Rig.under(this.p(this.a)) != null);
+        Rig back = this.t.fromServer(() -> Rig.under(this.p(this.a)));
+        double at = this.t.fromServer(() -> back.position().y);
+        this.t.waitFor("the rocket to go on, or give up", () -> back.level() == this.g.space.level() || back.position().y > at + 5 || back.more.getIntOr("stage", 0) != 2);
+        check(this.t.fromServer(() -> back.level() == this.g.space.level() || back.more.getIntOr("stage", 0) == 2), "the rocket gave up when its pilot came back");
+        this.t.waitFor("space", () -> back.level() == this.g.space.level() && Rig.under(this.p(this.a)) == back);
+        this.t.onServer(back::remove);
+        this.in(this.a);
+    }
+
+    private void cutOff() {
+        this.in(this.a, this.b);
+        Rig ship = this.ship(RigType.FIGHTER, this.a);
+        this.launch(ship, this.a);
+        Planet other = this.home(this.b);
+        this.t.onServer(() -> {
+            ship.more.putBoolean("warp", true);
+            check(SpaceProgram.warps(ship), "this isn't how a Warp Drive is saved");
+            SpaceProgram.warp(this.p(this.a), this.g, other);
+            check(ship.more.getIntOr("warping", 0) > 0, "it doesn't charge");
+            this.g.space.land(ship, this.home(this.a));
+        });
+        this.t.waitFor("the ship to be home", () -> ship.level() == this.g.level() && ship.holds() == 0);
+        check(this.t.fromServer(() -> ship.more.getIntOr("warping", 0)) == 0, "it still wants to jump on its next flight");
+        // the fuel goes while it charges
+        this.fly(ship, new Vec3(0, 230, 200));
+        this.t.onServer(() -> {
+            ship.more.remove("warping");
+            ship.fuel = 100;
+            SpaceProgram.warp(this.p(this.a), this.g, other);
+            check(ship.more.getIntOr("warping", 0) > 0, "it doesn't charge again");
+            ship.fuel = 7;
+        });
+        this.t.waitFor("the end of charging", () -> ship.more.getIntOr("warping", 0) == 0);
+        sleep(500);
+        check(this.t.fromServer(() -> this.g.space.near(ship.middle(), 30)) != other, "it jumped without the fuel for it");
+        check(this.a.overlays().stream().anyMatch(s -> s.contains("A jump needs")), "nobody said why it didn't jump");
+        this.t.onServer(ship::remove);
+        this.in(this.a);
+    }
+
+    private void edge() {
+        this.in(this.a, this.b);
+        Rig ship = this.ship(RigType.DROPSHIP, this.a, this.b);
+        this.t.waitFor("the ship to fly", () -> ship.holds() == 0);
+        this.t.onServer(() -> {
+            Planet home = this.g.home(this.civ(this.a));
+            ship.moveTo(home.center().add(0, home.skyRadius() + 6, 0));
+            this.p(this.a).stopRiding();
+            this.g.toHome(this.p(this.a), this.civ(this.a));
+        });
+        sleep(1500);
+        check(this.t.fromServer(() -> Rig.under(this.p(this.b)) == ship && ship.pilot() == this.p(this.b) && ship.level() == this.g.space.level()), "SpaceB was thrown out at the edge of the sky");
+        this.t.onServer(ship::remove);
+        this.in(this.b);
+    }
+
     private void thruster() {
         this.in(this.a, this.b);
         Planet pa = this.home(this.a);
@@ -862,8 +1115,31 @@ public final class SpaceTest {
         check(pa.orbit == orbitA, "it has another orbit although nothing hit it");
         this.smooth(pa, start, start + 4000);
         this.smooth(pb, start, start + 4000);
-        // turned off, nothing starts on its own
-        this.t.command("solsmod-sub galaxy " + NAME + " collisions off");
+        // turned off: one that's on its way is called off, and whoever did it reads that
+        this.t.onServer(() -> {
+            this.stopCollision();
+            check(this.g.space.collision.start(pa, pb, 2400) == null, "couldn't start another one");
+        });
+        this.t.command("op SpaceA");
+        try {
+            sleep(500);
+            this.a.command("solsmod-sub galaxy " + NAME + " collisions off");
+            sleep(1000);
+            check(this.t.fromServer(() -> !this.g.space.collision.coming(pa) && !this.g.space.collision.coming(pb)), "it's still coming after turning collisions off");
+            this.t.waitFor("the answer", () -> this.a.wasTold("is called off") && this.b.wasTold("An op called it off"));
+            check(pa.orbit == orbitA, "it changed orbits although it was called off");
+            // right after they hit, the meteors that are still due don't come
+            this.t.onServer(() -> {
+                this.stopCollision();
+                check(this.g.space.collision.start(pa, pb, 40) == null, "couldn't start a third one");
+            });
+            this.t.waitFor("the impact", () -> this.g.space.collision.save().getCompoundOrEmpty("event").getIntOr("left_a", 0) > 0);
+            this.a.command("solsmod-sub galaxy " + NAME + " collisions off");
+            this.t.waitFor("the answer about the meteors", () -> this.a.wasTold("meteors that were still to come"));
+            check(this.t.fromServer(() -> this.g.space.collision.save().getCompoundOrEmpty("event").getIntOr("left_a", 0) + this.g.space.collision.save().getCompoundOrEmpty("event").getIntOr("left_b", 0)) == 0, "meteors still come down");
+        } finally {
+            this.t.command("deop SpaceA");
+        }
         this.t.onServer(this::stopCollision);
         sleep(1000);
         check(this.t.fromServer(() -> this.g.space.collision.hours) == 0 && this.t.fromServer(() -> !this.g.space.collision.coming(pa) && !this.g.space.collision.coming(pb)), "one started although they're off");
@@ -1162,6 +1438,8 @@ public final class SpaceTest {
         this.in(this.a);
         Civ c = this.t.fromServer(() -> this.civ(this.a));
         People people = this.alien().aliens;
+        String was = this.t.fromServer(() -> this.t.server.overworld().getDifficulty().getSerializedName());
+        this.t.command("difficulty easy"); // nobody fights on Peaceful
         try {
             this.t.onServer(() -> {
                 c.empire = new Empire("Red Sun", net.minecraft.world.item.DyeColor.RED);
@@ -1195,6 +1473,7 @@ public final class SpaceTest {
                 c.standings.clear();
                 this.p(this.a).setInvulnerable(false);
             });
+            this.t.command("difficulty " + was);
         }
     }
 
@@ -1279,6 +1558,31 @@ public final class SpaceTest {
             for (Planet p : extra.subList(0, 10)) {
                 this.looksRight(this.a, p.id + "", null, this.g.space.radius(p));
             }
+            // one that was just added has no orbit yet, and gets one when it's needed
+            this.t.onServer(() -> {
+                int orbit = extra.getLast().orbit;
+                extra.getLast().orbit = -1;
+                long since = System.nanoTime();
+                this.g.space.orbit(extra.getLast());
+                check(System.nanoTime() - since < 1.0E9 && extra.getLast().orbit == orbit, "a planet without an orbit held up the server, or got the wrong one: " + extra.getLast().orbit);
+            });
+            // choosing two of them doesn't hold up the server, however many are being played on
+            double ms = this.t.fromServer(() -> {
+                extra.forEach(p -> p.owner = this.a.uuid());
+                double best = Double.MAX_VALUE;
+                for (int i = 0; i < 4; i++) {
+                    this.stopCollision();
+                    long since = System.nanoTime();
+                    String no = this.g.space.collision.start(null, null);
+                    best = Math.min(best, (System.nanoTime() - since) / 1.0E6);
+                    check(no == null, "couldn't start: " + no);
+                }
+                this.stopCollision();
+                extra.forEach(p -> p.owner = null);
+                return best;
+            });
+            System.out.println("SOLSTEST choosing two of 50 planets took " + ms + " ms");
+            check(ms < 100, "choosing two planets held up the server for " + ms + " ms");
             // no two planets come close to each other on their own
             this.t.onServer(() -> {
                 List<Planet> all = List.copyOf(this.g.planets());
@@ -1294,7 +1598,11 @@ public final class SpaceTest {
                 check(least > 60, "two planets come within " + least + " of each other");
             });
         } finally {
-            this.t.onServer(() -> extra.forEach(this.g::unmake));
+            this.t.onServer(() -> {
+                this.stopCollision();
+                extra.forEach(p -> p.owner = null);
+                extra.forEach(this.g::unmake);
+            });
         }
     }
 }

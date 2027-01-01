@@ -102,7 +102,7 @@ public final class GalaxyCommands {
                         Galaxy.say(p, no, ChatFormatting.RED);
                         return 0;
                     }
-                    Galaxy.say(p, "Start over? " + g.home(civ).name + " is made new again. Everything you built there, everything you carry, your ender chest, experience and age are gone for good. Only the kits you bought stay yours. Type /galaxy giveup confirm", ChatFormatting.RED);
+                    Galaxy.say(p, "Start over? " + g.home(civ).name + " is made new again. Everything you built there, your station and ships in space, everything you carry, your ender chest, experience and age are gone for good. Only the kits you bought stay yours. Type /galaxy giveup confirm", ChatFormatting.RED);
                     Galaxy.say(p, "Only stranded? /galaxy stuck gets you home and your planet stays as it is", ChatFormatting.YELLOW);
                     return 1;
                 }))
@@ -378,8 +378,7 @@ public final class GalaxyCommands {
     }
 
     private static String collisions(Galaxy g, double hours) {
-        g.space.collision.every(hours);
-        return "";
+        return g.space.collision.every(hours);
     }
 
     private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> planet(String argument) {

@@ -241,6 +241,14 @@ final class Orbital {
         return g != null && player instanceof ServerPlayer p && !mayBuild(g, p, pos);
     }
 
+    /** What a visitor may click on someone's station: what lets them through, and what's the same for everyone. Anything else could be taken or changed. */
+    static boolean forGuests(net.minecraft.world.level.block.state.BlockState s) {
+        var b = s.getBlock();
+        return b instanceof net.minecraft.world.level.block.DoorBlock || b instanceof net.minecraft.world.level.block.TrapDoorBlock || b instanceof net.minecraft.world.level.block.FenceGateBlock
+            || b instanceof net.minecraft.world.level.block.ButtonBlock || b instanceof net.minecraft.world.level.block.LeverBlock || b instanceof net.minecraft.world.level.block.BellBlock
+            || b instanceof net.minecraft.world.level.block.EnderChestBlock || b instanceof net.minecraft.world.level.block.CraftingTableBlock;
+    }
+
     static final String KEEPS_OUT = "You can only build in space on your own station";
 
     /** Someone on foot at a station. */

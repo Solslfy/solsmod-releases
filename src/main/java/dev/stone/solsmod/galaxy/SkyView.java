@@ -45,7 +45,8 @@ final class SkyView {
         String says;
         boolean real;
         Vec3 sent;
-        double sentScale;
+        /** How big it was drawn: a planet that's coming also gets bigger without moving. */
+        double sentSize;
         int sentAt;
         float sentTurn;
         int next;
@@ -234,7 +235,7 @@ final class SkyView {
             out.add(VirtualEntityUtils.createClientboundSetPassengersPacket(d.ids[0], rest));
         }
         d.sent = real ? t.there : t.way.normalize();
-        d.sentScale = scale;
+        d.sentSize = scale * t.radius;
         d.sentTurn = t.turn;
         return d;
     }
@@ -250,7 +251,7 @@ final class SkyView {
         }
         double distance = t.way.length();
         double off = t.way.normalize().distanceTo(d.sent);
-        double bigger = Math.abs(drawnAt(distance, reach) / distance / d.sentScale - 1);
+        double bigger = Math.abs(drawnAt(distance, reach) / distance * t.radius / d.sentSize - 1);
         // nobody sees a tenth of a degree, and what's further away waits for a moment unless it's more than a degree and a half
         return (often || now - d.sentAt >= SELDOM) && (off > 0.002 || bigger > 0.01 || Math.abs(t.turn - d.sentTurn) > 0.12) || off > 0.026 || bigger > 0.05
             ? Math.max(1.0E-3, off + bigger * 0.2) : 0;
@@ -272,7 +273,7 @@ final class SkyView {
         this.place(t, d, middle(t, false, scale), scale, Math.clamp(now - d.sentAt, EVERY, SELDOM), out); // as long as it took, so it moves on evenly
         d.sentAt = now;
         d.sent = t.way.normalize();
-        d.sentScale = scale;
+        d.sentSize = scale * t.radius;
     }
 
     private void place(Thing t, Drawn d, Vec3 middle, double scale, int every, List<Packet<? super ClientGamePacketListener>> out) {

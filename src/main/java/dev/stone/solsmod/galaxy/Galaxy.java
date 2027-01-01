@@ -728,7 +728,14 @@ public final class Galaxy {
     private void startOver(ServerPlayer p, Civ c) {
         boolean gaveUp = this.kept(c) != null;
         if (!gaveUp || !c.wiped) {
+            Rig rig = Rig.under(p);
             wipe(p); // (what a friend gave them while they waited is theirs)
+            this.leftShip(c, rig);
+            if (!gaveUp) {
+                c.lives++;
+            }
+            c.flying = null;
+            this.hangar.startOver(c.id);
         }
         c.age = Age.BASIC;
         c.program = false;
@@ -739,6 +746,15 @@ public final class Galaxy {
             say(p, "The kits you bought are still yours: /galaxy kits. Each unlocks again in its age", ChatFormatting.GREEN);
         }
         title(p, "Start over", gaveUp ? planet.name + " is like new again" : "Your planet is gone. Rebuild on a new one", gaveUp ? ChatFormatting.GREEN : ChatFormatting.RED);
+    }
+
+    /** They were in this ship (or in none) and start over: it's gone, unless someone else is still in it. */
+    private void leftShip(Civ c, Rig rig) {
+        if (rig != null && rig.players().isEmpty() && c.id.equals(rig.owner())) {
+            rig.remove();
+        } else if (rig != null) {
+            rig.nextPilot(); // someone still in it takes over
+        }
     }
 
     /** Takes everything they have on them, in their ender chest and in experience, and heals them. */
@@ -1085,13 +1101,10 @@ public final class Galaxy {
             return false;
         }
         Rig rig = Rig.under(p);
-        boolean alone = rig != null && rig.players().size() == 1;
         p.stopRiding();
-        if (alone && c.id.equals(rig.owner())) {
-            rig.remove();
-        } else if (rig != null) {
-            rig.nextPilot(); // someone still in it takes over
-        }
+        this.leftShip(c, rig);
+        c.lives++;
+        this.hangar.startOver(c.id);
         this.aliens.changedHands(home);
         this.empires.fall(c);
         this.nuclear.forget(home.id);

@@ -163,6 +163,7 @@ final class SolarSystem {
     }
 
     Orbit orbit(Planet p) {
+        this.place(p); // (one that was only just added has none yet)
         return this.orbit(p.orbit);
     }
 

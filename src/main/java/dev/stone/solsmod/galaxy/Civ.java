@@ -28,6 +28,8 @@ final class Civ {
     int again = -1;
     /** What they had when they gave up is already gone. Not saved: after a crash their old things may be back. */
     boolean wiped;
+    /** How many times they started over: a ship in space from before that isn't theirs any more. */
+    int lives;
     /** Players who can visit through the shield and whom the turrets leave alone. */
     final Set<UUID> friends = new LinkedHashSet<>();
     /** The friends who may also choose who else can visit. */
@@ -80,6 +82,7 @@ final class Civ {
         t.putInt("shield_full", this.shieldFull);
         t.putBoolean("start_over", this.startOver);
         t.putInt("again", this.again);
+        t.putInt("lives", this.lives);
         t.putInt("course", this.course);
         t.putInt("aboard", this.aboard);
         t.putInt("seek", this.seek);
@@ -120,6 +123,7 @@ final class Civ {
         c.shieldFull = t.getIntOr("shield_full", Math.max(c.shield, protection));
         c.startOver = t.getBooleanOr("start_over", false);
         c.again = t.getIntOr("again", -1);
+        c.lives = t.getIntOr("lives", 0);
         c.course = t.getIntOr("course", -1);
         c.aboard = t.getIntOr("aboard", -1);
         c.seek = t.getIntOr("seek", -1);
