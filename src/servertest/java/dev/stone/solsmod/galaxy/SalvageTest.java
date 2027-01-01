@@ -281,6 +281,7 @@ public final class SalvageTest extends GalaxyPlay {
         });
         check(wrote < chunks / 2, "everything was written " + wrote + " times for " + chunks + " chunks");
         b.respawn();
+        this.t.waitFor("SalvB to be at home", () -> this.p(b).isAlive() && this.g.on(this.p(b)) == this.g.home(this.civ(b))); // (see `collected`)
         this.t.leave(a);
         this.t.leave(b);
     }

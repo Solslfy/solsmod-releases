@@ -814,7 +814,7 @@ public final class CrackerTest extends GalaxyPlay {
         this.shootAt(c, ship);
         this.t.waitFor("the shield to break", () -> ship.shield <= 0);
         c.keys(Input.EMPTY);
-        check(a.wasTold("The shield of ") && c.wasTold("fly into its hangar and blow up the reactor"), "nobody was told that the shield is down");
+        this.t.waitFor("everyone to be told that the shield is down", () -> a.wasTold("The shield of ") && c.wasTold("fly into its hangar and blow up the reactor")); // (sent at the end of that tick)
         this.t.onServer(() -> {
             java.util.Arrays.fill(ship.turrets, 0); // (shot off)
             enemy.health = RigType.FIGHTER.health;
@@ -989,6 +989,7 @@ public final class CrackerTest extends GalaxyPlay {
         a.keys(SNEAK);
         this.t.waitFor("a to get out", () -> !this.p(a).isPassenger());
         a.keys(Input.EMPTY);
+        this.aboard(a, wreck, "arrive"); // (a test client doesn't fall down next to its ship: it would be kicked for floating)
         int droids = wreck.droids;
         this.t.waitFor("its droids", () -> Guard.of(wreck).size() == droids);
         // the strongbox is locked as long as there are droids
