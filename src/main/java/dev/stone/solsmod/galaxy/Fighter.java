@@ -243,7 +243,12 @@ final class Fighter {
 
     private boolean against(Fighter f) {
         return switch (f.kind) {
-            case RAIDER -> this.kind != Kind.RAIDER && f.side.equals(this.kind == Kind.GUARD ? this.planet.owner : this.side);
+            case RAIDER -> switch (this.kind) {
+                case RAIDER -> false;
+                case GUARD -> f.side.equals(this.planet.owner);
+                case HELPER -> f.side.equals(this.side);
+                case SOLDIER -> f.side.equals(this.side) || this.galaxy.empires.rules(this.side, this.planet); // (also on a vassal's planet)
+            };
             case SOLDIER, HELPER -> this.fights(f.side, null);
             case GUARD -> false; // a guard knows itself who it shoots at
         };
@@ -399,8 +404,7 @@ final class Fighter {
             case GUARD -> this.galaxy.aliens.guardFell(this, p);
             case RAIDER -> this.galaxy.aliens.raiderFell(this);
             case SOLDIER -> this.galaxy.empires.soldierFell(this);
-            case HELPER -> {
-            }
+            case HELPER -> this.galaxy.aliens.helperFell(this);
         }
     }
 

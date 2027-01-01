@@ -79,6 +79,9 @@ final class Invasion {
     private final Set<UUID> defenders = new HashSet<>();
     /** Friends among the aliens came to help its owner already (`Aliens.help`). */
     boolean helped;
+    /** Who came, and how many of them are still alive: they come back after a restart. */
+    People helpers;
+    int helping;
     /** Aliens who are losing offered to serve the attacker's empire. */
     private boolean offered;
     private Rig rig;
@@ -210,6 +213,10 @@ final class Invasion {
         t.putInt("wave", this.wave);
         t.putFloat("health", this.rig != null ? this.rig.health : this.health);
         t.putBoolean("helped", this.helped);
+        if (this.helpers != null) {
+            t.putString("helpers", this.helpers.name());
+            t.putInt("helping", this.helping);
+        }
         t.putString("defenders", String.join(",", this.defenders.stream().map(UUID::toString).toList()));
         return t;
     }
@@ -226,6 +233,8 @@ final class Invasion {
         i.wave = t.getIntOr("wave", 0);
         i.health = t.getFloatOr("health", i.health);
         i.helped = t.getBooleanOr("helped", false);
+        i.helpers = People.byName(t.getStringOr("helpers", ""));
+        i.helping = i.helpers == null ? 0 : Math.clamp(t.getIntOr("helping", 0), 0, Aliens.HELPERS);
         i.absent = GIVE_UP - COME_BACK;
         i.waits = i.crack ? COME_BACK : 0;
         for (String s : t.getStringOr("defenders", "").split(",")) {
