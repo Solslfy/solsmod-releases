@@ -920,7 +920,8 @@ public final class CrackerTest extends GalaxyPlay {
         this.reopen();
         check(!this.g.cracking, "a restart turned planet cracking on again");
         this.t.command("solsmod-sub galaxy " + NAME + " crackers on");
-        // its people build a Shield Generator while it charges
+        // its people build a Shield Generator while it charges (they're there: else its chunk unloads, and it can't be taken away again below)
+        this.join("CrackB");
         Cracker same = this.shipOf(a);
         Planet now = this.t.fromServer(() -> this.g.planet(home.id));
         this.t.onServer(() -> {
@@ -930,6 +931,7 @@ public final class CrackerTest extends GalaxyPlay {
         this.t.waitFor("the generator to stop it", () -> same.target < 0);
         this.t.onServer(() -> {
             Rig.all().stream().filter(r -> r.type == RigType.GENERATOR && r.root.level() == this.g.level()).forEach(Rig::remove);
+            check(now.generator == null, "the generator is still there");
             same.end("The test is over");
         });
     }
@@ -1110,7 +1112,11 @@ public final class CrackerTest extends GalaxyPlay {
             sleep(2000);
             check(this.charge(same) - was < 5, "after a restart it charges on while nobody's back: " + (this.charge(same) - was));
             TestClient back = this.join("CrackB");
-            this.t.waitFor("it to charge on once they're back", () -> same.charge > was + 20);
+            for (int i = 0; i < 100 && this.charge(same) <= was + 20; i++) {
+                sleep(100);
+            }
+            check(this.charge(same) > was + 20, "it doesn't charge on once they're back: " + this.t.fromServer(() -> same.target + " " + same.charge + " waits " + same.waits + " power " + same.energy + " gap " + same.gap(this.now(victim)))
+                + " " + a.chat().stream().map(net.minecraft.network.chat.Component::getString).skip(Math.max(0, a.chat().size() - 4)).toList());
 
             // only while they're here
             this.t.leave(back);
@@ -1137,8 +1143,8 @@ public final class CrackerTest extends GalaxyPlay {
         TestClient b = this.join("CrackB");
         TestClient c = this.join("CrackC");
         Cracker ship = this.shipNextTo(a, this.home(a));
+        this.t.onServer(() -> this.civ(c).shield = 24000); // before it sees them
         Rig rig = this.fly(c, RigType.FIGHTER, this.t.fromServer(() -> ship.outside(6, -1.5, -60)));
-        this.t.onServer(() -> this.civ(c).shield = 24000);
         sleep(14000);
         check(this.t.fromServer(() -> rig.health) == RigType.FIGHTER.health && !c.wasTold("Stay away: in 10 seconds"), "it shoots at someone who's new here");
         this.t.onServer(() -> this.civ(c).shield = 0);
@@ -1159,6 +1165,8 @@ public final class CrackerTest extends GalaxyPlay {
         });
         this.ready(b);
         for (String why : List.of("you moved", "you were hit", "you're frozen", "")) {
+            this.t.onServer(() -> this.g.toHome(this.p(b), this.civ(b))); // (a test client doesn't fall down after it was moved)
+            this.ready(b);
             int told = b.overlays().size();
             this.t.onServer(() -> ship.fetch(this.p(b)));
             sleep(1000);

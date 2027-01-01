@@ -215,6 +215,8 @@ public final class SalvageTest extends GalaxyPlay {
         check(inBoxes(out, Items.RAW_IRON) == iron && inBoxes(out, Items.NETHER_STAR) == stars && inBoxes(out, Items.SHULKER_BOX) == 1 && inBoxes(out, Items.GOLD_BLOCK) == 9,
             "out of the boxes came " + inBoxes(out, Items.RAW_IRON) + " raw iron of " + iron);
         check(out.stream().allMatch(s -> !s.has(DataComponents.CONTAINER) || s.get(DataComponents.CONTAINER).nonEmptyItemCopyStream().allMatch(i -> i.getItem().canFitInsideContainerItems())), "a shulker box in a shulker box");
+        b.respawn(); // (whoever logs out dead comes back to the lobby, and the next test needs them in here)
+        this.t.waitFor("SalvB to be at home", () -> this.p(b).isAlive() && this.g.on(this.p(b)) == this.g.home(this.civ(b)));
         this.t.leave(a);
         this.t.leave(b);
     }
