@@ -860,7 +860,8 @@ public final class SpaceTest {
         Planet nb = this.g.planet(pb.id);
         this.t.waitFor("the last seconds", () -> this.g.space.clock() > start + 1150);
         double big = this.looms(this.a, nb);
-        double real = this.t.fromServer(() -> this.g.space.radius(nb) / this.g.space.at(na).distanceTo(this.g.space.at(nb)));
+        // (they stand on the side of their planet, not in its middle, so the other one is closer to them than the two middles are to each other)
+        double real = this.t.fromServer(() -> this.g.space.radius(nb) / (this.g.space.at(na).distanceTo(this.g.space.at(nb)) - this.g.space.radius(na) * 0.6));
         check(big > small * 2 && Math.abs(big / real - 1) < 0.25, "it looked " + small + " big at first, and " + big + " right before instead of " + real);
         this.t.waitFor("the impact", () -> !this.g.space.collision.coming(na));
         double gap = this.t.fromServer(() -> this.g.space.at(na).distanceTo(this.g.space.at(nb)) - this.g.space.radius(na) - this.g.space.radius(nb));
@@ -1446,7 +1447,7 @@ public final class SpaceTest {
                 c.empire.soldiers = 3;
                 this.p(this.a).setInvulnerable(true);
             });
-            this.t.waitFor("the soldiers", () -> this.g.empires.soldiers(c.id).size() == 3);
+            this.soldiersCome(c, "the soldiers");
             check(this.t.fromServer(() -> {
                 this.g.aliens.raidsOn = true;
                 this.g.aliens.standing(c, people).points = -100;
@@ -1466,7 +1467,7 @@ public final class SpaceTest {
                 ship.remove();
                 this.g.toHome(this.p(this.a), c);
             });
-            this.t.waitFor("the soldiers to be back with their leader", () -> this.g.empires.soldiers(c.id).size() == 3);
+            this.soldiersCome(c, "the soldiers to be back with their leader");
         } finally {
             this.t.onServer(() -> {
                 c.empire = null;
@@ -1474,6 +1475,29 @@ public final class SpaceTest {
                 this.p(this.a).setInvulnerable(false);
             });
             this.t.command("difficulty " + was);
+        }
+    }
+
+    /** All three are there, or why not: how many are left, where they'd stand, and what the ground around is like. */
+    private void soldiersCome(Civ c, String what) {
+        try {
+            this.t.waitFor(what, () -> this.g.empires.soldiers(c.id).size() == 3);
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + ": " + this.t.fromServer(() -> {
+                ServerPlayer p = this.p(this.a);
+                BlockPos at = p.blockPosition();
+                List<String> ground = new java.util.ArrayList<>();
+                for (int x = -6; x <= 6; x += 3) {
+                    for (int z = -6; z <= 6; z += 3) {
+                        BlockPos feet = at.offset(x, 0, z).atY(this.g.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX() + x, at.getZ() + z));
+                        ground.add(feet.getY() + " " + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(this.g.level().getBlockState(feet.below()).getBlock()).getPath());
+                    }
+                }
+                Planet on = this.g.on(p);
+                return this.g.empires.soldiers(c.id).size() + " there, the empire has " + (c.empire == null ? "gone" : c.empire.soldiers + ", order " + c.empire.order) + ", SpaceA at " + p.position() + " in " + p.level().dimension().identifier()
+                    + " on " + (on == null ? "nothing" : on.name + " with its spawn at " + on.spawn()) + ", alive " + p.isAlive() + ", " + p.gameMode() + ", starts over " + c.startOver + ", lord " + c.lord + ", in a rig " + (Rig.under(p) != null)
+                    + ", ticking " + this.g.level().isPositionEntityTicking(at) + ", the ground every 3 blocks " + ground + ", told " + this.a.overlays().stream().filter(s -> s.contains("soldier")).toList();
+            }));
         }
     }
 
