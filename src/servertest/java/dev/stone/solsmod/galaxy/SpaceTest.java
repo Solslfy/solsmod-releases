@@ -178,6 +178,29 @@ public final class SpaceTest {
         check(seen.length() < 160, key + " is drawn " + seen.length() + " away: too far for the game to show it");
     }
 
+    /** The names of what goes along with them hang over what they belong to, wherever they look, and can be read from where they are. */
+    private void namesRight(TestClient c) {
+        int names = 0;
+        for (Planet planet : this.t.fromServer(() -> List.copyOf(this.g.planets()))) {
+            for (String key : List.of(planet.id + "", planet.id + "s")) {
+                int id = this.t.fromServer(() -> this.g.space.view(this.p(c)).real(key) ? -1 : this.g.space.view(this.p(c)).label(key));
+                TestClient.TextLook look = id < 0 ? null : c.textLook(id);
+                if (look == null) {
+                    continue;
+                }
+                names++;
+                Vec3 way = this.t.fromServer(() -> this.g.space.at(planet).subtract(this.p(c).getEyePosition()));
+                check(!look.billboard(), "the name of " + planet.name + " hangs at the same spot of the screen wherever they look");
+                Vec3 at = new Vec3(look.move().x(), look.move().y() + 0.18, look.move().z()).normalize();
+                double side = Math.toDegrees(Math.abs(Math.atan2(at.x, at.z) - Math.atan2(way.x, way.z)));
+                check(Math.min(side, 360 - side) < 4 && at.y > way.normalize().y, "the name of " + planet.name + " hangs " + side + " degrees next to it");
+                org.joml.Vector3f front = new org.joml.Vector3f(0, 0, 1).rotate(look.turn());
+                check(-at.dot(new Vec3(front.x, front.y, front.z)) > 0.99, "the name of " + planet.name + " isn't turned towards them");
+            }
+        }
+        check(names > 0, "no planet far away has its name over it");
+    }
+
     // ------------------------------------------------------------------ tests
 
     /** Off a planet, to someone else's and out again, all by flying. */
@@ -196,6 +219,7 @@ public final class SpaceTest {
         this.looksRight(this.a, "sun", Orbit.SUN, SolarSystem.SUN_RADIUS);
         this.looksRight(this.a, other.id + "", null, this.g.space.radius(other));
         this.looksRight(this.a, home.id + "", null, this.g.space.radius(home));
+        this.namesRight(this.a);
         // everything is on its way
         Vec3 was = this.t.fromServer(() -> this.g.space.at(other));
         sleep(1000);

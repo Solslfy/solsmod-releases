@@ -141,6 +141,7 @@ public final class TestClient {
     private static final int DISPLAY_MOVE = 11;
     private static final int DISPLAY_SCALE = 12;
     private static final int DISPLAY_TURN = 13;
+    private static final int DISPLAY_BILLBOARD = 15;
     private static final int DISPLAY_VIEW_RANGE = 17;
     private static final int DISPLAY_GLOW_COLOR = 22;
     private static final int DISPLAY_TEXT = 23;
@@ -165,6 +166,7 @@ public final class TestClient {
     private final Map<Integer, BlockPos> displayAt = new HashMap<>();
     private final Map<Integer, Integer> glowColors = new HashMap<>();
     private final Map<Integer, String> displayTexts = new HashMap<>();
+    private final Map<Integer, TextLook> textLooks = new HashMap<>();
     /** How fast each pearl in view flew when the server last said so: the client flies it on from there by itself. */
     private final Map<Integer, Vec3> pearls = new HashMap<>();
     private int pearlsSeen;
@@ -613,6 +615,19 @@ public final class TestClient {
     }
 
     /** What a text display says, or null. */
+    /** How a text hangs there: where it's moved to, which way it's turned, and whether it turns towards the camera by itself. */
+    public record TextLook(Vector3fc move, Quaternionfc turn, boolean billboard) {
+        private TextLook with(SynchedEntityData.DataValue<?> v) {
+            return v.id() == DISPLAY_MOVE ? new TextLook((Vector3fc)v.value(), this.turn, this.billboard)
+                : v.id() == DISPLAY_TURN ? new TextLook(this.move, (Quaternionfc)v.value(), this.billboard)
+                : v.id() == DISPLAY_BILLBOARD ? new TextLook(this.move, this.turn, (Byte)v.value() != 0) : this;
+        }
+    }
+
+    public synchronized TextLook textLook(int id) {
+        return this.textLooks.get(id);
+    }
+
     public synchronized String displayText(int id) {
         return this.displayTexts.get(id);
     }
@@ -786,6 +801,7 @@ public final class TestClient {
         }
         if (packet instanceof ClientboundSetEntityDataPacket d && this.displayAt.containsKey(d.id())) {
             for (var v : d.packedItems()) {
+                this.textLooks.computeIfPresent(d.id(), (id, look) -> look.with(v));
                 if (v.id() == 0 && v.value() instanceof Byte b) {
                     this.flags.put(d.id(), b);
                 } else if (v.id() == DISPLAY_GLOW_COLOR && v.value() instanceof Integer color) {
@@ -833,6 +849,7 @@ public final class TestClient {
                 this.displayAt.clear();
                 this.glowColors.clear();
                 this.displayTexts.clear();
+                this.textLooks.clear();
                 this.pearls.clear();
                 this.conn.send(new ServerboundPlayerLoadedPacket());
             }
@@ -927,6 +944,8 @@ public final class TestClient {
                 } else if (type.equals("block_display")) {
                     this.blockDisplays.put(a.getId(), new BlockDisplay(new Vec3(a.getX(), a.getY(), a.getZ()),
                         Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F), 1.0F, new Quaternionf()));
+                } else if (type.equals("text_display")) {
+                    this.textLooks.put(a.getId(), new TextLook(new Vector3f(), new Quaternionf(), false));
                 } else if (type.equals("item_display")) {
                     this.itemDisplays.put(a.getId(), new ItemDisplay(new Vec3(a.getX(), a.getY(), a.getZ()), ItemStack.EMPTY, new Vector3f(1.0F), 1.0F, new Quaternionf()));
                 }
@@ -969,6 +988,7 @@ public final class TestClient {
                 this.displayAt.remove(id);
                 this.glowColors.remove(id);
                 this.displayTexts.remove(id);
+                this.textLooks.remove(id);
                 this.pearls.remove(id);
             });
             default -> onCommon(packet);

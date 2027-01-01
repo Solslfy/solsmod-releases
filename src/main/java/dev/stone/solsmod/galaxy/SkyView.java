@@ -80,6 +80,12 @@ final class SkyView {
         return d == null ? new int[0] : d.ids;
     }
 
+    /** The name over it, or -1. */
+    int label(String key) {
+        Drawn d = this.drawn.get(key);
+        return d == null ? -1 : d.label;
+    }
+
     /** Does it have its real place in the world on their screen, or is it only drawn in its direction? */
     boolean real(String key) {
         return this.drawn.get(key).real;
@@ -223,10 +229,10 @@ final class SkyView {
         if (!says.isEmpty()) {
             d.label = VirtualEntityUtils.requestEntityId();
             out.add(add(d.label, at, EntityTypes.TEXT_DISPLAY));
-            List<DataValue<?>> data = new ArrayList<>(label(t, middle, scale));
+            List<DataValue<?>> data = new ArrayList<>(label(t, middle, scale, real));
             data.add(DataValue.create(DisplayEntityData.Text.TEXT, Component.literal(says).withStyle(t.color)));
             data.add(DataValue.create(DisplayEntityData.Text.BACKGROUND, 0));
-            data.add(DataValue.create(DisplayEntityData.BILLBOARD, (byte) 3));
+            data.add(DataValue.create(DisplayEntityData.BILLBOARD, (byte) (real ? 3 : 0)));
             basics(data);
             out.add(new ClientboundSetEntityDataPacket(d.label, data));
         }
@@ -285,7 +291,7 @@ final class SkyView {
             out.add(new ClientboundSetEntityDataPacket(d.ids[i], data));
         }
         if (d.label >= 0) {
-            List<DataValue<?>> data = new ArrayList<>(label(t, middle, scale));
+            List<DataValue<?>> data = new ArrayList<>(label(t, middle, scale, d.real));
             glide(data, every);
             out.add(new ClientboundSetEntityDataPacket(d.label, data));
         }
@@ -313,11 +319,17 @@ final class SkyView {
         return List.of(DataValue.create(DisplayEntityData.TRANSLATION, corner), DataValue.create(DisplayEntityData.SCALE, new Vector3f(b.half()).mul(2 * size)), DataValue.create(DisplayEntityData.LEFT_ROTATION, q));
     }
 
-    /** Over the ball, about as big on the screen however far away it is. */
-    private static List<DataValue<?>> label(Thing t, Vec3 middle, double scale) {
+    /**
+     * Over the ball, about as big on the screen however far away it is. One that goes along with the player is turned towards
+     * them here: a display that turns by itself (a billboard) also turns what it's moved by, so the name would hang at the same
+     * spot of their screen wherever they look.
+     */
+    private static List<DataValue<?>> label(Thing t, Vec3 middle, double scale, boolean real) {
         double distance = t.way.length() * scale;
         float size = (float) Math.max(1.0, distance * 0.045);
-        return List.of(DataValue.create(DisplayEntityData.TRANSLATION, new Vector3f((float) middle.x, (float) (middle.y + t.radius * scale * 1.35 + size * 0.1), (float) middle.z)),
-            DataValue.create(DisplayEntityData.SCALE, new Vector3f(size)));
+        Vector3f at = new Vector3f((float) middle.x, (float) (middle.y + t.radius * scale * 1.35 + size * 0.1), (float) middle.z);
+        Vector3f back = new Vector3f(at).add(0, (float) SEAT, 0).negate().normalize(); // from the name to their eyes
+        Quaternionf turn = real ? new Quaternionf() : new Quaternionf().rotationY((float) Math.atan2(back.x, back.z)).rotateX((float) -Math.asin(back.y));
+        return List.of(DataValue.create(DisplayEntityData.TRANSLATION, at), DataValue.create(DisplayEntityData.SCALE, new Vector3f(size)), DataValue.create(DisplayEntityData.LEFT_ROTATION, turn));
     }
 }
