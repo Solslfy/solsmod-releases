@@ -167,7 +167,7 @@ final class Reactor {
         }
         Vec3 at = rig.middle();
         rig.level().playSound(null, at.x, at.y, at.z, SoundEvents.NOTE_BLOCK_BIT.value(), SoundSource.BLOCKS, 3.0F, heat % 40 == 0 ? 0.7F : 1.0F);
-        for (ServerPlayer p : g.players()) {
+        for (ServerPlayer p : g.level().players()) {
             if (p.position().distanceTo(at) < ALARM) {
                 p.sendOverlayMessage(Component.literal("Reactor meltdown in " + left + " seconds! Water bucket, or right-click it to stop it").withStyle(ChatFormatting.RED));
             }

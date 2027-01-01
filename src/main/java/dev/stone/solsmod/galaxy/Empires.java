@@ -433,7 +433,7 @@ final class Empires {
         List<Duty> duties = new ArrayList<>();
         ServerLevel level = this.galaxy.level();
         int left = Fighter.peaceful(level) ? 0 : Math.min(c.empire.soldiers, MOST_SOLDIERS);
-        Planet here = lord == null ? null : this.galaxy.planetAt(lord.position());
+        Planet here = lord == null ? null : this.galaxy.on(lord);
         if (c.empire.order == Empire.Order.FOLLOW && here != null && !Vanish.is(lord) && lord.isAlive() && !lord.isSpectator() && Rig.under(lord) == null && (!this.galaxy.shielded(here) || this.galaxy.welcome(here, lord))) {
             int n = Math.min(left, ALONG);
             duties.add(new Duty(here, true, lord.position(), n));
@@ -447,7 +447,7 @@ final class Empires {
             }
         }
         for (Planet p : this.realm(c.id)) {
-            if (left <= 0 || p.resetting() || duties.stream().anyMatch(d -> d.planet == p) || this.galaxy.players().stream().noneMatch(x -> p.contains(x.position()))) {
+            if (left <= 0 || p.resetting() || duties.stream().anyMatch(d -> d.planet == p) || this.galaxy.playersOn(p).isEmpty()) {
                 continue;
             }
             Invasion attack = this.galaxy.invasionOf(p);
@@ -612,7 +612,7 @@ final class Empires {
         Town town = planet.town;
         town.uprising = Math.max(0, town.uprising - 20);
         List<Fighter> rebels = this.rebels(planet);
-        if (this.galaxy.planetAt(p.position()) == planet && !Vanish.is(p) && !Fighter.peaceful(this.galaxy.level())) {
+        if (this.galaxy.on(p) == planet && !Vanish.is(p) && !Fighter.peaceful(this.galaxy.level())) {
             for (int i = rebels.size(); i < town.rebels; i++) {
                 Vec3 at = Fighter.near(this.galaxy.level(), p.position(), 9, 18);
                 if (at != null) {

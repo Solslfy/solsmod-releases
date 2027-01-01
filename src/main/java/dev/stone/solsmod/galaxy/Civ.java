@@ -32,6 +32,8 @@ final class Civ {
     int again = -1;
     /** What they had when they gave up is already gone. Not saved: after a crash their old things may be back. */
     boolean wiped;
+    /** How many times they started over: a ship in space from before that isn't theirs any more. */
+    int lives;
     /** Players who can visit through the shield and whom the turrets leave alone. */
     final Set<UUID> friends = new LinkedHashSet<>();
     /** The friends who may also choose who else can visit. */
@@ -42,6 +44,8 @@ final class Civ {
     final java.util.Map<String, Long> kits = new java.util.LinkedHashMap<>();
     /** The planet their ship points them to, or -1. */
     int course = -1;
+    /** They've been in space: from then on the workshop builds them ships that go anywhere. */
+    boolean program;
     /** The ship they were flying when they left (its type, fuel and health), or null. */
     CompoundTag flying;
     /** What each alien people they've met thinks of them. */
@@ -80,7 +84,9 @@ final class Civ {
         t.putBoolean("told_forever", this.toldForever);
         t.putBoolean("start_over", this.startOver);
         t.putInt("again", this.again);
+        t.putInt("lives", this.lives);
         t.putInt("course", this.course);
+        t.putBoolean("program", this.program);
         t.put("friends", list(this.friends));
         t.put("helpers", list(this.helpers));
         t.putBoolean("open", this.open);
@@ -119,7 +125,9 @@ final class Civ {
         c.toldForever = t.getBooleanOr("told_forever", false);
         c.startOver = t.getBooleanOr("start_over", false);
         c.again = t.getIntOr("again", -1);
+        c.lives = t.getIntOr("lives", 0);
         c.course = t.getIntOr("course", -1);
+        c.program = t.getBooleanOr("program", c.age.ordinal() >= Age.SPACE.ordinal()); // before there was a way to space, that age was all it took
         read(t.getListOrEmpty("friends"), c.friends);
         read(t.getListOrEmpty("helpers"), c.helpers);
         c.open = t.getBooleanOr("open", false);

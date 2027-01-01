@@ -372,7 +372,7 @@ public final class SubServers {
         }
         boolean own = vanilla != null && groupOf(vanilla.newLevel()).equals(g);
         if (sub.type.equals("galaxy")) {
-            Vec3 at = Galaxy.respawn(p, own ? vanilla.position() : null);
+            Vec3 at = Galaxy.respawn(p, own ? vanilla : null);
             return at == null ? null : new TeleportTransition(sub.over.asLevel(), at, Vec3.ZERO, 0.0F, 0.0F, post);
         }
         if (own) {
@@ -415,9 +415,9 @@ public final class SubServers {
             default -> vanilla.overworld();
         };
         sub.over = open(sub, sub.name, "", BuiltinDimensionTypes.OVERWORLD, over, sub.seed);
-        boolean galaxy = sub.type.equals("galaxy"); // all of it is in one world: the other two stay empty
+        boolean galaxy = sub.type.equals("galaxy"); // its planets are in one world, the space around them is in its end, and its nether stays empty
         sub.nether = open(sub, sub.name, "_nether", BuiltinDimensionTypes.NETHER, galaxy ? new VoidChunkGenerator(server) : vanilla.get(LevelStem.NETHER).orElseThrow().generator(), sub.seed);
-        sub.end = open(sub, sub.name, "_end", BuiltinDimensionTypes.END, galaxy ? new VoidChunkGenerator(server) : vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
+        sub.end = open(sub, sub.name, "_end", galaxy ? Galaxy.SPACE_TYPE : BuiltinDimensionTypes.END, galaxy ? new VoidChunkGenerator(server, Galaxy.SPACE_BIOME) : vanilla.get(LevelStem.END).orElseThrow().generator(), sub.seed);
         spawnFlags(sub);
     }
 
@@ -673,6 +673,12 @@ public final class SubServers {
     public static ServerLevel overworldOf(String name) {
         Sub sub = SUBS.get(name);
         return sub == null || sub.over == null ? null : sub.over.asLevel();
+    }
+
+    /** The same for its end (a galaxy's space). */
+    public static ServerLevel endOf(String name) {
+        Sub sub = SUBS.get(name);
+        return sub == null || sub.end == null ? null : sub.end.asLevel();
     }
 
     /** Moves someone inside the world group they're in. */

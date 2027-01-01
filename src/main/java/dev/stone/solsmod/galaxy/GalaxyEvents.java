@@ -44,6 +44,10 @@ public final class GalaxyEvents {
     /** Logged in right here (the lobby is off): they get their ship back once they're really in the world. */
     private static final java.util.Set<UUID> ARRIVING = new java.util.HashSet<>();
 
+    static void arrivesLater(ServerPlayer p) {
+        ARRIVING.add(p.getUUID());
+    }
+
     /** Before the sub servers' own events: someone who leaves in a ship must be out of it when their state is saved. */
     public static void register() {
         GalaxyCommands.register();
@@ -71,6 +75,9 @@ public final class GalaxyEvents {
                 if (p != null && !p.connection.hasClientLoaded()) {
                     return false; // their game is still loading the world
                 }
+                if (p != null && Rig.waits(p)) {
+                    return false;
+                }
                 if (p != null) {
                     Galaxy.arrived(p);
                 }
@@ -80,6 +87,7 @@ public final class GalaxyEvents {
             Rig.tickAll();
             Suit.tickAll(s);
             Arms.tickAll();
+            SpaceProgram.tickAll();
             Fighter.tickAll();
             Invasion.tickCalled();
         });
@@ -88,12 +96,14 @@ public final class GalaxyEvents {
             List<ServerPlayer> all = s.getPlayerList().getPlayers();
             all.stream().filter(p -> Rig.under(p) != null && Rig.under(p).pilot() != p).forEach(Galaxy::leaving);
             all.forEach(Galaxy::leaving);
+            Galaxy.all().forEach(g -> g.space.closing());
             Rig.storeAll();
             Galaxy.closeAll();
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
             Rig.clearAll();
             Arms.clear();
+            SpaceProgram.clear();
             Suit.clear();
             Invasion.clearAll();
             Fighter.clearAll();
@@ -173,6 +183,10 @@ public final class GalaxyEvents {
     public static void registerClicks() {
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> {
             Galaxy g = Galaxy.of(level);
+            if (player instanceof ServerPlayer p && Orbital.keepsOut(p, level, pos)) {
+                tell(p, Orbital.KEEPS_OUT);
+                return false;
+            }
             if (g == null || !(player instanceof ServerPlayer p)) {
                 return true;
             }
@@ -193,6 +207,14 @@ public final class GalaxyEvents {
         // nobody builds a bridge over a shielded planet to drop things on it
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             Galaxy g = Galaxy.of(level);
+            if (player instanceof ServerPlayer p && Orbital.keepsOut(p, level, hit.getBlockPos()) && !p.isSpectator() && !parksShip(p, hand)
+                && (!p.getItemInHand(hand).isEmpty() || !Orbital.forGuests(level.getBlockState(hit.getBlockPos())))) {
+                if (hand == InteractionHand.MAIN_HAND || !p.getItemInHand(hand).isEmpty()) {
+                    tell(p, Orbital.KEEPS_OUT);
+                }
+                p.inventoryMenu.sendAllDataToRemote();
+                return InteractionResult.FAIL;
+            }
             if (g == null || !(player instanceof ServerPlayer p)) {
                 return InteractionResult.PASS;
             }
@@ -217,8 +239,8 @@ public final class GalaxyEvents {
         });
         UseItemCallback.EVENT.register((player, level, hand) -> {
             Galaxy g = Galaxy.of(level);
-            return g != null && player instanceof ServerPlayer p && p.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BucketItem
-                && g.keepsOut(p, p.blockPosition()) ? InteractionResult.FAIL : InteractionResult.PASS;
+            return player instanceof ServerPlayer p && p.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BucketItem
+                && (g != null && g.keepsOut(p, p.blockPosition()) || Orbital.keepsOut(p, level, p.blockPosition())) ? InteractionResult.FAIL : InteractionResult.PASS;
         });
         AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
             Rig rig = level.isClientSide() ? null : Rig.of(entity);
@@ -252,7 +274,7 @@ public final class GalaxyEvents {
             Gear g = Gear.of(held);
             if (g != null && hand == InteractionHand.MAIN_HAND && Galaxy.is(level)) {
                 boolean aboard = rig != null && Rig.under(p) == rig;
-                boolean shoots = Arms.isGun(g) || g == Gear.GRENADE || g == Gear.DESIGNATOR;
+                boolean shoots = Arms.isGun(g) || g == Gear.GRENADE || g == Gear.DESIGNATOR || g == Gear.STATION;
                 if (shoots && (rig == null || aboard || rig.invasion != null || rig.missile != null || !p.getUUID().equals(rig.owner()))) {
                     use(p, g, held, null);
                     return InteractionResult.SUCCESS;
@@ -295,7 +317,7 @@ public final class GalaxyEvents {
                 return InteractionResult.PASS;
             }
             ItemStack held = p.getItemInHand(hand);
-            Galaxy galaxy = Galaxy.of(level);
+            Galaxy galaxy = Galaxy.around(level);
             if (Galaxy.isGuide(held)) {
                 if (galaxy != null && galaxy.home(galaxy.civ(p)) != null && !again(p)) {
                     GalaxyMenu.open(p, galaxy, GalaxyMenu.Page.MAIN);
@@ -316,6 +338,11 @@ public final class GalaxyEvents {
     /** A guest on a shielded planet leaves its ships, machines, item frames and animals alone, too. Their own ship still works. */
     private static boolean guestTouches(net.minecraft.world.entity.player.Player player, net.minecraft.world.entity.Entity entity, Rig rig) {
         Galaxy g = Galaxy.of(player.level());
+        if (g == null && rig == null && player instanceof ServerPlayer p && !p.isSpectator() && Orbital.keepsOut(p, p.level(), entity.blockPosition())
+            && !(entity instanceof net.minecraft.world.entity.player.Player) && !(entity instanceof net.minecraft.world.entity.monster.Enemy)) {
+            tell(p, "Only its owner and their friends can touch this"); // (ships are for whoever gets in, there too)
+            return true;
+        }
         if (g == null || !(player instanceof ServerPlayer p) || p.isSpectator() || !g.keepsOut(p, entity.blockPosition())
             || rig != null && (rig.type.vehicle() && p.getUUID().equals(rig.owner()) || Rig.under(p) == rig)) {
             return false;
@@ -363,7 +390,7 @@ public final class GalaxyEvents {
     }
 
     private static void use(ServerPlayer p, Gear g, ItemStack held, BlockHitResult hit) {
-        Galaxy galaxy = Galaxy.of(p.level());
+        Galaxy galaxy = Galaxy.around(p.level());
         if (galaxy == null) {
             tell(p, "This only works in a galaxy");
             return;
@@ -379,8 +406,13 @@ public final class GalaxyEvents {
             tell(p, "Keep it in your inventory: you build other things with it (/galaxy)");
             return;
         }
-        if (Rig.under(p) != null && g != Gear.DESIGNATOR && g != Gear.CRACKER) {
+        if (Rig.under(p) != null && g != Gear.DESIGNATOR && g != Gear.CRACKER && g != Gear.STATION) {
             tell(p, "Get out first");
+            return;
+        }
+        boolean out = p.level() != galaxy.level();
+        if (out && g != Gear.AMMO && g != Gear.ROCKET && g != Gear.STATION && !(g.isShip() && galaxy.space.orbital(p.position()) != null)) {
+            tell(p, "You need a planet for that");
             return;
         }
         switch (g) {
@@ -388,6 +420,9 @@ public final class GalaxyEvents {
             case DESIGNATOR -> bombard(p, galaxy, held);
             case CRACKER -> crack(p, galaxy, held);
             case INVASION -> invade(p, galaxy, held, hit);
+            case STATION -> Orbital.use(p, galaxy, held);
+            case EXPLORER -> SpaceProgram.put(p, held, hit == null ? p.position() : hit.getLocation());
+            case ION_DRIVE, WARP_DRIVE -> tell(p, "Right-click your ship with it");
             case MODULE_VISOR, MODULE_SERVOS, MODULE_JETS, MODULE_MEDIC -> Suit.install(p, g, held);
             default -> place(p, galaxy, g, held, hit);
         }

@@ -80,7 +80,7 @@ final class AliensMenu extends PageMenu {
             this.put(at + PEACE, new ItemStack(EmpireMenu.item("white_banner")), "Make peace", ChatFormatting.WHITE, pay, () -> this.galaxy.aliens.makePeace(this.player, people));
         }
         List<Planet> planets = this.galaxy.planets().stream().filter(p -> p.aliens == people && !p.destroyed && !p.town.gone)
-            .sorted(Comparator.comparingDouble(p -> p.center().distanceToSqr(this.player.position()))).limit(7).toList();
+            .sorted(Comparator.comparingDouble(p -> this.galaxy.space.from(this.player, p))).limit(7).toList();
         for (int i = 0; i < planets.size(); i++) {
             Planet p = planets.get(i);
             boolean course = c.course == p.id;
@@ -88,7 +88,7 @@ final class AliensMenu extends PageMenu {
             List<Component> about = new ArrayList<>();
             about.add(p.owner != null ? Gear.line(p.owner.equals(c.id) ? "You rule here" : lord.name() + " rules here", ChatFormatting.GOLD)
                 : lord != null ? Gear.line(lord == c ? "Your vassals" : "Vassals of " + lord.name(), ChatFormatting.GOLD) : gray("They live here on their own"));
-            about.add(gray(Math.round(p.center().distanceTo(this.player.position())) + " blocks away"));
+            about.add(gray(Math.round(this.galaxy.space.from(this.player, p)) + " blocks away"));
             about.add(yellow(course ? "Your course: click to clear it" : "Click: your ship shows the way"));
             this.put(at + PLANETS + i, new ItemStack(PlanetType.block(people.trim).getBlock().asItem()), p.name + (course ? " (your course)" : ""), p.owner == null ? people.color : ChatFormatting.GRAY, about, () -> {
                 c.course = c.course == p.id ? -1 : p.id;

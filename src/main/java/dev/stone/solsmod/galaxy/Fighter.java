@@ -195,6 +195,7 @@ final class Fighter {
 
     /** A spot on the ground near here where someone can stand, or null when there's none (yet). */
     static Vec3 near(ServerLevel level, Vec3 around, double from, double to) {
+        Galaxy g = Galaxy.of(level);
         for (int i = 0; i < 16; i++) {
             double a = level.getRandom().nextDouble() * Math.PI * 2;
             double d = from + level.getRandom().nextDouble() * (to - from);
@@ -202,9 +203,8 @@ final class Fighter {
             if (!level.isPositionEntityTicking(at)) {
                 continue;
             }
-            int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ());
-            BlockPos feet = at.atY(y);
-            if (y > level.getMinY() + 1 && Math.abs(y - around.y) < 16 && level.getBlockState(feet).getFluidState().isEmpty() && level.getBlockState(feet.below()).getFluidState().isEmpty()) {
+            BlockPos feet = g.ground(at.getX(), at.getZ(), around.y);
+            if (feet.getY() > level.getMinY() + 1 && Math.abs(feet.getY() - around.y) < Galaxy.NEAR && level.getBlockState(feet).getFluidState().isEmpty() && level.getBlockState(feet.below()).getFluidState().isEmpty()) {
                 return Vec3.atBottomCenterOf(feet);
             }
         }
@@ -493,11 +493,7 @@ final class Fighter {
     /** Everyone around who could be an enemy. */
     private List<Entity> targets(ServerLevel level) {
         List<Entity> all = new ArrayList<>();
-        for (ServerPlayer p : this.galaxy.players()) {
-            if (this.planet.contains(p.position())) {
-                all.add(p);
-            }
-        }
+        all.addAll(this.galaxy.playersOn(this.planet));
         ALL.values().forEach(f -> {
             if (f.planet == this.planet) {
                 all.add(f.mob);

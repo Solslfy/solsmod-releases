@@ -52,6 +52,8 @@ final class GalaxyMenu extends ChestMenu {
     static final int WORKSHOP = 27;
     private static final int BACK = 45;
     static final int OWNER = 47;
+    static final int STATION = 47;
+    static final int ORDER = 49;
     private static final int EARLIER = 48;
     static final int EVERYONE = 49;
     private static final int LATER = 50;
@@ -69,6 +71,8 @@ final class GalaxyMenu extends ChestMenu {
     private Civ listed;
     private List<Civ> list = List.of();
     private int page;
+    /** The map's order: from the sun outwards, or what's closest first. */
+    private boolean nearest;
     /** Whose things the workshop shows. */
     private Age looking;
 
@@ -168,7 +172,7 @@ final class GalaxyMenu extends ChestMenu {
             g.about.forEach(l -> lore.add(Gear.line(l, ChatFormatting.GRAY)));
             lore.add(Component.empty());
             this.costs(lore, g.cost);
-            lore.add(!open ? Gear.line("Unlocks in the " + g.age.title, ChatFormatting.DARK_GRAY)
+            lore.add(!open ? Gear.line(g.age.ordinal() <= c.age.ordinal() ? "First: fly to space in the Explorer Rocket" : "Unlocks in the " + g.age.title, ChatFormatting.DARK_GRAY)
                 : !g.built() && !this.player.isCreative() ? Gear.line("The workshop can't build this", ChatFormatting.DARK_GRAY)
                 : Cost.canPay(this.player, g.cost) ? Gear.line("Click to build", ChatFormatting.YELLOW) : Gear.line("You still need the red ones", ChatFormatting.RED));
             ItemStack icon = open ? g.stack() : new ItemStack(Items.STRUCTURE_VOID);
@@ -184,7 +188,7 @@ final class GalaxyMenu extends ChestMenu {
     }
 
     private boolean unlocked(Civ c, Gear g) {
-        return this.player.isCreative() || g.age.ordinal() <= c.age.ordinal();
+        return this.player.isCreative() || g.age.ordinal() <= c.age.ordinal() && (c.program || !g.isShip() && g != Gear.STATION);
     }
 
     private void costs(List<Component> lore, List<Cost> costs) {
@@ -204,7 +208,8 @@ final class GalaxyMenu extends ChestMenu {
         if (mod) { // whoever is playing now first, then by name
             all.sort(Comparator.<Planet>comparingInt(p -> p.owner == null ? 2 : this.isOn(p.owner) ? 0 : 1).thenComparing(p -> this.galaxy.ownerName(p), String.CASE_INSENSITIVE_ORDER).thenComparingInt(p -> p.id));
         } else {
-            all.sort(Comparator.<Planet>comparingInt(p -> c.id.equals(p.owner) ? 0 : 1).thenComparingDouble(p -> p.center().distanceToSqr(this.player.position())));
+            all.sort(this.nearest ? Comparator.<Planet>comparingDouble(p -> this.galaxy.space.from(this.player, p))
+                : Comparator.<Planet>comparingInt(p -> this.galaxy.space.orbit(p).ring()).thenComparingInt(p -> p.orbit));
         }
         int pages = Math.max(1, (all.size() + PER_PAGE - 1) / PER_PAGE);
         this.page = Math.clamp(this.page, 0, pages - 1);
@@ -239,7 +244,7 @@ final class GalaxyMenu extends ChestMenu {
             }
             if (p.owner != null && !mine && this.isOn(p.owner)) {
                 // they can own several planets, and be on none of them
-                boolean there = this.galaxy.planetAt(this.galaxy.online(p.owner).position()) == p;
+                boolean there = this.galaxy.on(this.galaxy.online(p.owner)) == p;
                 lore.add(Gear.line(there ? "Its owner is on it now" : "Its owner is playing, but not on it", ChatFormatting.YELLOW));
             }
             String landing = this.landing(p, mine);
@@ -249,13 +254,27 @@ final class GalaxyMenu extends ChestMenu {
             if (this.galaxy.invasionOf(p) != null) {
                 lore.add(Gear.line("Under attack right now", ChatFormatting.RED));
             }
-            lore.add(Gear.line(Math.round(p.center().distanceTo(this.player.position())) + " blocks away", ChatFormatting.GRAY));
+            long away = Math.round(this.galaxy.space.from(this.player, p));
+            lore.add(Gear.line(Orbit.nth(this.galaxy.space.orbit(p).ring() + 1) + " orbit from the sun, " + (this.galaxy.on(this.player) == p ? "you are here" : away + " blocks away"), ChatFormatting.GRAY));
+            if (this.galaxy.space.collision.coming(p)) {
+                lore.add(Gear.line("Collides with " + this.galaxy.space.collision.other(p).name + " in " + this.galaxy.space.collision.left(), ChatFormatting.RED));
+            }
+            if (!mod && SpaceProgram.warps(Rig.under(this.player))) {
+                lore.add(Gear.line("Right-click: jump there with your Warp Drive", ChatFormatting.LIGHT_PURPLE));
+            }
             lore.add(mod ? Gear.line("Click to teleport there", ChatFormatting.YELLOW) : Gear.line(course ? "Your course: click to clear it" : "Click: your ship shows the way", ChatFormatting.YELLOW));
             Item look = PlanetType.block(p.aliens != null ? p.aliens.trim : p.type.ground).getBlock().asItem();
             this.box.setItem(i, named(mod && p.owner != null ? head(this.galaxy.civ(p.owner)) : new ItemStack(look == Items.AIR ? Items.STONE : look), mod && p.owner != null ? this.galaxy.ownerName(p) + ": " + p.name : p.name, mine ? ChatFormatting.GREEN : alien ? p.aliens.color : p.owner == null ? ChatFormatting.GRAY : ChatFormatting.RED, lore, course));
             this.shown.put(i, p);
         }
         this.buttons(pages);
+        if (!mod) {
+            boolean station = this.galaxy.space.orbital(c.id) != null;
+            this.box.setItem(STATION, named(new ItemStack(station ? Items.BEACON : Items.STRUCTURE_VOID), "Your station", station ? ChatFormatting.GOLD : ChatFormatting.DARK_GRAY, List.of(
+                Gear.line(station ? c.course == Orbital.COURSE ? "Your course: click to clear it" : "Click: your ship shows the way" : "Build an Orbital Station in the workshop", station ? ChatFormatting.YELLOW : ChatFormatting.GRAY)), c.course == Orbital.COURSE));
+            this.box.setItem(ORDER, named(new ItemStack(Items.COMPASS), this.nearest ? "The closest first" : "In order of their orbits, from the sun", ChatFormatting.GOLD, List.of(
+                Gear.line("Click to change the order", ChatFormatting.YELLOW)), false));
+        }
     }
 
     /** What this planet's shield and its owner's visitors mean for whoever looks at the map, or null when it's like any other. */
@@ -365,7 +384,7 @@ final class GalaxyMenu extends ChestMenu {
     @Override
     public void clicked(int slot, int button, ContainerInput input, Player who) {
         this.setCarried(ItemStack.EMPTY);
-        if (Galaxy.of(this.player.level()) != this.galaxy) {
+        if (Galaxy.around(this.player.level()) != this.galaxy) {
             this.player.closeContainer();
             return;
         }
@@ -404,21 +423,38 @@ final class GalaxyMenu extends ChestMenu {
                 this.galaxy.inspect(this.player, to);
                 return;
             } else {
-                this.mapClick(slot);
+                this.mapClick(slot, button == 1);
             }
         }
         this.draw(); // what they have may have changed too
         this.sendAllDataToRemote();
     }
 
-    private void mapClick(int slot) {
+    /** Where this planet is on the page that's open, or -1. */
+    int slotOf(Planet p) {
+        return this.shown.entrySet().stream().filter(e -> e.getValue() == p).findFirst().map(Map.Entry::getKey).orElse(-1);
+    }
+
+    private void mapClick(int slot, boolean right) {
         if (slot == EARLIER && this.page > 0) {
             this.page--;
         } else if (slot == LATER) {
             this.page++;
+        } else if (this.show == Page.MAP && slot == ORDER) {
+            this.nearest = !this.nearest;
+            this.page = 0;
+            this.click(1.4F);
+        } else if (this.show == Page.MAP && slot == STATION) {
+            Orbital.course(this.player, this.galaxy, this.galaxy.civ(this.player));
+            this.click(1.4F);
         } else if (this.show == Page.MAP && this.shown.get(slot) != null) {
             Civ c = this.galaxy.civ(this.player);
             Planet p = this.shown.get(slot);
+            if (right && SpaceProgram.warps(Rig.under(this.player))) {
+                this.player.closeContainer();
+                SpaceProgram.warp(this.player, this.galaxy, p);
+                return;
+            }
             c.course = c.course == p.id ? -1 : p.id;
             this.galaxy.changed();
             this.click(1.4F);
@@ -441,7 +477,7 @@ final class GalaxyMenu extends ChestMenu {
             this.owner = owners.get((owners.indexOf(this.owner) + 1) % owners.size());
             this.page = 0;
         } else {
-            this.mapClick(slot);
+            this.mapClick(slot, right);
             return;
         }
         this.click(1.4F);

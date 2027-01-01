@@ -53,6 +53,8 @@ final class Planet {
     BlockPos generator;
     /** How often in a row it wasn't where it should be. */
     int generatorMissing;
+    /** Which orbit around the sun it has (`Orbit.of`), or -1 when it didn't get one yet. */
+    int orbit = -1;
     /** The finished Citadel on it, or null, and how often in a row that wasn't where it should be. */
     BlockPos citadel;
     int citadelMissing;
@@ -109,6 +111,7 @@ final class Planet {
     Planet again() {
         Planet p = varied(this.id, this.cellX, this.cellZ, this.seed, this.type, this.name);
         p.owner = this.owner;
+        p.orbit = this.orbit;
         p.reset = 0;
         p.resetSaved = 0;
         return p;
@@ -139,6 +142,11 @@ final class Planet {
     /** Is this the chest in their hall with what they own? */
     boolean treasure(BlockPos pos) {
         return this.aliens != null && this.village().treasure != null && this.village().treasure.asLong() == this.local(pos);
+    }
+
+    /** Is this spot a part of the village the aliens built, also when something else is there now? */
+    boolean ofVillage(BlockPos pos) {
+        return this.aliens != null && this.village().built.contains(this.local(pos));
     }
 
     private long local(BlockPos pos) {
@@ -244,6 +252,7 @@ final class Planet {
         if (this.generator != null) {
             t.putLong("generator", this.generator.asLong());
         }
+        t.putInt("orbit", this.orbit);
         if (this.citadel != null) {
             t.putLong("citadel", this.citadel.asLong());
         }
@@ -269,6 +278,7 @@ final class Planet {
         p.grown = t.getIntOr("grown", Integer.MAX_VALUE);
         p.grownSaved = p.grown;
         p.generator = t.getLong("generator").map(BlockPos::of).orElse(null);
+        p.orbit = t.getIntOr("orbit", -1);
         p.citadel = t.getLong("citadel").map(BlockPos::of).orElse(null);
         p.owner = Galaxy.uuid(t.getStringOr("owner", ""));
         p.destroyed = t.getBooleanOr("destroyed", false);

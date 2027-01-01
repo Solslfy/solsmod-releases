@@ -9,6 +9,9 @@ enum RigType {
     FIGHTER(Gear.FIGHTER, Models.fighter(), 160, 1.4, 1.9, 1.1, 1.9, true, new double[0][]),
     DROPSHIP(Gear.DROPSHIP, Models.dropship(), 400, 1.9, 3.0, 1.75, 1.25, true, new double[][] {{0.7, 0, -1.4}, {-0.7, 0, -1.4}, {0, 0, -2.6}}),
     BATTLESHIP(Gear.BATTLESHIP, Models.battleship(), 900, 2.6, 3.6, 2.1, 1.4, true, new double[][] {{1.0, 0, -1.6}, {-1.0, 0, -1.6}, {1.0, 0, -3.0}, {-1.0, 0, -3.0}, {0, 0, -4.2}}),
+    EXPLORER(Gear.EXPLORER, Models.explorer(), 120, 0.8, 6.4, 3.7, 0.55, true, new double[0][]),
+    PAD(Gear.PAD, Models.pad(), 200, 2.2, 0.4, 0, 0, false, new double[0][]),
+    THRUSTER(Gear.THRUSTER, Models.thruster(), 200, 0.95, 2.5, 0, 0, false, new double[0][]),
     DRILL(Gear.DRILL, Models.drill(), 80, 0.8, 2.8, 0, 0, false, new double[0][]),
     QUANTUM_DRILL(Gear.QUANTUM_DRILL, Models.quantumDrill(), 160, 0.8, 2.8, 0, 0, false, new double[0][]),
     REFINERY(Gear.REFINERY, Models.refinery(), 80, 0.95, 2.3, 0, 0, false, new double[0][]),
@@ -61,6 +64,16 @@ enum RigType {
     /** Takes the hits for whoever is inside. */
     boolean armored() {
         return this == TANK || this.flies;
+    }
+
+    /** By the id of its gear, or null. */
+    static RigType byId(String id) {
+        for (RigType t : values()) {
+            if (t.gear.id().equals(id)) {
+                return t;
+            }
+        }
+        return null;
     }
 
     static RigType of(Gear gear) {

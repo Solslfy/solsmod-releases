@@ -38,6 +38,9 @@ final class ShieldDome {
 
     /** This tick's share of the bubbles around the shielded planets near this player. */
     static void show(Galaxy g, ServerPlayer p, int now) {
+        if (p.level() != g.level()) {
+            return; // (out there `SkyView` draws them)
+        }
         Vec3 at = p.position();
         for (Planet planet : g.planets().stream()
                 .filter(x -> !x.destroyed && (x.generator != null || g.shielded(x)) && x.center().distanceToSqr(at) < RANGE * RANGE)

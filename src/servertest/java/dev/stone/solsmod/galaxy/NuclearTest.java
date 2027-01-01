@@ -293,7 +293,10 @@ public final class NuclearTest {
         this.t.waitFor("the Nuclear Age", () -> this.civ(this.a).age == Age.NUCLEAR);
         check(this.count(this.a, s -> true) == 0, "the Nuclear Age cost the wrong things");
         for (Age age : List.of(Age.NUCLEAR, Age.SPACE, Age.GALACTIC, Age.INFINITY)) {
-            this.t.onServer(() -> this.civ(this.a).age = age);
+            this.t.onServer(() -> {
+                this.civ(this.a).age = age;
+                this.civ(this.a).program = true; // (they flew the first rocket, so they can build ships)
+            });
             this.a.clickMenu(GalaxyMenu.AGES + age.ordinal(), 1);
             sleep(200);
             for (Gear gear : age.gear()) {

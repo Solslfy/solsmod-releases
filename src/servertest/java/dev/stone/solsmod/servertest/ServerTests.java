@@ -2,6 +2,7 @@ package dev.stone.solsmod.servertest;
 
 import dev.stone.solsmod.agent.CodeAgentTest;
 import dev.stone.solsmod.galaxy.GalaxyTest;
+import dev.stone.solsmod.galaxy.SpaceTest;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -55,6 +56,7 @@ public final class ServerTests implements ModInitializer {
         dev.stone.solsmod.galaxy.AliensTest.register(TESTS);
         dev.stone.solsmod.galaxy.EmpireTest.register(TESTS);
         dev.stone.solsmod.galaxy.NuclearTest.register(TESTS);
+        SpaceTest.register(TESTS);
         CodeAgentTest.register(TESTS);
         RankTest.register(TESTS);
         CommandNamesTest.register(TESTS);

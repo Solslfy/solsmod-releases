@@ -199,7 +199,7 @@ enum Kit {
     }
 
     static void open(ServerPlayer p, Galaxy g) {
-        ClickMenu.open(p, "Kits: bought once, yours for good", 6, () -> Galaxy.of(p.level()) == g && g.home(g.civ(p)) != null, m -> draw(p, g, m));
+        ClickMenu.open(p, "Kits: bought once, yours for good", 6, () -> Galaxy.around(p.level()) == g && g.home(g.civ(p)) != null, m -> draw(p, g, m));
     }
 
     private static void draw(ServerPlayer p, Galaxy g, ClickMenu m) {

@@ -78,7 +78,7 @@ final class EmpireMenu extends PageMenu {
         Planet home = g.home(c);
         String first = c.empire != null ? c.empire.name : home == null ? "Empire" : home.name.replaceAll("-\\d+$", "") + " Empire";
         TextInputMenu.open(p, "Your empire's name", first, "Type a name", name -> {
-            if (Galaxy.of(p.level()) != g) {
+            if (Galaxy.around(p.level()) != g) {
                 return;
             }
             String clean = name.trim().replaceAll("\\s+", " ");

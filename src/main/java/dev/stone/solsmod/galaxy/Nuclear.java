@@ -335,12 +335,13 @@ final class Nuclear {
         if (now % 10 != 0 || this.zones.isEmpty() && this.exposed.isEmpty()) {
             return;
         }
-        for (Zone z : this.zones) {
+        boolean here = p.level() == this.galaxy.level(); // (not out in space)
+        for (Zone z : here ? this.zones : List.<Zone>of()) {
             if (p.position().distanceTo(z.at) < z.now() + 32) {
                 fog(p, z);
             }
         }
-        Zone in = p.isCreative() || p.isSpectator() || Vanish.is(p) || p.isDeadOrDying() ? null : this.at(p.position());
+        Zone in = !here || p.isCreative() || p.isSpectator() || Vanish.is(p) || p.isDeadOrDying() ? null : this.at(p.position());
         if (in == null) {
             if (this.exposed.remove(p.getUUID()) && !p.isDeadOrDying()) {
                 p.sendOverlayMessage(Component.literal("You're out of the radiation").withStyle(ChatFormatting.GREEN));
@@ -418,7 +419,9 @@ final class Nuclear {
         this.galaxy.changed();
         this.galaxy.save(true); // before the crater is there: a crash in between never leaves a crater without its radiation
         ServerLevel level = this.galaxy.level();
-        for (ServerPlayer p : this.galaxy.players()) {
+        SolarSystem space = this.galaxy.space;
+        space.boom(space.at(planet), crater); // seen from space, too
+        for (ServerPlayer p : level.players()) {
             double far = p.position().distanceTo(at);
             if (far < 260) {
                 level.sendParticles(p, ColorParticleOption.create(ParticleTypes.FLASH, 0xFFFFFFFF), true, true, at.x, at.y + 3, at.z, 3, 2, 2, 2, 0);
@@ -592,7 +595,7 @@ final class Nuclear {
         if (c.age % 4 == 0) {
             double high = Math.min(c.age * 0.4, c.size * 2.4);
             double wide = c.size * 0.35 + c.age * 0.05;
-            for (ServerPlayer p : this.galaxy.players()) {
+            for (ServerPlayer p : this.galaxy.level().players()) {
                 if (p.position().distanceTo(c.at) > 260) {
                     continue;
                 }

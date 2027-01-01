@@ -63,15 +63,25 @@ enum Gear {
         new Cost("iron_ingot", 24), new Cost("copper_ingot", 16), new Cost("redstone", 16)),
     URANIUM("Uranium", Age.NUCLEAR, Items.DYE.pick(net.minecraft.world.item.DyeColor.LIME), 1, "One in 3 deepslate ores you or a drill digs out|has some with it. A Uranium Extractor makes more"),
     FUEL_ROD("Fuel Rod", Age.NUCLEAR, Items.BREEZE_ROD, 1, "A Centrifuge makes one out of 2 Uranium.|For the Nuclear Reactor and the Bulwark Power Armor"),
+    PAD("Launch Pad", Age.SPACE, Items.HEAVY_WEIGHTED_PRESSURE_PLATE, 1, "Step 1 to space. Place it on your planet:|your first rocket starts from here",
+        new Cost("iron_ingot", 24), new Cost("copper_ingot", 16), new Cost("redstone", 8)),
+    EXPLORER("Explorer Rocket", Age.SPACE, Items.END_ROD, 1, "Step 2. Put it on your Launch Pad, get in and press Space.|It only reaches space near your own planet, and after|that flight you can build ships that go anywhere",
+        new Cost("iron_ingot", 32), new Cost("copper_ingot", 16), new Cost("redstone", 16), new Cost("coal", 16)),
     FIGHTER("Starfighter", Age.SPACE, Items.PHANTOM_MEMBRANE, 1, "W flies where you look, Space fires, Sprint boosts",
         new Cost("iron_ingot", 48), new Cost("redstone", 24), new Cost("gold_ingot", 8), new Cost("glass", 8), new Cost("diamond", 2)),
     DROPSHIP("Dropship", Age.SPACE, Items.ELYTRA, 1, "Slower and tougher: 4 seats, Space drops bombs",
         new Cost("iron_ingot", 80), new Cost("redstone", 32), new Cost("gold_ingot", 16), new Cost("glass", 16), new Cost("diamond", 3)),
+    STATION("Orbital Station", Age.SPACE, Items.BEACON, 1, "Right-click with it in your ship in space: your own station|is built there, with a bed, and a deck that refuels ships.|1 per player",
+        new Cost("iron_ingot", 96), new Cost("copper_ingot", 32), new Cost("redstone", 24), new Cost("gold_ingot", 8), new Cost("glass", 16)),
+    THRUSTER("Planet Thruster", Age.SPACE, Items.SMOKER, 1, "Place it on your planet. When another planet comes at|yours, right-click it with coal: it pushes yours aside",
+        new Cost("iron_ingot", 48), new Cost("copper_ingot", 24), new Cost("redstone", 24)),
     FUSION("Fusion Reactor", Age.SPACE, Items.SEA_LANTERN, 1, "Place it next to a chest: makes 1 Fusion Core|out of 2 Fuel Rods and 4 nether quartz",
         new Cost("iron_ingot", 96), new Cost("copper_ingot", 64), new Cost("redstone", 48), new Cost("gold_ingot", 24), new Cost("quartz", 32), new Cost("diamond", 8), Cost.part("fuel_rod", 4)),
     MODULE_JETS("Jump Jets", Age.SPACE, Items.FIREWORK_STAR, 1, "A module for power armor: hold Space in the air to rise.|Wear the armor and right-click with this",
         new Cost("iron_ingot", 24), new Cost("redstone", 24), new Cost("gold_ingot", 8), Cost.part("fuel_rod", 4)),
     FUSION_CORE("Fusion Core", Age.SPACE, Items.HEART_OF_THE_SEA, 1, "A Fusion Reactor makes one out of 2 Fuel Rods|and 4 nether quartz. For the strongest things"),
+    ION_DRIVE("Ion Drive", Age.GALACTIC, Items.PRISMARINE_CRYSTALS, 1, "Right-click your parked ship with it: in space|it flies 1.6 times as fast, on half the fuel",
+        new Cost("copper_ingot", 48), new Cost("redstone", 32), new Cost("gold_ingot", 16), new Cost("diamond", 2)),
     PLASMA("Plasma Rifle", Age.GALACTIC, Items.GOLDEN_HOE, 1, "Hold right-click. No ammo, it only has to cool down",
         new Cost("iron_ingot", 16), new Cost("redstone", 16), new Cost("gold_ingot", 8), new Cost("diamond", 2)),
     DESIGNATOR("Bombardment Beacon", Age.GALACTIC, Items.REDSTONE_TORCH, 1, "Right-click a spot up to 128 blocks away:|5 turbolaser shots from orbit. Used up",
@@ -84,6 +94,8 @@ enum Gear {
         new Cost("iron_ingot", 48), new Cost("redstone", 32), new Cost("gold_ingot", 16), new Cost("diamond", 3)),
     CRACKER("Planet Cracker", Age.GALACTIC, Items.END_CRYSTAL, 1, "Use it on or near someone's planet: unless they shoot|it down in 90 seconds, the planet is gone for good",
         new Cost("iron_ingot", 128), new Cost("redstone", 64), new Cost("gold_ingot", 32), new Cost("obsidian", 16), new Cost("diamond", 10)),
+    WARP_DRIVE("Warp Drive", Age.QUANTUM, Items.ECHO_SHARD, 1, "Right-click your parked ship with it. In space,|right-click a planet on the galaxy map to jump there",
+        new Cost("iron_ingot", 48), new Cost("quartz", 48), new Cost("gold_ingot", 16), new Cost("lapis_lazuli", 16), new Cost("diamond", 6), Cost.part("fusion_core", 1)),
     RAILGUN("Railgun", Age.QUANTUM, Items.DIAMOND_SHOVEL, 1, "One huge hit from up to 200 blocks away.|No ammo, it charges for 3 seconds",
         new Cost("iron_ingot", 48), new Cost("quartz", 24), new Cost("gold_ingot", 8), new Cost("diamond", 4)),
     QUANTUM_DRILL("Quantum Drill", Age.QUANTUM, Items.LODESTONE, 1, "Place it: a Drill Rig that's 4 times as fast|and reaches almost twice as far",
@@ -155,7 +167,13 @@ enum Gear {
     }
 
     boolean isVehicle() {
-        return this == BUGGY || this == TANK || this == FIGHTER || this == DROPSHIP || this == BATTLESHIP;
+        return this == BUGGY || this == TANK || this == EXPLORER || this == FIGHTER || this == DROPSHIP || this == BATTLESHIP;
+    }
+
+    /** It travels from planet to planet: only for who has been in space with the Explorer Rocket. */
+    boolean isShip() {
+        RigType type = this == EXPLORER ? null : RigType.of(this);
+        return type != null && type.flies;
     }
 
     ItemStack stack() {
@@ -171,6 +189,12 @@ enum Gear {
         this.about.forEach(l -> lore.add(line(l, ChatFormatting.GRAY)));
         if (state != null) {
             data.put("state", state);
+            if (state.getCompoundOrEmpty("more").getBooleanOr("ion", false)) {
+                lore.add(line("Ion Drive", ChatFormatting.AQUA));
+            }
+            if (state.getCompoundOrEmpty("more").getBooleanOr("warp", false)) {
+                lore.add(line("Warp Drive", ChatFormatting.LIGHT_PURPLE));
+            }
             lore.add(line("Health " + Math.round(state.getFloatOr("hp", 0)) + (this.isVehicle() ? ", fuel " + Math.round(state.getFloatOr("fuel", 0)) + "%" : ""), ChatFormatting.DARK_AQUA));
         }
         s.set(DataComponents.CUSTOM_DATA, CustomData.of(data));

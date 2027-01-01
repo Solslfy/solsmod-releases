@@ -34,6 +34,7 @@ public final class GalaxyCommands {
                 GalaxyMenu.open(p, g, GalaxyMenu.Page.MAP);
                 return 1;
             })))
+            .then(Commands.literal("station").executes(c -> here(c, Orbital::course)))
             .then(Commands.literal("kits").executes(c -> here(c, (p, g, civ) -> {
                 Kit.open(p, g);
                 return 1;
@@ -98,21 +99,38 @@ public final class GalaxyCommands {
                         Galaxy.say(p, no, ChatFormatting.RED);
                         return 0;
                     }
-                    Galaxy.say(p, "Start over? " + g.home(civ).name + " is made new again. Everything you built there, everything you carry, your ender chest, experience and age are gone for good. Only the kits you bought stay yours. Type /galaxy giveup confirm", ChatFormatting.RED);
+                    Galaxy.say(p, "Start over? " + g.home(civ).name + " is made new again. Everything you built there, your station and ships in space, everything you carry, your ender chest, experience and age are gone for good. Only the kits you bought stay yours. Type /galaxy giveup confirm", ChatFormatting.RED);
                     Galaxy.say(p, "Only stranded? /galaxy stuck gets you home and your planet stays as it is", ChatFormatting.YELLOW);
                     return 1;
                 }))
                 .then(Commands.literal("confirm").executes(c -> here(c, (p, g, civ) -> g.giveUp(p, civ) ? 1 : 0))))
             .then(Commands.literal("stuck")
                 .executes(c -> here(c, (p, g, civ) -> {
+                    if (onFootInSpace(p, g)) {
+                        return home(p, g, civ);
+                    }
                     Galaxy.say(p, "Stranded? This kills you, so you drop what you carry and wake up at home. Your planet stays as it is. Type /galaxy stuck confirm", ChatFormatting.YELLOW);
                     return 1;
                 }))
                 .then(Commands.literal("confirm").executes(c -> here(c, (p, g, civ) -> {
+                    if (onFootInSpace(p, g)) {
+                        return home(p, g, civ);
+                    }
                     p.stopRiding();
                     p.kill(p.level());
                     return 1;
                 }))))));
+    }
+
+    /** On a station without a ship: there's no other way off it, so that costs nothing. */
+    private static boolean onFootInSpace(ServerPlayer p, Galaxy g) {
+        return p.level() == g.space.level() && Rig.under(p) == null && g.space.orbital(p.position()) != null;
+    }
+
+    private static int home(ServerPlayer p, Galaxy g, Civ civ) {
+        g.toHome(p, civ);
+        Galaxy.say(p, "You're home again", ChatFormatting.GREEN);
+        return 1;
     }
 
     /** /galaxy vassal: everything about serving an empire. The buttons in chat and the Empire page do the same. */
@@ -135,7 +153,7 @@ public final class GalaxyCommands {
 
     private static int here(CommandContext<CommandSourceStack> c, Does what) throws CommandSyntaxException {
         ServerPlayer p = c.getSource().getPlayerOrException();
-        Galaxy g = Galaxy.of(p.level());
+        Galaxy g = Galaxy.around(p.level());
         if (g == null) {
             List<String> names = Galaxy.all().stream().map(x -> x.name).toList();
             c.getSource().sendFailure(Component.literal(names.isEmpty() ? "There's no galaxy here yet. Ops make one with /solsmod-sub create <name> galaxy"
@@ -253,7 +271,7 @@ public final class GalaxyCommands {
     }
 
     private static int rename(ServerPlayer p, Galaxy g, Civ civ, String name) {
-        Planet here = g.planetAt(p.position());
+        Planet here = g.on(p);
         if (here == null || !civ.id.equals(here.owner)) {
             Galaxy.say(p, "Stand on a planet of yours to rename it", ChatFormatting.RED);
             return 0;
@@ -302,6 +320,14 @@ public final class GalaxyCommands {
                 .then(Commands.literal("off").executes(c -> shieldRank(c, false)))))
             .then(Commands.literal("protection").then(Commands.argument("minutes", IntegerArgumentType.integer(0, 10080))
                 .executes(c -> op(c, g -> g.protect(IntegerArgumentType.getInteger(c, "minutes"))))))
+            .then(Commands.literal("collisions")
+                .then(Commands.literal("on").executes(c -> op(c, g -> collisions(g, Collision.HOURS))))
+                .then(Commands.literal("off").executes(c -> op(c, g -> collisions(g, 0))))
+                .then(Commands.argument("hours", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0.1, 1000))
+                    .executes(c -> op(c, g -> collisions(g, com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "hours")))))
+                .then(Commands.literal("start").executes(c -> collide(c, null, null))
+                    .then(planet("planet").executes(c -> collide(c, StringArgumentType.getString(c, "planet"), null))
+                        .then(planet("other").executes(c -> collide(c, StringArgumentType.getString(c, "planet"), StringArgumentType.getString(c, "other")))))))
             .then(Commands.literal("offlineraids")
                 .then(Commands.literal("on").executes(c -> op(c, g -> offlineRaids(g, true))))
                 .then(Commands.literal("off").executes(c -> op(c, g -> offlineRaids(g, false)))))
@@ -314,6 +340,39 @@ public final class GalaxyCommands {
             .then(Commands.literal("nukes")
                 .then(Commands.literal("on").executes(c -> op(c, g -> nukes(g, true))))
                 .then(Commands.literal("off").executes(c -> op(c, g -> nukes(g, false))))));
+    }
+
+    private static String collisions(Galaxy g, double hours) {
+        return g.space.collision.every(hours);
+    }
+
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> planet(String argument) {
+        return Commands.argument(argument, StringArgumentType.string()).suggests((c, b) -> {
+            Galaxy g = Galaxy.named(StringArgumentType.getString(c, "name"));
+            return SharedSuggestionProvider.suggest(g == null ? List.<String>of() : g.planets().stream().filter(p -> !p.destroyed).map(p -> p.name.matches("[A-Za-z0-9_-]+") ? p.name : "\"" + p.name + "\"").toList(), b);
+        });
+    }
+
+    /** Sends these two planets at each other, or any two when they aren't named. */
+    private static int collide(CommandContext<CommandSourceStack> c, String one, String two) {
+        Galaxy g = named(c);
+        if (g == null) {
+            return 0;
+        }
+        Planet[] found = new Planet[2];
+        String no = null;
+        for (int i = 0; i < 2 && no == null; i++) {
+            String name = i == 0 ? one : two;
+            found[i] = name == null ? null : g.planets().stream().filter(p -> p.name.equalsIgnoreCase(name)).findFirst().orElse(null);
+            no = name != null && found[i] == null ? "There's no planet called " + name + " in " + g.name : null;
+        }
+        no = no != null ? no : one != null && found[0] == found[1] ? "Name two different planets" : g.space.collision.start(found[0], found[1]);
+        if (no != null) {
+            c.getSource().sendFailure(Component.literal(no));
+            return 0;
+        }
+        c.getSource().sendSuccess(() -> Component.literal(g.space.collision.about()).withStyle(ChatFormatting.GOLD), true);
+        return 1;
     }
 
     private static String offlineRaids(Galaxy g, boolean on) {
@@ -423,7 +482,7 @@ public final class GalaxyCommands {
         String text = g.name + ": " + g.civs().size() + " players, " + planets + " planets, " + g.invasions.size() + " attacks going on. New players are shielded for "
             + g.protection + " minutes of playing (protection <minutes>; for one player: shield <player> off|forever|<minutes>)." + more + always(g) + " Planets can " + (g.offlineRaids ? "also" : "not") + " be invaded while their owner is away (offlineraids on|off). Nuclear missiles are "
             + (g.nuclear.nukes ? "on: they and reactors that melt down leave craters and radiation" : "off, and reactors only stop when they overheat") + " (nukes on|off). "
-            + (g.aliens.on ? "Aliens live here, " + (g.aliens.raidsOn ? "and raid players who are at war with them (alienraids on|off)." : "but never raid anyone (alienraids on|off).") + " aliens off sends them away." : "The aliens are turned off (aliens on|off).");
+            + (g.aliens.on ? "Aliens live here, " + (g.aliens.raidsOn ? "and raid players who are at war with them (alienraids on|off)." : "but never raid anyone (alienraids on|off).") + " aliens off sends them away." : "The aliens are turned off (aliens on|off).") + " " + g.space.collision.about();
         c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GOLD), false);
         return 1;
     }

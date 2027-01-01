@@ -141,6 +141,7 @@ public final class TestClient {
     private static final int DISPLAY_MOVE = 11;
     private static final int DISPLAY_SCALE = 12;
     private static final int DISPLAY_TURN = 13;
+    private static final int DISPLAY_BILLBOARD = 15;
     private static final int DISPLAY_VIEW_RANGE = 17;
     private static final int DISPLAY_GLOW_COLOR = 22;
     private static final int DISPLAY_TEXT = 23;
@@ -165,6 +166,7 @@ public final class TestClient {
     private final Map<Integer, BlockPos> displayAt = new HashMap<>();
     private final Map<Integer, Integer> glowColors = new HashMap<>();
     private final Map<Integer, String> displayTexts = new HashMap<>();
+    private final Map<Integer, TextLook> textLooks = new HashMap<>();
     /** How fast each pearl in view flew when the server last said so: the client flies it on from there by itself. */
     private final Map<Integer, Vec3> pearls = new HashMap<>();
     private int pearlsSeen;
@@ -197,7 +199,6 @@ public final class TestClient {
     private volatile net.minecraft.world.item.trading.MerchantOffers offers;
     private final Map<Integer, ItemStack> menuItems = new java.util.concurrent.ConcurrentHashMap<>();
     private final List<Component> chat = new CopyOnWriteArrayList<>();
-    private final List<String> overlays = new CopyOnWriteArrayList<>();
     private volatile Dialog dialog;
     /** The name each player is listed under (above their head too). */
     private final Map<UUID, String> listed = new java.util.concurrent.ConcurrentHashMap<>();
@@ -209,6 +210,12 @@ public final class TestClient {
     private final List<Vec3> sounds = new CopyOnWriteArrayList<>();
     private final List<Vec3> particles = new CopyOnWriteArrayList<>();
     private final Set<BlockPos> opened = ConcurrentHashMap.newKeySet();
+    private volatile String dimension = "";
+    private int ownId = -1;
+    private final Map<Integer, List<Integer>> passengers = new HashMap<>();
+    private final List<String> overlays = new CopyOnWriteArrayList<>();
+    /** How many packets of each kind they were sent, and how many bytes the ones about entities have. */
+    public final Map<String, Integer> packets = new ConcurrentHashMap<>();
 
     public TestClient(MinecraftServer server, String name, boolean takesPack) {
         this.server = server;
@@ -552,11 +559,6 @@ public final class TestClient {
         return this.putBack == before;
     }
 
-    /** What they were told above their hotbar, the newest last. */
-    public List<String> overlays() {
-        return this.overlays;
-    }
-
     public Vec3 position() {
         return this.at.position();
     }
@@ -590,6 +592,49 @@ public final class TestClient {
     /** Left-click on an entity. */
     public void attack(int entity) {
         this.conn.send(new ServerboundAttackPacket(entity));
+    }
+
+    /** The world they're in, like "solsmod:sub_x_end". */
+    public String dimension() {
+        return this.dimension;
+    }
+
+    /** The entity they sit in or on, or -1. */
+    public synchronized int vehicle() {
+        return this.passengers.entrySet().stream().filter(e -> e.getValue().contains(this.ownId)).map(Map.Entry::getKey).findFirst().orElse(-1);
+    }
+
+    /** What rides on them, on their screen: a planet in the sky, for one. */
+    public synchronized List<Integer> ridingOnMe() {
+        return List.copyOf(this.passengers.getOrDefault(this.ownId, List.of()));
+    }
+
+    /** A block display by its number, or null. */
+    public synchronized BlockDisplay blockDisplay(int id) {
+        return this.blockDisplays.get(id);
+    }
+
+    /** What a text display says, or null. */
+    /** How a text hangs there: where it's moved to, which way it's turned, and whether it turns towards the camera by itself. */
+    public record TextLook(Vector3fc move, Quaternionfc turn, boolean billboard) {
+        private TextLook with(SynchedEntityData.DataValue<?> v) {
+            return v.id() == DISPLAY_MOVE ? new TextLook((Vector3fc)v.value(), this.turn, this.billboard)
+                : v.id() == DISPLAY_TURN ? new TextLook(this.move, (Quaternionfc)v.value(), this.billboard)
+                : v.id() == DISPLAY_BILLBOARD ? new TextLook(this.move, this.turn, (Byte)v.value() != 0) : this;
+        }
+    }
+
+    public synchronized TextLook textLook(int id) {
+        return this.textLooks.get(id);
+    }
+
+    public synchronized String displayText(int id) {
+        return this.displayTexts.get(id);
+    }
+
+    /** The short messages over the hotbar, oldest first. */
+    public List<String> overlays() {
+        return this.overlays;
     }
 
     /** The menu the server opened last, or 0 when it has been closed. */
@@ -750,11 +795,13 @@ public final class TestClient {
     }
 
     private synchronized void onGame(Packet<?> packet) {
+        this.packets.merge(packet.getClass().getSimpleName(), 1, Integer::sum);
         if (packet instanceof ClientboundLevelParticlesPacket l) {
             this.particles.add(new Vec3(l.getX(), l.getY(), l.getZ()));
         }
         if (packet instanceof ClientboundSetEntityDataPacket d && this.displayAt.containsKey(d.id())) {
             for (var v : d.packedItems()) {
+                this.textLooks.computeIfPresent(d.id(), (id, look) -> look.with(v));
                 if (v.id() == 0 && v.value() instanceof Byte b) {
                     this.flags.put(d.id(), b);
                 } else if (v.id() == DISPLAY_GLOW_COLOR && v.value() instanceof Integer color) {
@@ -778,12 +825,16 @@ public final class TestClient {
             case ClientboundGameEventPacket e when e.getEvent() == ClientboundGameEventPacket.CHANGE_GAME_MODE ->
                 this.creative = GameType.byId((int)e.getParam()) == GameType.CREATIVE;
             case ClientboundLoginPacket l -> {
+                this.ownId = l.playerId();
+                this.dimension = l.commonPlayerSpawnInfo().dimension().identifier().toString();
                 this.creative = l.commonPlayerSpawnInfo().gameType() == GameType.CREATIVE;
                 this.conn.send(new ServerboundPlayerLoadedPacket());
                 this.inGame = true;
             }
             case ClientboundRespawnPacket r -> {
                 this.creative = r.commonPlayerSpawnInfo().gameType() == GameType.CREATIVE;
+                this.dimension = r.commonPlayerSpawnInfo().dimension().identifier().toString();
+                this.passengers.clear();
                 // the real client makes a new player here: empty, with the first slot selected
                 Arrays.fill(this.hotbar, ItemStack.EMPTY);
                 this.slot = 0;
@@ -798,6 +849,7 @@ public final class TestClient {
                 this.displayAt.clear();
                 this.glowColors.clear();
                 this.displayTexts.clear();
+                this.textLooks.clear();
                 this.pearls.clear();
                 this.conn.send(new ServerboundPlayerLoadedPacket());
             }
@@ -809,6 +861,7 @@ public final class TestClient {
             case ClientboundSystemChatPacket m when !m.overlay() -> this.chat.add(m.content());
             case ClientboundSystemChatPacket m -> this.overlays.add(m.content().getString());
             case net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket m -> this.overlays.add(m.text().getString());
+            case net.minecraft.network.protocol.game.ClientboundSetPassengersPacket m -> this.passengers.put(m.getVehicle(), java.util.Arrays.stream(m.getPassengers()).boxed().toList());
             case ClientboundPlayerChatPacket m -> this.chat.add(m.unsignedContent() != null ? m.unsignedContent() : Component.literal(m.body().content()));
             case ClientboundCommandsPacket c -> this.commands = commandNames(c);
             case ClientboundDisguisedChatPacket m -> this.chat.add(m.message());
@@ -891,6 +944,8 @@ public final class TestClient {
                 } else if (type.equals("block_display")) {
                     this.blockDisplays.put(a.getId(), new BlockDisplay(new Vec3(a.getX(), a.getY(), a.getZ()),
                         Blocks.AIR.defaultBlockState(), new Vector3f(), new Vector3f(1.0F), 1.0F, new Quaternionf()));
+                } else if (type.equals("text_display")) {
+                    this.textLooks.put(a.getId(), new TextLook(new Vector3f(), new Quaternionf(), false));
                 } else if (type.equals("item_display")) {
                     this.itemDisplays.put(a.getId(), new ItemDisplay(new Vec3(a.getX(), a.getY(), a.getZ()), ItemStack.EMPTY, new Vector3f(1.0F), 1.0F, new Quaternionf()));
                 }
@@ -920,16 +975,20 @@ public final class TestClient {
                 }
             });
             case ClientboundCustomPayloadPacket p when p.payload() instanceof SpawnMap.Tile t -> this.mapTiles.put(SpawnMap.pack(t.x0(), t.z0()), t.colors());
+            case net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket s when this.blockDisplays.containsKey(s.id()) ->
+                this.blockDisplays.computeIfPresent(s.id(), (id, d) -> new BlockDisplay(s.values().position(), d.block, d.move, d.scale, d.viewRange, d.turn));
             case ClientboundRemoveEntitiesPacket r -> r.getEntityIds().forEach(id -> {
                 this.itemEntities.remove(id);
                 this.droppedItems.remove(id);
                 this.entities.remove(id);
+                this.passengers.remove(id);
                 this.flags.remove(id);
                 this.blockDisplays.remove(id);
                 this.itemDisplays.remove(id);
                 this.displayAt.remove(id);
                 this.glowColors.remove(id);
                 this.displayTexts.remove(id);
+                this.textLooks.remove(id);
                 this.pearls.remove(id);
             });
             default -> onCommon(packet);

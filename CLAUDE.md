@@ -148,6 +148,15 @@ Before you call anything done, go through who can meet it, and test the ones it 
   always on (`Galaxy.forever`: an op gave it to the player or their rank) is only taken down by an op: whatever ends or
   lowers `Civ.shield` must skip those. Whether a planet can be attacked is `shielded(planet)`, never `Civ.shield > 0`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
+- **Space in a galaxy** (`SolarSystem`, the galaxy's `_end` world): `Galaxy.of(level)` is only the planets' world, `SolarSystem.of(level)` only space,
+  `Galaxy.around(level)` either. `galaxy.players()` is everyone in both: for who's on a planet use `galaxy.on(player)` or `playersOn(planet)`, never a player's position alone. Where something is comes from the saved clock alone (`space.at(planet, clock)`: its `Orbit`, or `Collision` while two
+  planets are leaving theirs), never store it. A planet's `orbit` number is its own: two planets may never share one. The sun and the balls are only on each player's
+  screen (`SkyView`, looks in `BallLook`): what's further than they can see is drawn closer and smaller, riding on them.
+  A ship goes from one world to the other with `Rig.travel` only, on a new entity (`Rig.root` changes). `Galaxy.trips` knows how often each went, so any copy from before a crash is thrown
+  away; `Hangar` keeps ships nobody is in. Starting over takes their ships in space too (`Civ.lives`: one from an older life is thrown away when it loads there). Nothing may stay in space: whoever floats there is taken home after 15 seconds, except at an `Orbital` (someone's own station, real blocks at
+  y 200, over every orbit). The Explorer Rocket (`SpaceProgram`) flies in stages kept in `Rig.more`, and gets shorter (`Rig.lift`, `Rig.height`); only who has been in space (`Civ.program`) can build ships.
+  A `Collision` never touches ground that isn't `wild` (like the planet was made, far from houses, beds and rigs). Hurt someone before you move them to another world, not after: nothing hurts a player who's changing worlds.
+- **Someone leaves**: use `PlayerLeaves.EVENT`, never `ServerPlayConnectionEvents.DISCONNECT`: Fabric calls that on the network's thread when the player's game closes the connection.
 - **Galaxy's Nuclear Age** (`Nuclear`, `Missile`, `Reactor`, `Machines`, `Suit`, `Kit`): `galaxy.nuclear` holds and saves radiation, craters and missiles;
   whatever makes a planet new or takes it away calls `nuclear.forget`, and one that only gets another owner `nuclear.changedHands` (its craters are finished). A rig that's used up for good (launched, melted down) goes through `nuclear.spend`, or a
   crash brings it back. What a machine keeps is in `Rig.more` (saved, and packed up with it), and a rig's `age` runs twice as fast while a reactor runs
@@ -163,8 +172,6 @@ Before you call anything done, go through who can meet it, and test the ones it 
   Before a planet gets another owner or is reset, call `Aliens.changedHands`. What the traders sell can never be made into what one of them buys (a test looks at every recipe):
   keep that when you add a `Deal`. Tribute is made for time played, never taken from anyone. `Empires.bound` says who can't attack whom. Who may hurt a guard or soldier is
   `Fighter.with` and `foe`: nothing hurts them that they wouldn't shoot back at. What others are told about someone's doing names them with `Galaxy.actor` ("Someone" while vanished).
-- **Someone quits**: use `PlayerLeaves.EVENT`, never Fabric's `ServerPlayConnectionEvents.DISCONNECT`: that one runs on the network's thread when
-  the player closes their game, and changing the world there breaks its lists (crashes, chunks that stand still).
 - **Settings**: a new server setting needs the config field in all five places above, an
   `OS_SETTINGS` entry, a `current()` case, an `applyOsSetting` branch, and the `/help` text in `SolsMod`.
 - Restarts on the panel exit with code 1 (the panel restarts it); everything that matters must be saved

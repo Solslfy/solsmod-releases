@@ -433,7 +433,7 @@ final class Aliens {
         Mob[] here = this.villages.get(planet);
         Invasion attack = this.galaxy.invasionOf(planet);
         boolean seen = this.on && !planet.destroyed && !planet.resetting() && !planet.town.gone
-            && (attack != null || this.galaxy.nuclear.missileTo(planet) != null || this.galaxy.players().stream().anyMatch(p -> planet.contains(p.position()))); // (guards also defend it against someone who stays away, and shoot at a missile)
+            && (attack != null || this.galaxy.nuclear.missileTo(planet) != null || !this.galaxy.playersOn(planet).isEmpty()); // (guards also defend it against someone who stays away, and shoot at a missile)
         if (!seen) {
             // a moment longer, for someone who only steps out for a moment
             if (here != null && (planet.town.gone || planet.destroyed || !this.on || this.alone.merge(planet, 5, Integer::sum) > 100)) {
@@ -557,7 +557,7 @@ final class Aliens {
             return;
         }
         ServerPlayer near = null;
-        for (ServerPlayer p : this.galaxy.players()) {
+        for (ServerPlayer p : this.galaxy.level().players()) {
             if (!p.isSpectator() && !Vanish.is(p) && p.distanceToSqr(v) < 49 && (near == null || p.distanceToSqr(v) < near.distanceToSqr(v))) {
                 near = p;
             }
@@ -583,7 +583,7 @@ final class Aliens {
 
     /** Every second for everyone who plays. */
     private void tick(ServerPlayer p, Civ c) {
-        Planet here = this.galaxy.planetAt(p.position());
+        Planet here = this.galaxy.on(p);
         if (this.on && here != null && here.alien() && !Vanish.is(p)) {
             this.visit(p, c, here);
         }
@@ -641,7 +641,7 @@ final class Aliens {
     /** Can they raid this player right now? Never through a shield, only at home, and only one at a time. */
     boolean raid(ServerPlayer p, Civ c, People people) {
         Planet home = this.galaxy.home(c);
-        if (home == null || this.galaxy.planetAt(p.position()) != home || this.galaxy.shielded(home) || home.generator != null || home.resetting() || home.town != null && home.town.uprising > 0 || this.galaxy.invasionOf(home) != null
+        if (home == null || this.galaxy.on(p) != home || this.galaxy.shielded(home) || home.generator != null || home.resetting() || home.town != null && home.town.uprising > 0 || this.galaxy.invasionOf(home) != null
             || p.isCreative() || p.isSpectator() || !p.isAlive() || Vanish.is(p) || Rig.under(p) != null || Fighter.peaceful(this.galaxy.level())
             || this.raids.stream().anyMatch(r -> r.target.equals(c.id))
             || this.galaxy.planets().stream().noneMatch(x -> x.aliens == people && x.alien() && !c.id.equals(x.town.lord))) {
@@ -658,7 +658,7 @@ final class Aliens {
     private void tick(Raid r) {
         ServerPlayer p = this.galaxy.online(r.target);
         r.left--;
-        if (p == null || Vanish.is(p) || !p.isAlive() || p.isCreative() || this.galaxy.planetAt(p.position()) != r.planet || r.left <= 0 || !this.on || !this.raidsOn || this.galaxy.shielded(r.planet)) {
+        if (p == null || Vanish.is(p) || !p.isAlive() || p.isCreative() || this.galaxy.on(p) != r.planet || r.left <= 0 || !this.on || !this.raidsOn || this.galaxy.shielded(r.planet)) {
             this.end(r, "The " + r.people.title + " raiders are gone again");
             return;
         }
@@ -701,7 +701,7 @@ final class Aliens {
     /** Allies send some fighters to whoever is invaded while they're there, once each time. Whoever of them is still alive is there again after a restart. */
     private void help(Invasion attack) {
         ServerPlayer owner = attack.planet.owner == null || attack.crack || attack.helped && attack.helping == 0 || !this.on ? null : this.galaxy.online(attack.planet.owner);
-        if (owner == null || Vanish.is(owner) || this.galaxy.planetAt(owner.position()) != attack.planet || Fighter.peaceful(this.galaxy.level())) {
+        if (owner == null || Vanish.is(owner) || this.galaxy.on(owner) != attack.planet || Fighter.peaceful(this.galaxy.level())) {
             return;
         }
         if (attack.helped) {

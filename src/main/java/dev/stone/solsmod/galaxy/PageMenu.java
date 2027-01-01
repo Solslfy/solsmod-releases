@@ -100,7 +100,7 @@ abstract class PageMenu extends ChestMenu {
     @Override
     public void clicked(int slot, int button, ContainerInput input, Player who) {
         this.setCarried(ItemStack.EMPTY);
-        if (Galaxy.of(this.player.level()) != this.galaxy || this.galaxy.civ(this.player).startOver) {
+        if (Galaxy.around(this.player.level()) != this.galaxy || this.galaxy.civ(this.player).startOver) {
             this.player.closeContainer();
             return;
         }
