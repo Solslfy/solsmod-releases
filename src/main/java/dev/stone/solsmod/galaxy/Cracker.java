@@ -218,7 +218,6 @@ final class Cracker extends Vessel {
     private record Shuttle(Vec3 from, int left, int hurt) {
     }
 
-
     private static final Map<UUID, Cracker> SEATS = new HashMap<>();
 
     Cracker(Galaxy galaxy, int id, int slot, Vec3 pos, UUID owner) {
@@ -1629,7 +1628,8 @@ final class Cracker extends Vessel {
         }
         boolean fight = this.calm < 400;
         boolean charging = this.target >= 0 && !this.aimed;
-        List<ServerPlayer> see = !this.finished() ? List.of() : charging ? this.galaxy.players() : this.near(fight || this.meltdown > 0 || this.aimed ? 200 : 0);
+        List<ServerPlayer> see = !this.finished() ? List.of() : charging && this.charge < CHARGE - 1 ? this.galaxy.players()
+            : this.near(fight || this.meltdown > 0 || charging || this.aimed ? 200 : 0); // (charged, it can wait for someone for ever)
         if (see.isEmpty()) {
             this.hideBar();
             return;

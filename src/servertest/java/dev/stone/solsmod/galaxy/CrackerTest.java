@@ -908,7 +908,25 @@ public final class CrackerTest extends GalaxyPlay {
         this.refuses(c, ship, home, "didn't give you the weapon");
         this.t.onServer(() -> this.civ(b).shield = 100);
         this.refuses(a, ship, home, "is shielded");
-        this.t.onServer(() -> this.civ(b).shield = 0);
+        // one that's always on: nobody can aim at it, and one that's charging stops
+        this.t.onServer(() -> {
+            this.civ(b).shield = 0;
+            this.g.setForever(this.civ(b));
+        });
+        this.refuses(a, ship, home, "is always shielded");
+        this.t.onServer(() -> {
+            this.g.setShield(this.civ(b), 0);
+            this.civ(a).shield = 5000;
+            this.g.setForever(this.civ(a));
+            ship.aim(this.p(a), home);
+        });
+        check(this.t.fromServer(() -> this.civ(a).shield > 4000 && this.g.shielded(this.home(this.civ(a)))), "firing took down a shield that's always on");
+        this.t.onServer(() -> this.g.setForever(this.civ(b)));
+        this.t.waitFor("the shield to stop it", () -> ship.target < 0);
+        this.t.onServer(() -> {
+            this.g.setShield(this.civ(a), 0);
+            this.g.setShield(this.civ(b), 0);
+        });
         this.t.onServer(() -> ship.crew.put(b.uuid(), java.util.EnumSet.noneOf(Cracker.Role.class)));
         this.refuses(a, ship, home, "is in the crew");
         this.t.onServer(() -> ship.crew.clear());
@@ -1160,7 +1178,11 @@ public final class CrackerTest extends GalaxyPlay {
         Rig rig = this.fly(c, RigType.FIGHTER, this.t.fromServer(() -> ship.outside(6, -1.5, -60)));
         sleep(14000);
         check(this.t.fromServer(() -> rig.health) == RigType.FIGHTER.health && !c.wasTold("Stay away: in 10 seconds"), "it shoots at someone who's new here");
+        this.t.onServer(() -> this.g.setForever(this.civ(c)));
         this.t.onServer(() -> this.civ(c).shield = 0);
+        sleep(14000);
+        check(this.t.fromServer(() -> rig.health) == RigType.FIGHTER.health, "it shoots at someone whose shield is always on");
+        this.t.onServer(() -> this.g.setShield(this.civ(c), 0));
         this.t.command("solsmod-sub lock " + NAME + " pvp rank owner");
         try {
             sleep(14000);
