@@ -146,7 +146,7 @@ Before you call anything done, go through who can meet it, and test the ones it 
   someone home. Players are shown `Civ.name()` (the disguise, also offline); `Civ.realName` is only for ops. A shield is seen as particles (`ShieldDome`). Who may be on a
   planet is `mayVisit` (visitors, `moderates`: ops and ranks with `galaxy_mod`); who may build and hurt there is `welcome`. A shield that's
   always on (`Galaxy.forever`: an op gave it to the player or their rank) is only taken down by an op: whatever ends or
-  lowers `Civ.shield` must skip those. The game mode has its own license,
+  lowers `Civ.shield` must skip those. Whether a planet can be attacked is `shielded(planet)`, never `Civ.shield > 0`. The game mode has its own license,
   `LICENSE-GALAXY.md`, which is in every jar.
 - **Galaxy's Nuclear Age** (`Nuclear`, `Missile`, `Reactor`, `Machines`, `Suit`, `Kit`): `galaxy.nuclear` holds and saves radiation, craters and missiles;
   whatever makes a planet new or takes it away calls `nuclear.forget`, and one that only gets another owner `nuclear.changedHands` (its craters are finished). A rig that's used up for good (launched, melted down) goes through `nuclear.spend`, or a
@@ -212,7 +212,8 @@ before every PR (about 15 minutes), or only the ones with a word in their name (
 ./gradlew runServerTest --no-daemon -Ponly=drop > run/test.log 2>&1; echo $?; grep SOLSTEST run/test.log
 ```
 
-Only one server test runs at a time on a machine: a second one waits its turn.
+Only one server test runs at a time on a machine: a second one waits its turn. Others may be running theirs on the same VPS, so stop only your own:
+end the background command you started, or look at `readlink /proc/<pid>/cwd` first. Exit code 143 means someone stopped yours.
 
 Give it at least 30 minutes (the VPS can be busy), and run it in the background when that's longer than your shell
 allows. It exits with 0 only when every test passed. It stops itself when one test takes over 5 minutes.

@@ -2010,6 +2010,8 @@ public final class GalaxyTest {
                 this.g.invasions.remove(i);
             });
             this.always(pa);
+            this.t.onServer(() -> this.g.save(true)); // (the autosave)
+            check(this.savedRanks().size() == 1, "the rank isn't in the galaxy's file: " + this.savedRanks());
             this.t.command("solsmod-rank delete galvip");
             check(this.t.fromServer(() -> !this.g.shielded(pa) && this.g.shieldRanks.isEmpty()), "the shield outlived its rank");
             check(this.savedRanks().isEmpty(), "after a crash the deleted rank's shields are back: " + this.savedRanks());

@@ -641,7 +641,7 @@ final class Aliens {
     /** Can they raid this player right now? Never through a shield, only at home, and only one at a time. */
     boolean raid(ServerPlayer p, Civ c, People people) {
         Planet home = this.galaxy.home(c);
-        if (home == null || this.galaxy.planetAt(p.position()) != home || c.shield > 0 || home.generator != null || home.resetting() || home.town != null && home.town.uprising > 0 || this.galaxy.invasionOf(home) != null
+        if (home == null || this.galaxy.planetAt(p.position()) != home || this.galaxy.shielded(home) || home.generator != null || home.resetting() || home.town != null && home.town.uprising > 0 || this.galaxy.invasionOf(home) != null
             || p.isCreative() || p.isSpectator() || !p.isAlive() || Vanish.is(p) || Rig.under(p) != null || Fighter.peaceful(this.galaxy.level())
             || this.raids.stream().anyMatch(r -> r.target.equals(c.id))
             || this.galaxy.planets().stream().noneMatch(x -> x.aliens == people && x.alien() && !c.id.equals(x.town.lord))) {
