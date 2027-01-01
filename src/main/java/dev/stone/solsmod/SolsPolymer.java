@@ -162,6 +162,7 @@ public final class SolsPolymer {
         looks("1.92.0", "railgun", "quantum_drill", "battleship", "generator", "power_armor", "forge");
         looks("1.101.0", "uranium", "fuel_rod", "fusion_core", "extractor", "centrifuge", "reactor", "fusion", "missile", "hazmat", "bulwark", "vanguard", "module_visor", "module_servos",
             "module_jets", "module_medic");
+        looks("1.102.0", "citadel");
     }
 
     private static void looks(String since, String... names) {

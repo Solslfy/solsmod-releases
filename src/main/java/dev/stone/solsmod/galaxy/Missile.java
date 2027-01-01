@@ -124,6 +124,9 @@ final class Missile {
         g.level().playSound(null, pad.x, pad.y, pad.z, SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.BLOCKS, 4.0F, 0.5F);
         g.level().playSound(null, pad.x, pad.y, pad.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 2.0F, 0.6F);
         m.warn();
+        if (to.alien()) {
+            g.aliens.attackedBy(c, to, "You launched a nuclear missile at them");
+        }
         return true;
     }
 
@@ -147,9 +150,7 @@ final class Missile {
 
     /** The name they show now: a disguise put on or taken off halfway counts too. */
     private String attackerName() {
-        ServerPlayer by = this.galaxy.server.getPlayerList().getPlayer(this.attacker);
-        Civ c = this.galaxy.civ(this.attacker);
-        return by != null && Vanish.is(by) ? "Someone" : c == null ? this.savedName : c.name();
+        return this.galaxy.actor(this.attacker, this.savedName);
     }
 
     String target() {
@@ -194,8 +195,8 @@ final class Missile {
         }
         this.climbs();
         if (this.waits > 0) {
-            ServerPlayer owner = this.galaxy.online(to.owner);
-            boolean back = owner != null && !SubServers.waitsForLobby(owner) && owner.connection.hasClientLoaded();
+            ServerPlayer owner = to.owner == null ? null : this.galaxy.online(to.owner);
+            boolean back = to.owner == null || owner != null && !SubServers.waitsForLobby(owner) && owner.connection.hasClientLoaded(); // (aliens are always there)
             this.waits = back ? 0 : this.waits - 1;
             if (this.waits > 0) {
                 return;
@@ -328,7 +329,9 @@ final class Missile {
     // ------------------------------------------------------------------ how it ends
 
     private void impact(Planet to) {
-        String no = !this.galaxy.nuclear.nukes ? "An op turned nuclear missiles off" : to.owner == null ? "Nobody lives on " + to.name + " any more"
+        Civ from = this.galaxy.civ(this.attacker);
+        String no = !this.galaxy.nuclear.nukes ? "An op turned nuclear missiles off" : to.owner == null && !(to.alien() && this.galaxy.aliens.on) ? "Nobody lives on " + to.name + " any more"
+            : from != null && this.galaxy.empires.bound(from, to) != null ? "There's peace with " + to.name + " now"
             : this.galaxy.shielded(to) ? to.name + " is shielded" : to.generator != null ? "The Shield Generator on " + to.name + " held" : null;
         if (no != null) {
             Vec3 high = this.at.add(0, 20, 0);

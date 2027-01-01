@@ -50,7 +50,7 @@ final class Invasion {
     static final int TAKE = 20 * 60 * 4;
     static final int CRACK = 20 * 90;
     /** Ticks without any attacker on the planet before the invasion fails. */
-    private static final int GIVE_UP = 20 * 60;
+    static final int GIVE_UP = 20 * 60;
     /** After a restart everyone gets this long to come back. */
     private static final int COME_BACK = 20 * 60 * 5;
     /** What's at least left of a Planet Cracker's countdown when it goes on after a restart. */
@@ -70,13 +70,20 @@ final class Invasion {
     private final Vec3 at;
     int progress;
     private int wave;
-    private int absent;
+    int absent;
     /** Ticks a Planet Cracker's countdown still waits for the planet's owner after a restart. */
     private int waits;
     private float health;
     private boolean over;
     /** Everyone who fought the invaders, next to the planet's owner. Troops leave other people alone. */
     private final Set<UUID> defenders = new HashSet<>();
+    /** Friends among the aliens came to help its owner already (`Aliens.help`). */
+    boolean helped;
+    /** Who came, and how many of them are still alive: they come back after a restart. */
+    People helpers;
+    int helping;
+    /** Aliens who are losing offered to serve the attacker's empire. */
+    private boolean offered;
     private Rig rig;
     private int age;
     private ServerBossEvent bar;
@@ -115,11 +122,18 @@ final class Invasion {
         if (planet == null) {
             return "Use it on someone else's planet";
         }
-        if (planet.owner == null) {
+        if (planet.owner == null && !planet.alien()) {
             return "Nobody lives on " + planet.name + " any more";
         }
-        if (planet.owner.equals(p.getUUID())) {
+        if (planet.alien() && !g.aliens.on) {
+            return "The " + planet.aliens.title + " are away: an op turned the aliens off here";
+        }
+        if (p.getUUID().equals(planet.owner)) {
             return planet.name + " is already yours";
+        }
+        String bound = g.empires.bound(g.civ(p), planet);
+        if (bound != null) {
+            return bound;
         }
         if (g.shielded(planet)) {
             return g.shieldedText(planet);
@@ -130,7 +144,7 @@ final class Invasion {
         if (planet.generator != null) {
             return "A Shield Generator protects " + planet.name + ": shoot it down first";
         }
-        if (!g.offlineRaids && (g.online(planet.owner) == null || Vanish.is(g.online(planet.owner)))) {
+        if (!g.offlineRaids && planet.owner != null && (g.online(planet.owner) == null || Vanish.is(g.online(planet.owner)))) {
             return g.ownerName(planet) + " isn't here: you can only attack while they are";
         }
         return null;
@@ -138,8 +152,7 @@ final class Invasion {
 
     /** The name they show now: a disguise put on or taken off halfway counts too. */
     private String attackerName() {
-        Civ c = this.galaxy.civ(this.attacker);
-        return c == null ? this.savedName : c.name();
+        return this.galaxy.actor(this.attacker, this.savedName);
     }
 
     static void start(Galaxy g, ServerPlayer p, Planet planet, boolean crack, Vec3 at) {
@@ -156,7 +169,13 @@ final class Invasion {
         String who = i.attackerName();
         g.announce(crack ? who + " is about to destroy " + planet.name + " with a Planet Cracker! 90 seconds to shoot it down."
             : who + "'s fleet is invading " + planet.name + "!", ChatFormatting.RED);
-        ServerPlayer owner = g.server.getPlayerList().getPlayer(planet.owner);
+        if (planet.alien()) {
+            g.aliens.attackedBy(c, planet, crack ? "You're cracking their planet" : "You're invading them");
+            Galaxy.say(p, crack ? "Stay near it: the " + planet.aliens.title + "' guards shoot at your Planet Cracker, and its countdown only goes on while you're close (it's gone when nobody is for a minute)"
+                : "Beat the " + planet.aliens.title + "' guards: they shoot at your beacon, and time stands still while they're next to it", ChatFormatting.YELLOW);
+        }
+        g.empires.threatened(i);
+        ServerPlayer owner = planet.owner == null ? null : g.server.getPlayerList().getPlayer(planet.owner);
         if (owner != null) {
             Galaxy.title(owner, crack ? "PLANET CRACKER" : "INVASION", crack ? "Shoot it down over " + planet.name + " or it's gone" : who + " is taking " + planet.name + ". Destroy the beacon!", ChatFormatting.RED);
             if (g.online(owner.getUUID()) == null) {
@@ -193,6 +212,11 @@ final class Invasion {
         t.putInt("progress", this.progress);
         t.putInt("wave", this.wave);
         t.putFloat("health", this.rig != null ? this.rig.health : this.health);
+        t.putBoolean("helped", this.helped);
+        if (this.helpers != null) {
+            t.putString("helpers", this.helpers.name());
+            t.putInt("helping", this.helping);
+        }
         t.putString("defenders", String.join(",", this.defenders.stream().map(UUID::toString).toList()));
         return t;
     }
@@ -208,6 +232,9 @@ final class Invasion {
         i.progress = t.getIntOr("progress", 0);
         i.wave = t.getIntOr("wave", 0);
         i.health = t.getFloatOr("health", i.health);
+        i.helped = t.getBooleanOr("helped", false);
+        i.helpers = People.byName(t.getStringOr("helpers", ""));
+        i.helping = i.helpers == null ? 0 : Math.clamp(t.getIntOr("helping", 0), 0, Aliens.HELPERS);
         i.absent = GIVE_UP - COME_BACK;
         i.waits = i.crack ? COME_BACK : 0;
         for (String s : t.getStringOr("defenders", "").split(",")) {
@@ -271,6 +298,16 @@ final class Invasion {
             }
             level.sendParticles(ParticleTypes.LAVA, true, true, this.at.x, top, this.at.z, 6, 1.5, 0.3, 1.5, 0);
         }
+        if (this.planet.alien()) {
+            this.waits = 0; // its guards are always there
+            if (!loaded) { // nobody's near enough for them to do anything about it
+                if (++this.absent >= GIVE_UP) {
+                    this.fail("Nobody stayed near the Planet Cracker over " + this.planet.name + ": it's gone");
+                }
+                return;
+            }
+            this.absent = 0;
+        }
         if (this.waits > 0) {
             ServerPlayer owner = this.galaxy.online(this.planet.owner);
             // logging in goes through the galaxy on the way to the lobby: that's not being back yet
@@ -301,7 +338,8 @@ final class Invasion {
         List<Skeleton> troops = this.troops();
         if (attackerHere || !troops.isEmpty()) {
             this.absent = Math.min(this.absent, 0);
-            boolean contested = there.stream().anyMatch(p -> this.defends(p) && p.isAlive() && p.position().distanceTo(this.at) < 9);
+            boolean contested = there.stream().anyMatch(p -> this.defends(p) && p.isAlive() && p.position().distanceTo(this.at) < 9)
+                || Fighter.on(this.planet).stream().anyMatch(f -> f.fights(this.attacker) && f.mob.position().distanceTo(this.at) < 9);
             if (!contested && loaded) {
                 this.progress++;
             }
@@ -331,6 +369,10 @@ final class Invasion {
                 level.playSound(null, this.at.x, this.at.y + 20, this.at.z, SoundEvents.BEACON_AMBIENT, SoundSource.HOSTILE, 6.0F, 0.5F);
             }
         }
+        if (!this.offered && this.planet.alien() && this.losing()) {
+            this.offered = true;
+            this.galaxy.empires.offer(this);
+        }
         if (this.progress >= TAKE) {
             this.end();
             this.galaxy.conquered(this.planet, this.attacker, this.attackerName());
@@ -342,7 +384,31 @@ final class Invasion {
     }
 
     private boolean defends(ServerPlayer p) {
-        return !p.getUUID().equals(this.attacker) && !p.isCreative() && !p.isSpectator() && (p.getUUID().equals(this.planet.owner) || this.defenders.contains(p.getUUID()));
+        return !p.isCreative() && !p.isSpectator() && this.defends(p.getUUID());
+    }
+
+    boolean defends(UUID who) {
+        return !who.equals(this.attacker) && (who.equals(this.planet.owner) || this.defenders.contains(who));
+    }
+
+    Set<UUID> defenders() {
+        return Set.copyOf(this.defenders);
+    }
+
+    /** Where its beacon stands, or its Planet Cracker hangs. */
+    Vec3 where() {
+        return this.at;
+    }
+
+    /** Aliens give in once their guards are beaten and half the time is over. */
+    boolean losing() {
+        return !this.crack && this.progress >= TAKE / 2 && this.galaxy.aliens.guards(this.planet) == 0;
+    }
+
+    /** It ends without a winner: the two agreed. */
+    void settle(String why) {
+        this.end();
+        this.galaxy.announce(why + ": " + this.attackerName() + "'s attack is over", ChatFormatting.GREEN);
     }
 
     /** Someone shot the invaders: from now on the troops shoot back. */
@@ -354,6 +420,9 @@ final class Invasion {
 
     void beaconDestroyed() {
         this.rig = null;
+        if (this.planet.alien()) {
+            this.galaxy.aliens.saved(this);
+        }
         this.fail(this.crack ? "The Planet Cracker over " + this.planet.name + " was shot down. It's safe!" : "The invasion beacon on " + this.planet.name + " was destroyed");
     }
 
@@ -368,6 +437,7 @@ final class Invasion {
     private void end() {
         this.over = true;
         this.galaxy.invasions.remove(this);
+        this.galaxy.aliens.attackOver(this);
         this.troops().forEach(t -> {
             this.level().sendParticles(ParticleTypes.CLOUD, t.getX(), t.getY(1), t.getZ(), 10, 0.3, 0.6, 0.3, 0.02);
             t.discard();
@@ -570,15 +640,25 @@ final class Invasion {
             return false;
         }
         Rig rig = Rig.of(target);
-        if (isTrooper(target) || rig != null && rig.invasion != null) {
+        if (isTrooper(target) || rig != null && rig.invasion != null || Aliens.folk(target) != null) {
             return true;
         }
         Galaxy g = Galaxy.of(shooter.level());
+        Fighter f = Fighter.of(target);
+        if (g != null && f != null) {
+            UUID by = sentBy(g, shooter);
+            return by == null || !f.fights(by);
+        }
         Entity who = rig != null ? rig.pilot() : target;
         return g != null && who != null && g.invasions.stream().anyMatch(i -> shooter.entityTags().contains(TROOPER_OF + i.planet.id) && who.getUUID().equals(i.attacker));
     }
 
-    private List<Skeleton> troops() {
+    /** Whose trooper this is, or null when its invasion is over. */
+    static UUID sentBy(Galaxy g, Entity trooper) {
+        return g.invasions.stream().filter(i -> trooper.entityTags().contains(TROOPER_OF + i.planet.id)).map(i -> i.attacker).findFirst().orElse(null);
+    }
+
+    List<Skeleton> troops() {
         return TROOPS.stream().filter(t -> t.isAlive() && !t.isRemoved() && t.entityTags().contains(TROOPER_OF + this.planet.id) && t.level() == this.level()).toList();
     }
 
@@ -643,8 +723,15 @@ final class Invasion {
 
     /** What the soldier does now: shoot a defender it sees, go after one it doesn't, or guard the beacon. */
     private void command(ServerLevel level, Mob t, List<ServerPlayer> there) {
-        ServerPlayer target = null;
+        LivingEntity target = null;
         double best = Double.MAX_VALUE;
+        for (Fighter f : Fighter.on(this.planet)) {
+            double d = f.mob.distanceToSqr(t) * (t.hasLineOfSight(f.mob) ? 1 : 6);
+            if (d < best && d < 48 * 48 * 6 && f.mob.isAlive() && f.fights(this.attacker)) {
+                best = d;
+                target = f.mob;
+            }
+        }
         for (ServerPlayer p : there) {
             double d = p.distanceToSqr(t) * (t.hasLineOfSight(p) ? 1 : 6);
             if (this.defends(p) && p.isAlive() && d < best) {
