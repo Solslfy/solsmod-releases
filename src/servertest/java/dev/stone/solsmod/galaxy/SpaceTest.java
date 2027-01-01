@@ -147,13 +147,22 @@ public final class SpaceTest {
     private void flyTo(Rig ship, TestClient pilot, java.util.function.Supplier<Vec3> to, java.util.function.BooleanSupplier done) {
         long until = System.currentTimeMillis() + 90000;
         while (!this.t.fromServer(done::getAsBoolean)) {
-            check(System.currentTimeMillis() < until, pilot.name + " didn't get there in a minute and a half: " + this.t.fromServer(() -> ship.position() + " in " + ship.level().dimension().identifier() + ", the goal is at " + to.get()));
+            check(System.currentTimeMillis() < until, pilot.name + " didn't get there in a minute and a half: " + this.t.fromServer(() -> ship.position() + " in " + ship.level().dimension().identifier() + ", the goal is at " + to.get() + ", " + this.state(ship, pilot)));
             Vec3 way = this.t.fromServer(() -> to.get().subtract(this.p(pilot).getEyePosition()));
             pilot.look((float) Math.toDegrees(Math.atan2(-way.x, way.z)), (float) Math.toDegrees(-Math.atan2(way.y, way.horizontalDistance())));
             pilot.keys(FORWARD);
             sleep(100);
         }
         pilot.keys(Input.EMPTY);
+    }
+
+    /** What can hold a ship where it is, for what a failed test says. */
+    private String state(Rig ship, TestClient pilot) {
+        ServerPlayer p = this.p(pilot);
+        return "pilot " + ship.pilot() + ", keys " + p.getLastClientInput() + ", looks " + p.getLookAngle() + ", held " + ship.holds() + ", fuel " + ship.fuel + ", speed " + ship.velocity
+            + ", its chunk " + (ship.level().isPositionEntityTicking(ship.root.blockPosition()) ? "runs" : "stands still") + (Rig.all().contains(ship) ? "" : ", forgotten") + (ship.root.isRemoved() ? ", gone" : "")
+            + (Rig.under(p) == ship ? "" : ", they sit in " + Rig.under(p)) + this.g.planets().stream().filter(x -> this.g.space.at(x).distanceTo(ship.middle()) < 90)
+                .map(x -> ", near " + x.name + " at " + this.g.space.at(x) + " (" + this.g.space.refuse(ship, x) + ")").collect(java.util.stream.Collectors.joining());
     }
 
     /**
@@ -183,7 +192,10 @@ public final class SpaceTest {
         int names = 0;
         for (Planet planet : this.t.fromServer(() -> List.copyOf(this.g.planets()))) {
             for (String key : List.of(planet.id + "", planet.id + "s")) {
-                int id = this.t.fromServer(() -> this.g.space.view(this.p(c)).real(key) ? -1 : this.g.space.view(this.p(c)).label(key));
+                int id = this.t.fromServer(() -> { // (-1: it's drawn under the other key, or has no name)
+                    SkyView view = this.g.space.view(this.p(c));
+                    return view.label(key) < 0 || view.real(key) ? -1 : view.label(key);
+                });
                 TestClient.TextLook look = id < 0 ? null : c.textLook(id);
                 if (look == null) {
                     continue;
@@ -711,8 +723,11 @@ public final class SpaceTest {
             check(this.g.space.orbit(order.get(i - 1)).ring() <= this.g.space.orbit(order.get(i)).ring(), "the map isn't in order of the orbits");
         }
         this.a.clickMenu(GalaxyMenu.ORDER);
+        // (their own planet can be the first one in both orders: wait for the button to say so)
+        this.t.waitFor("the other order", () -> this.p(this.a).containerMenu.getSlot(GalaxyMenu.ORDER).getItem().getHoverName().getString().equals("The closest first"));
         this.t.waitFor("the closest first", () -> ((GalaxyMenu) this.p(this.a).containerMenu).slotOf(this.home(this.a)) == 0);
-        this.a.clickMenu(((GalaxyMenu) this.p(this.a).containerMenu).slotOf(this.home(this.b)));
+        int slot = this.t.fromServer(() -> ((GalaxyMenu) this.p(this.a).containerMenu).slotOf(this.g.home(this.civ(this.b))));
+        this.a.clickMenu(slot);
         this.t.waitFor("a course", () -> this.civ(this.a).course == this.home(this.b).id);
         this.t.onServer(() -> this.p(this.a).closeContainer());
     }
