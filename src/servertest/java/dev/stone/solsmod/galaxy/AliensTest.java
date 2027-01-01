@@ -464,15 +464,17 @@ public final class AliensTest extends AlienWorld {
         Planet home = this.t.fromServer(() -> this.home(this.a));
         this.tough(this.a);
         Civ c = this.t.fromServer(() -> this.civ(this.a));
-        // never through a shield, never while an op doesn't want it
-        for (boolean shield : new boolean[] {true, false}) {
+        // never through a shield (also one that's always on), never while an op doesn't want it
+        for (String why : List.of("a shielded planet", "a planet whose shield is always on", "although an op turned it off")) {
             this.t.onServer(() -> {
-                c.shield = shield ? 12000 : 0;
-                this.g.aliens.raidsOn = shield;
+                c.shield = why.equals("a shielded planet") ? 12000 : 0;
+                c.forever = why.endsWith("always on");
+                this.g.aliens.raidsOn = !why.endsWith("off");
                 this.g.aliens.standing(c, people).raid = 20;
             });
             sleep(2500);
-            check(this.t.fromServer(() -> this.g.aliens.raids.isEmpty()), "they raid " + (shield ? "a shielded planet" : "although an op turned it off"));
+            check(this.t.fromServer(() -> this.g.aliens.raids.isEmpty()), "they raid " + why);
+            check(!this.a.wasTold("raiders are coming down"), "a raid is announced on " + why);
         }
         this.t.onServer(() -> this.g.aliens.raidsOn = true);
         this.t.waitFor("a raid", () -> this.fighters(home, Fighter.Kind.RAIDER).size() == Aliens.RAIDERS);

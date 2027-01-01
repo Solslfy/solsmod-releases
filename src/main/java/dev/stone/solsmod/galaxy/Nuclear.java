@@ -455,6 +455,9 @@ final class Nuclear {
                     continue;
                 }
                 double d = Math.sqrt(rig.bounds(rig.position()).distanceToSqr(at));
+                if (d < reach && rig.unbreakable(who)) {
+                    continue; // also right next to it
+                }
                 if (d < crater * 0.9 && rig.invasion == null) {
                     rig.blowUp();
                 } else if (d < reach) {

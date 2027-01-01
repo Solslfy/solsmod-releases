@@ -108,7 +108,7 @@ final class Missile {
             return false;
         }
         Civ c = g.civ(p);
-        if (c.shield > 0) {
+        if (c.shield > 0 && !g.forever(c)) {
             c.shield = 0;
             Galaxy.say(p, "Your own planet's shield is down: whoever attacks can be attacked", ChatFormatting.YELLOW);
         }

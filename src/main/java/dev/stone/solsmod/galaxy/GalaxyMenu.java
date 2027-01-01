@@ -118,7 +118,7 @@ final class GalaxyMenu extends ChestMenu {
             about.add(Gear.line("Home: " + home.name + " (" + home.type.title + ")", ChatFormatting.GRAY));
         }
         about.add(Gear.line("Planets: " + this.galaxy.ownedBy(c.id).size(), ChatFormatting.GRAY));
-        about.add(Gear.line(c.shield > 0 ? "Shield: " + Galaxy.minutes(c.shield) + " of playing left" : "No shield: you can be invaded", c.shield > 0 ? ChatFormatting.AQUA : ChatFormatting.RED));
+        about.add(Gear.line(this.galaxy.forever(c) ? "Shield: always on" : c.shield > 0 ? "Shield: " + Galaxy.minutes(c.shield) + " of playing left" : "No shield: you can be invaded", c.shield > 0 || this.galaxy.forever(c) ? ChatFormatting.AQUA : ChatFormatting.RED));
         about.add(Component.empty());
         about.add(Gear.line("Lose your last planet and you start over.", ChatFormatting.DARK_GRAY));
         about.add(Gear.line("Conquer others and you live on there.", ChatFormatting.DARK_GRAY));
@@ -140,9 +140,9 @@ final class GalaxyMenu extends ChestMenu {
                 : c.lord != null ? Gear.line("You're a vassal of " + (this.galaxy.empires.of(c.lord) == null ? "an empire" : this.galaxy.empires.of(c.lord).name), ChatFormatting.GREEN)
                 : Gear.line("Soldiers, vassals and tribute, from the " + Age.EMPIRE.title + " on.", ChatFormatting.GRAY),
             Gear.line("Click to open", ChatFormatting.YELLOW)), false));
-        if (Galaxy.op(this.player)) {
+        if (Galaxy.moderates(this.player)) {
             this.box.setItem(MOD, named(new ItemStack(Items.ENDER_EYE), "Moderator", ChatFormatting.LIGHT_PURPLE, List.of(
-                Gear.line("Go to any planet. Shields and turrets let ops through.", ChatFormatting.GRAY), Gear.line("Click to open (only ops see this)", ChatFormatting.YELLOW)), false));
+                Gear.line("Go to any planet. Shields and turrets let you through.", ChatFormatting.GRAY), Gear.line("Click to open (only moderators see this)", ChatFormatting.YELLOW)), false));
         }
         for (Age a : Age.values()) {
             boolean have = a.ordinal() <= c.age.ordinal();
@@ -272,9 +272,9 @@ final class GalaxyMenu extends ChestMenu {
             return (shielded ? "Shielded, but you" : "You") + " can visit and build here";
         }
         if (!this.galaxy.mayVisit(p, this.player)) {
-            return shielded ? "Shielded: you can't land yet" : null;
+            return shielded ? this.galaxy.forever(owner) && owner.home == p.id ? "Always shielded: you can't land" : "Shielded: you can't land yet" : null;
         }
-        return owner.open ? shielded ? "Shielded, but open: you can visit" : "Open: you can visit" : shielded ? "Shielded, but ops can land" : null;
+        return owner.open ? shielded ? "Shielded, but open: you can visit" : "Open: you can visit" : shielded ? "Shielded, but moderators can land" : null;
     }
 
     private void buttons(int pages) {
@@ -379,7 +379,7 @@ final class GalaxyMenu extends ChestMenu {
                 return;
             }
             if (this.show == Page.MAIN) {
-                Page to = slot == MAP ? Page.MAP : slot == VISITORS ? Page.VISITORS : slot == MOD && Galaxy.op(this.player) ? Page.MOD : null;
+                Page to = slot == MAP ? Page.MAP : slot == VISITORS ? Page.VISITORS : slot == MOD && Galaxy.moderates(this.player) ? Page.MOD : null;
                 if (to != null) {
                     open(this.player, this.galaxy, to);
                     return;

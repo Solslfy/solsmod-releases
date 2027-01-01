@@ -85,7 +85,7 @@ public final class Moderation {
     }
 
     /** By their own rank only counts for whoever really typed it: not a sign they clicked, or an /execute as them. */
-    static boolean may(CommandSourceStack s, Ranks.Perm perm) {
+    public static boolean may(CommandSourceStack s, Ranks.Perm perm) {
         if (op(s, perm)) {
             return true;
         }

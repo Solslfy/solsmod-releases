@@ -136,7 +136,7 @@ final class Invasion {
             return bound;
         }
         if (g.shielded(planet)) {
-            return planet.name + " is shielded: " + g.ownerName(planet) + " is new here";
+            return g.shieldedText(planet);
         }
         if (g.invasionOf(planet) != null) {
             return planet.name + " is already under attack";
@@ -157,7 +157,7 @@ final class Invasion {
 
     static void start(Galaxy g, ServerPlayer p, Planet planet, boolean crack, Vec3 at) {
         Civ c = g.civ(p);
-        if (c.shield > 0) {
+        if (c.shield > 0 && !g.forever(c)) {
             c.shield = 0;
             Galaxy.say(p, "Your own planet's shield is down: whoever attacks can be attacked", ChatFormatting.YELLOW);
         }

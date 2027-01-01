@@ -494,7 +494,11 @@ public final class NuclearTest {
         this.hears(this.a, said, "burnt out its Fuel Rod");
         check(this.t.fromServer(() -> !reactor.root.isRemoved() && this.g.nuclear.zones.isEmpty()), "it melted down although an op turned that off");
         this.t.command("solsmod-sub galaxy " + NAME + " nukes on");
-        // and the real thing
+        // and the real thing, next to a Shield Generator that nobody can break
+        Rig generator = this.t.fromServer(() -> {
+            this.civ(this.a).forever = true;
+            return Rig.place(this.g.level(), RigType.GENERATOR, Vec3.atBottomCenterOf(at.offset(3, 0, 4)), 0, this.a.uuid(), null);
+        });
         this.t.onServer(() -> {
             SubServers.teleportTo(this.p(this.b), this.g.level(), this.g.standOn(this.home(this.b)), 0, 0);
             this.p(this.a).setGameMode(GameType.CREATIVE);
@@ -510,6 +514,9 @@ public final class NuclearTest {
             check(this.g.level().getBlockState(at.offset(3, -3, 0)).isAir() && this.g.level().getBlockState(at.offset(5, 0, 0)).isAir(), "there's no crater");
             check(!this.g.level().getBlockState(at.offset(3, -9, 0)).isAir() && this.g.nuclear.zones.size() == 1, "the crater is too deep, or there's no radiation");
             check(this.g.nuclear.spent(reactor.ship()), "after a crash the reactor would be back");
+            check(!generator.root.isRemoved() && planet.generator != null && generator.health == RigType.GENERATOR.health, "a meltdown broke the Shield Generator of someone whose shield is always on");
+            this.civ(this.a).forever = false;
+            generator.remove();
         });
         this.t.onServer(() -> this.p(this.a).setGameMode(GameType.SURVIVAL));
     }
@@ -745,7 +752,17 @@ public final class NuclearTest {
                 Rig.place(this.g.level(), RigType.TURRET, new Vec3(x + 0.5, y, z + 0.5), 0, this.b.uuid(), null);
             }
         });
+        // (launching one doesn't take down a shield that's always on)
+        this.t.onServer(() -> {
+            this.civ(this.a).forever = true;
+            this.civ(this.a).shield = 1200;
+        });
         this.launch(at);
+        this.t.onServer(() -> {
+            check(this.civ(this.a).shield == 1200 && this.g.shielded(this.home(this.a)), "a launch took down a shield that's always on");
+            this.civ(this.a).forever = false;
+            this.civ(this.a).shield = 0;
+        });
         this.hears(this.b, 0, "was shot down over " + pb.name);
         check(this.t.fromServer(() -> this.g.nuclear.missiles.isEmpty() && this.g.nuclear.zones.isEmpty() && this.rig(RigType.WARHEAD) == null), "a missile that was shot down still did something");
         this.t.onServer(() -> Rig.all().stream().filter(r -> r.type == RigType.TURRET && r.root.level() == this.g.level()).forEach(Rig::remove));
