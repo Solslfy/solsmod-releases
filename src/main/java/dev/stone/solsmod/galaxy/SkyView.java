@@ -326,7 +326,7 @@ final class SkyView {
      */
     private static List<DataValue<?>> label(Thing t, Vec3 middle, double scale, boolean real) {
         double distance = t.way.length() * scale;
-        float size = (float) Math.max(1.0, distance * 0.045);
+        float size = (float) Math.max(2.0, distance * 0.13);
         Vector3f at = new Vector3f((float) middle.x, (float) (middle.y + t.radius * scale * 1.35 + size * 0.1), (float) middle.z);
         Vector3f back = new Vector3f(at).add(0, (float) SEAT, 0).negate().normalize(); // from the name to their eyes
         Quaternionf turn = real ? new Quaternionf() : new Quaternionf().rotationY((float) Math.atan2(back.x, back.z)).rotateX((float) -Math.asin(back.y));
