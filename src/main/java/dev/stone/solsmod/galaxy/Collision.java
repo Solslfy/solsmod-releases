@@ -263,7 +263,7 @@ final class Collision {
     private String cant(Planet p) {
         ServerPlayer owner = this.galaxy.online(p.owner);
         return p.destroyed ? "Only rubble is left of " + p.name : this.galaxy.closed(p) || p.growing() ? p.name + " is still being made"
-            : this.galaxy.shielded(p) ? p.name + " is shielded: " + this.galaxy.ownerName(p) + " is new here"
+            : this.galaxy.shielded(p) ? this.galaxy.shieldedText(p)
             : this.galaxy.invasionOf(p) != null ? p.name + " is under attack right now"
             : p.owner != null && !this.galaxy.offlineRaids && (owner == null || Vanish.is(owner)) ? this.galaxy.ownerName(p) + " isn't here, and planets are left alone while their owner is away" : null;
     }

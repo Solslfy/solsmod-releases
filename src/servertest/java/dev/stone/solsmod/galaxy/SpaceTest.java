@@ -275,6 +275,20 @@ public final class SpaceTest {
         sleep(500);
         check(this.t.fromServer(() -> ship.level() == this.g.space.level() && Rig.under(this.p(this.a)) == ship), "got through the shield");
         check(this.t.fromServer(() -> ship.middle().distanceTo(this.g.space.at(other)) > this.g.space.radius(other)), "inside the planet");
+        // one that's always on keeps them out too, and says so
+        this.t.onServer(() -> {
+            this.civ(this.b).shield = 0;
+            this.civ(this.b).forever = true;
+        });
+        try {
+            this.flyTo(ship, this.a, () -> this.g.space.at(other), () -> this.a.overlays().stream().anyMatch(s -> s.contains("is always shielded")));
+            check(this.t.fromServer(() -> ship.level() == this.g.space.level()), "got through a shield that's always on");
+        } finally {
+            this.t.onServer(() -> {
+                this.civ(this.b).forever = false;
+                this.civ(this.b).shield = 72000;
+            });
+        }
         // a friend may land
         this.t.onServer(() -> this.civ(this.b).friends.add(this.a.uuid()));
         try {

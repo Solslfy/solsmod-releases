@@ -608,6 +608,9 @@ final class Rig {
         if (by != null && (this.invasion != null && by.getUUID().equals(this.invasion.attacker) || this.missile != null && by.getUUID().equals(this.missile.attacker))) {
             return;
         }
+        if (this.unbreakable(by)) {
+            return;
+        }
         if (by instanceof ServerPlayer p && this.invasion == null && this.missile == null && !p.getUUID().equals(this.owner())) {
             if (!SubServers.pvpAllowed(p, this.root.level(), BlockPos.containing(this.position()))) {
                 return;
@@ -631,6 +634,23 @@ final class Rig {
         if (this.health <= 0) {
             this.blowUp();
         }
+    }
+
+    /** Is it the Shield Generator of someone whose shield is always on? Whatever destroys a rig without {@link #hurt} asks this first: only whoever may build there can still break it. */
+    boolean unbreakable(Entity by) {
+        if (this.type != RigType.GENERATOR) {
+            return false;
+        }
+        Galaxy g = Galaxy.of(this.root.level());
+        Planet planet = g == null ? null : g.planetAt(this.position());
+        Civ owner = planet == null || planet.owner == null ? null : g.civ(planet.owner);
+        if (owner == null || !g.forever(owner) || by instanceof ServerPlayer friend && g.welcome(planet, friend)) {
+            return false;
+        }
+        if (by instanceof ServerPlayer p) {
+            p.sendOverlayMessage(Component.literal(owner.name() + "'s Shield Generators can't be shot down").withStyle(ChatFormatting.RED));
+        }
+        return true;
     }
 
     void blowUp() {

@@ -276,7 +276,7 @@ final class SolarSystem {
         }
         for (ServerPlayer p : rig.players()) {
             if (this.galaxy.shielded(to) && !this.galaxy.mayVisit(to, p)) {
-                return to.name + " is shielded: " + this.galaxy.ownerName(to) + " is new here";
+                return this.galaxy.shieldedText(to);
             }
         }
         return null;

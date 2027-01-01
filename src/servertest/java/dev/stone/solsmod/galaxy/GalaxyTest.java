@@ -60,6 +60,7 @@ public final class GalaxyTest {
         tests.put("galaxy: the map says which planet an owner is on", t -> new GalaxyTest(t).whereOwnersAre());
         tests.put("galaxy: a disguise isn't given away", t -> new GalaxyTest(t).disguised());
         tests.put("galaxy: ops go to any planet", t -> new GalaxyTest(t).moderator());
+        tests.put("galaxy: a rank can moderate", t -> new GalaxyTest(t).rankModerator());
         tests.put("galaxy: the last three ages", t -> new GalaxyTest(t).lastAges());
         tests.put("galaxy: ages, workshop and machines", t -> new GalaxyTest(t).workshop());
         tests.put("galaxy: ages from before are still the same", t -> new GalaxyTest(t).savedAges());
@@ -70,6 +71,7 @@ public final class GalaxyTest {
         tests.put("galaxy: shield and friends", t -> new GalaxyTest(t).shield());
         tests.put("galaxy: a shield can be seen", t -> new GalaxyTest(t).seen());
         tests.put("galaxy: ops change shields", t -> new GalaxyTest(t).opShield());
+        tests.put("galaxy: shields that are always on", t -> new GalaxyTest(t).foreverShield());
         tests.put("galaxy: invasion", t -> new GalaxyTest(t).invasion());
         tests.put("galaxy: invasion that fails", t -> new GalaxyTest(t).failedInvasion());
         tests.put("galaxy: planet cracker", t -> new GalaxyTest(t).cracker());
@@ -1366,6 +1368,50 @@ public final class GalaxyTest {
         this.t.waitFor("the shield to work again without op", () -> this.g.planetAt(this.p(this.b).position()) == this.home(this.b));
     }
 
+    /** A rank the Owner made can do in galaxies what ops can: the menu, going to any planet, and nothing else there. */
+    private void rankModerator() {
+        this.in(this.a, this.b);
+        Planet pa = this.t.fromServer(() -> this.home(this.a));
+        this.t.onServer(() -> {
+            this.civ(this.a).shield = 72000;
+            this.civ(this.a).friends.clear();
+            this.civ(this.a).open = false;
+        });
+        this.t.command("solsmod-rank create galmod red");
+        this.t.command("solsmod-rank GalB galmod");
+        try {
+            sleep(500);
+            this.b.command("galaxy mod");
+            sleep(500);
+            check(this.t.fromServer(() -> !(this.p(this.b).containerMenu instanceof GalaxyMenu)), "a rank that can't moderate galaxies opened the moderator menu");
+            this.t.command("solsmod-rank edit galmod perm galaxy_mod on");
+            sleep(500);
+            this.b.command("galaxy");
+            this.t.waitFor("the moderator's menu", () -> this.menuOpen(this.b));
+            this.b.clickMenu(GalaxyMenu.MOD);
+            this.t.waitFor("the page with every planet", () -> this.p(this.b).containerMenu.getSlot(0).getItem().getHoverName().getString().startsWith("GalA"));
+            this.t.onServer(() -> this.p(this.b).closeContainer());
+            this.b.command("galaxy mod");
+            this.t.waitFor("/galaxy mod", () -> this.menuOpen(this.b) && this.p(this.b).containerMenu.getSlot(0).getItem().getHoverName().getString().startsWith("GalA"));
+            sleep(300);
+            this.b.clickMenu(0);
+            this.t.waitFor("the moderator to be on GalA's planet", () -> this.g.planetAt(this.p(this.b).position()) == pa);
+            sleep(1500);
+            check(this.t.fromServer(() -> this.g.planetAt(this.p(this.b).position())) == pa, "the shield threw the moderator out");
+            this.t.onServer(() -> {
+                check(this.g.keepsOut(this.p(this.b), pa.spawn()), "a moderator can break a shielded planet");
+                check(!this.g.turretsShoot(pa, this.p(this.b)), "turrets shoot at a moderator");
+            });
+            this.b.command("solsmod-sub galaxy " + NAME + " shield GalA off");
+            sleep(500);
+            check(this.t.fromServer(() -> this.civ(this.a).shield) > 0, "a moderator who isn't op turned off a shield");
+            this.t.command("solsmod-rank edit galmod perm galaxy_mod off");
+            this.t.waitFor("the shield to work again without the permission", () -> this.g.planetAt(this.p(this.b).position()) == this.home(this.b));
+        } finally {
+            this.t.command("solsmod-rank delete galmod");
+        }
+    }
+
     private void lastAges() {
         this.in(this.a, this.b);
         this.clearRigs();
@@ -1914,6 +1960,135 @@ public final class GalaxyTest {
             this.g.invasions.remove(i);
         });
         this.t.command(ops + "protection 120");
+    }
+
+    /** Shields an op keeps on for a player or a whole rank: time, attacking, their owner and strangers don't take them down. */
+    private void foreverShield() {
+        this.in(this.a, this.b);
+        this.clearRigs();
+        Planet pa = this.t.fromServer(() -> this.home(this.a));
+        Planet pb = this.t.fromServer(() -> this.home(this.b));
+        String ops = "solsmod-sub galaxy " + NAME + " ";
+        this.t.onServer(() -> {
+            this.civ(this.a).friends.clear();
+            this.civ(this.a).open = false;
+        });
+        try {
+            this.b.command(ops + "shield GalB forever");
+            this.b.command(ops + "shieldrank builder on");
+            sleep(500);
+            check(this.t.fromServer(() -> !this.civ(this.b).forever && this.g.shieldRanks.isEmpty()), "a player who isn't op made a shield last for ever");
+
+            // one player, whose shield was already gone
+            this.t.command(ops + "shield GalA forever");
+            this.t.waitFor("GalA to hear about it", () -> this.a.wasTold("is always on now"));
+            this.always(pa);
+            this.t.onServer(() -> SubServers.teleportTo(this.p(this.b), this.g.level(), this.g.standOn(pa), 0, 0));
+            this.t.waitFor("GalB to be kept off", () -> this.g.planetAt(this.p(this.b).position()) == pb);
+            this.a.command("galaxy shield off");
+            this.t.waitFor("GalA to be told they can't", () -> this.a.wasTold("only an op can turn it off"));
+            // they attack someone, time goes by, and everyone's time changes
+            this.t.onServer(() -> {
+                this.civ(this.a).shield = 2;
+                this.civ(this.a).shieldFull = 120 * 1200;
+                this.g.attacked(this.p(this.a), this.g.standOn(pb));
+            });
+            this.t.command(ops + "protection 1");
+            sleep(500);
+            this.always(pa);
+            this.t.command(ops + "protection 120");
+            // their Shield Generator only breaks for who may build there
+            this.t.onServer(() -> this.p(this.a).stopRiding());
+            BlockPos at = this.floor(this.a);
+            Rig generator = this.place(this.a, Gear.GENERATOR, at.offset(0, -1, 4));
+            this.t.onServer(() -> {
+                generator.hurt(1000, this.p(this.b));
+                generator.hurt(1000, null);
+                check(pa.generator != null && generator.health == RigType.GENERATOR.health, "a Shield Generator that can't be shot down was");
+                generator.hurt(1000, this.p(this.a));
+                check(pa.generator == null, "GalA can't break their own Shield Generator");
+                Civ saved = Civ.load(this.civ(this.a).save(), 1200);
+                check(saved.forever && saved.toldForever, "a shield that's always on isn't saved");
+            });
+            this.t.command(ops + "shield GalA off");
+            this.t.waitFor("the op to turn it off", () -> !this.g.shielded(pa) && !this.civ(this.a).forever);
+            this.t.command(ops + "shield GalA forever");
+            this.t.command(ops + "shield GalA 45");
+            this.t.waitFor("a shield of 45 minutes", () -> !this.g.forever(this.civ(this.a)) && this.g.shielded(pa));
+            this.t.command(ops + "shield GalA off");
+
+            // a rank, also when they get it later, and gone with the rank
+            this.t.command(ops + "shieldrank nosuch on");
+            check(this.t.fromServer(() -> this.g.shieldRanks.isEmpty()), "a rank that doesn't exist got shields");
+            this.t.command("solsmod-rank create galvip gold");
+            this.t.command(ops + "shieldrank GalVip on");
+            check(this.t.fromServer(() -> !this.g.shielded(pa)), "someone without the rank is shielded");
+            this.t.command("solsmod-rank GalA galvip");
+            this.t.waitFor("GalA to hear about the rank's shield", () -> this.a.chat().stream().filter(m -> m.getString().contains("is always on now")).count() == 3);
+            this.always(pa);
+            this.t.command(ops + "shield GalA off");
+            this.always(pa);
+            // an attack that's going on isn't cut off by it, and the shield is there again after it
+            this.t.command(ops + "shieldrank galvip off");
+            this.t.waitFor("GalA to hear it's gone", () -> this.a.wasTold("so it's gone"));
+            Invasion i = this.attack(pa);
+            this.t.command(ops + "shield GalA forever");
+            check(this.t.fromServer(() -> !this.civ(this.a).forever), "GalA got a shield in the middle of an attack");
+            this.t.command(ops + "shieldrank galvip on");
+            check(this.t.fromServer(() -> !this.g.shielded(pa)), "the attack was cut off");
+            this.t.onServer(() -> {
+                i.hide();
+                this.g.invasions.remove(i);
+            });
+            this.always(pa);
+            this.t.onServer(() -> this.g.save(true)); // (the autosave)
+            check(this.savedRanks().size() == 1, "the rank isn't in the galaxy's file: " + this.savedRanks());
+            this.t.command("solsmod-rank delete galvip");
+            check(this.t.fromServer(() -> !this.g.shielded(pa) && this.g.shieldRanks.isEmpty()), "the shield outlived its rank");
+            check(this.savedRanks().isEmpty(), "after a crash the deleted rank's shields are back: " + this.savedRanks());
+            // a galaxy from a backup can list a rank that's gone: it can be taken off, and a new rank with that name starts without
+            this.t.onServer(() -> this.g.shieldRanks.add("galvip"));
+            this.t.command(ops + "shieldrank galvip off");
+            check(this.t.fromServer(() -> this.g.shieldRanks.isEmpty()), "a rank that's gone can't be taken off the list");
+            this.t.onServer(() -> this.g.shieldRanks.add("galvip"));
+            this.t.command("solsmod-rank create galvip gold");
+            check(this.t.fromServer(() -> this.g.shieldRanks.isEmpty()), "a new rank got the shields of an old one");
+            // ops are a rank too
+            this.t.command(ops + "shieldrank op on");
+            this.t.command("op GalA");
+            this.always(pa);
+            this.t.onServer(() -> {
+                this.g.save(true);
+                Galaxy.open(this.t.server, NAME, this.g.seed); // reads it again, as after a restart
+                Galaxy again = Galaxy.named(NAME);
+                check(again != this.g && again.shieldRanks.equals(java.util.Set.of("op")) && again.shielded(again.planet(pa.id)), "the ranks aren't saved");
+            });
+        } finally {
+            this.t.command("deop GalA");
+            this.t.command("solsmod-rank delete galvip");
+            this.t.onServer(() -> {
+                Galaxy now = Galaxy.named(NAME);
+                now.shieldRanks.clear();
+                now.civ(this.a.uuid()).forever = false;
+            });
+            this.t.command(ops + "protection 120");
+        }
+    }
+
+    /** The ranks in the galaxy's file: what's left after a crash right now. */
+    private net.minecraft.nbt.ListTag savedRanks() {
+        return this.t.fromServer(() -> {
+            try {
+                return net.minecraft.nbt.NbtIo.readCompressed(SubServers.dimensionDir(this.t.server, NAME, "").resolve(Galaxy.FILE), net.minecraft.nbt.NbtAccounter.unlimitedHeap()).getListOrEmpty("shield_ranks");
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+    }
+
+    private void always(Planet pa) {
+        String no = this.t.fromServer(() -> Invasion.refuse(this.g, this.p(this.b), pa));
+        check(this.t.fromServer(() -> this.g.shielded(pa)) && no != null && no.contains("always shielded"), "GalA's shield isn't always on: " + no);
     }
 
     /** B puts an invasion beacon on A's planet. */

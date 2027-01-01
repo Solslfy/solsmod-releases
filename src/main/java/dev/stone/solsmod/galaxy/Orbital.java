@@ -227,7 +227,7 @@ final class Orbital {
 
     /** May they build and open chests here? Only its owner and who the owner lets visit, and nobody anywhere else in space. */
     static boolean mayBuild(Galaxy g, ServerPlayer p, BlockPos pos) {
-        if (p.isCreative() && Galaxy.op(p)) {
+        if (p.isCreative() && Galaxy.moderates(p)) {
             return true;
         }
         Orbital o = g.space.orbital(Vec3.atCenterOf(pos));
