@@ -566,14 +566,18 @@ public final class EmpireTest extends AlienWorld {
         // he keeps shooting at a monster, not only now and then
         var husk = this.t.fromServer(() -> {
             Rig.all().stream().filter(r -> r.type == RigType.TURRET).forEach(Rig::remove);
-            var h = this.spawn(net.minecraft.world.entity.EntityTypes.HUSK, this.soldiers(this.a).getFirst().mob.position().add(4, 0.2, 0));
+            // where he can see it: he walks around, and next to the house there's a wall in between on one side
+            var soldier = this.soldiers(this.a).getFirst().mob;
+            Vec3 there = java.util.stream.IntStream.range(0, 24).mapToObj(i -> soldier.position().add(4 * Math.cos(Math.toRadians(i * 15)), 0.2, 4 * Math.sin(Math.toRadians(i * 15))))
+                .filter(x -> Arms.clear(this.g.level(), soldier.getEyePosition(), x.add(0, 1.4, 0), soldier)).findFirst().orElseThrow();
+            var h = this.spawn(net.minecraft.world.entity.EntityTypes.HUSK, there);
             h.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(1000);
             h.setHealth(1000);
             return h;
         });
         sleep(8000);
         float lost = this.t.fromServer(() -> 1000 - husk.getHealth());
-        check(lost > 10, "a soldier did only " + lost + " to a monster next to him in 8 seconds");
+        check(lost > 10, "a soldier did only " + lost + " to a monster next to him in 8 seconds: he's at " + this.t.fromServer(() -> this.soldiers(this.a).stream().map(f -> f.mob.position()).toList()) + ", it's at " + husk.position());
         // a turret whose owner is away hurts who it shoots at
         Fighter raider = this.t.fromServer(() -> {
             husk.discard();
