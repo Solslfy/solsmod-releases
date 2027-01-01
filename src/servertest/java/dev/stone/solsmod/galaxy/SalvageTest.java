@@ -32,6 +32,7 @@ public final class SalvageTest extends GalaxyPlay {
         tests.put("salvage: what's of worth on a destroyed planet", t -> new SalvageTest(t).collected());
         tests.put("salvage: a full hold and rock", t -> new SalvageTest(t).bounded());
         tests.put("salvage: a planet full of chests doesn't hold up the server", t -> new SalvageTest(t).chests());
+        tests.put("salvage: it goes on while nobody is on a planet", t -> new SalvageTest(t).nobodyThere());
     }
 
     private SalvageTest(ServerTests t) {
@@ -282,6 +283,37 @@ public final class SalvageTest extends GalaxyPlay {
         b.respawn();
         this.t.leave(a);
         this.t.leave(b);
+    }
+
+    /** Like after a restart with everyone in space: nobody and nothing is loaded in the planets' world. */
+    private void nobodyThere() throws Exception {
+        TestClient a = this.join("SalvA");
+        TestClient b = this.join("SalvB");
+        Planet planet = this.home(b);
+        ServerLevel level = this.g.level();
+        this.t.onServer(() -> {
+            this.g.destroy(planet, a.uuid(), "SalvA");
+            this.g.blowAgain = Integer.MAX_VALUE; // it waits until the world is empty
+        });
+        this.t.waitFor("SalvB to die with it", () -> this.p(b).isDeadOrDying());
+        b.respawn();
+        this.t.waitFor("SalvB to be back", () -> this.p(b).isAlive());
+        this.t.leave(a);
+        this.t.leave(b);
+        this.t.waitFor("the planets' world to be empty", () -> level.players().isEmpty() && level.getChunkSource().getLoadedChunksCount() == 0);
+        sleep(1000);
+        int from = this.t.fromServer(() -> {
+            this.g.blowAgain = 0;
+            return planet.blown;
+        });
+        sleep(15000);
+        int now = this.t.fromServer(() -> planet.blown);
+        check(now > from, "nothing is collected while nobody is on a planet: " + from + " chunks, and 15 seconds later still " + now);
+        this.t.waitFor("all of it", () -> planet.blown == Integer.MAX_VALUE);
+        this.t.onServer(() -> {
+            check(this.g.haulOf(planet).done, "it isn't done");
+            this.g.hauls.clear();
+        });
     }
 
     /** One planet gives only so much, and rock makes room for what's better. */

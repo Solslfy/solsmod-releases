@@ -1532,7 +1532,8 @@ public final class Galaxy {
     /** At most so many chunks of a destroyed planet, and nanoseconds, before it's saved. */
     private static final int BLOW_AT_ONCE = 8;
     private static final long BLOW_FOR = 20_000_000L;
-    private int blowAgain;
+    /** The server's tick from which it goes on. */
+    int blowAgain;
 
     /** One chunk. False when it has to wait for it, or there's none left. */
     private boolean blowUpOne(Planet planet) {

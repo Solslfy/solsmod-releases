@@ -174,6 +174,7 @@ public final class CrackerTest extends GalaxyPlay {
     /** The galaxy is closed and opened again from its file, as it's after a restart. Everyone stays where they are. */
     private void reopen() {
         this.t.onServer(() -> {
+            this.g.worldSaved(true); // or planets that were blown up long ago are blown up again first, like after a crash
             this.g.save(true);
             Galaxy.deleted(NAME);
             Galaxy.open(this.t.server, NAME, this.g.seed);
@@ -738,12 +739,23 @@ public final class CrackerTest extends GalaxyPlay {
         check(this.t.fromServer(() -> same.target < 0 && this.g.invasionOf(now) == null), "the attack goes on after the shot");
         this.t.waitFor(victim.name + " to die with it", () -> this.p(victim).isDeadOrDying());
         victim.respawn();
-        this.t.waitFor("everything to be collected", () -> this.g.hauls.stream().anyMatch(h -> h.planet == now.id && h.ship == same.id && h.done));
+        this.collecting(now, same);
         this.t.onServer(() -> {
             Haul h = this.g.hauls.stream().filter(x -> x.planet == now.id).findFirst().orElseThrow();
             check(inBoxes(stacks(h), Items.NETHERITE_INGOT) == netherite, "of " + netherite + " netherite " + inBoxes(stacks(h), Items.NETHERITE_INGOT) + " is in the hold");
         });
         this.t.waitFor("everyone aboard to hear of it", () -> a.wasTold("are in the hold") || a.wasTold(planet.name));
+    }
+
+    private void collecting(Planet planet, Cracker ship) {
+        long began = System.currentTimeMillis();
+        int from = this.t.fromServer(this.t.server::getTickCount);
+        while (!this.t.fromServer(() -> this.g.hauls.stream().anyMatch(h -> h.planet == planet.id && h.ship == ship.id && h.done))) {
+            check(System.currentTimeMillis() - began < 60000, "waited a minute for everything to be collected: " + this.t.fromServer(() -> "in " + (this.t.server.getTickCount() - from) + " ticks " + planet.blown + " chunks were blown up, its turn is in "
+                + (this.g.blowAgain - this.t.server.getTickCount()) + " ticks, and being blown up are " + this.g.planets().stream().filter(p -> p.destroyed && p.blown != Integer.MAX_VALUE).map(p -> p.id + " (" + p.blown + ")").toList()));
+            sleep(100);
+        }
+        System.out.println("SOLSTEST collecting took " + (System.currentTimeMillis() - began) + " ms, " + (this.t.fromServer(this.t.server::getTickCount) - from) + " ticks");
     }
 
     // ------------------------------------------------------------------ beating it
