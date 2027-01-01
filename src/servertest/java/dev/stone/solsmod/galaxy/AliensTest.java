@@ -187,6 +187,7 @@ public final class AliensTest extends AlienWorld {
         this.t.onServer(() -> this.g.toHome(this.p(this.a), this.civ(this.a)));
         sleep(1500);
         this.village(this.a, p);
+        this.t.waitFor("the guards after coming back", () -> this.fighters(p, Fighter.Kind.GUARD).size() >= 6); // (each comes once the chunk they stand in runs)
         sleep(1500);
         check(this.folk(p).size() == 7 && this.fighters(p, Fighter.Kind.GUARD).size() == 6, "after coming back there are " + this.folk(p).size() + " aliens and " + this.fighters(p, Fighter.Kind.GUARD).size() + " guards");
         // what a crash leaves in the world's files: they're thrown away when they load
