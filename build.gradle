@@ -168,6 +168,7 @@ tasks.named("runPicturesServer") {
 tasks.named("runPictures") {
 	systemProperty "pictures.name", findProperty("nomod") != null ? (findProperty("nopack") != null ? "nopack" : "nomod") : "mod"
 	systemProperty "pictures.nopack", findProperty("nopack") != null
+	systemProperty "pictures.f3", findProperty("f3") != null
 }
 
 tasks.withType(JavaCompile).configureEach {
