@@ -5,6 +5,7 @@
   "client": [
     "PlayerInfoCacheMixin", "OwnNameTagMixin", "OwnShownNameMixin",
     "ClearLavaFogMixin", "ClearLavaScreenMixin",
+    "CompactF3OverlayMixin", "CompactF3SizeMixin",
     "ClientPlayerInfoAccessor",
     "CreativeOwnItemMixin", "CreativeStandInFilterMixin", "PearlSeenFarMixin"
   ],
