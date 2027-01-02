@@ -52,7 +52,19 @@ public class ClientPictures implements FabricClientGameTest {
         ctx.runOnClient(c -> c.gui.hud.getDebugOverlay().toggleFpsCharts());
         ctx.waitTicks(60); // the graph fills up
         ctx.takeScreenshot(TestScreenshotOptions.of("f3-compact").disableCounterPrefix().withSize(1280, 720));
+        // Every other chart, small: the profiler pie (drawn on its own), then bandwidth + ping.
+        ctx.runOnClient(c -> c.gui.hud.getDebugOverlay().toggleProfilerChart());
+        ctx.waitTicks(60);
+        ctx.takeScreenshot(TestScreenshotOptions.of("f3-compact-pie").disableCounterPrefix().withSize(1280, 720));
+        ctx.runOnClient(c -> c.gui.hud.getDebugOverlay().toggleNetworkCharts());
+        ctx.waitTicks(60);
+        ctx.takeScreenshot(TestScreenshotOptions.of("f3-compact-network").disableCounterPrefix().withSize(1280, 720));
         ctx.runOnClient(c -> c.player.connection.sendCommand("solsmod-f3 off"));
+        ctx.waitTicks(10);
+        ctx.runOnClient(c -> c.gui.hud.getChat().clearMessages(true));
+        ctx.waitTicks(2);
+        ctx.takeScreenshot(TestScreenshotOptions.of("f3-full-pie-network").disableCounterPrefix().withSize(1280, 720));
+        ctx.runOnClient(c -> c.gui.hud.getDebugOverlay().toggleFpsCharts());
         ctx.waitTicks(10);
         printConfig("after off");
         ctx.runOnClient(c -> c.gui.hud.getChat().clearMessages(true));
