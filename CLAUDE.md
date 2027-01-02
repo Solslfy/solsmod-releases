@@ -239,6 +239,7 @@ builds a scene on a server (`SceneServer`: put what you changed in it), joins it
 ./gradlew runPicturesServer --no-daemon        # wait for "PICTURES ready", and stop it when you're done
 ./gradlew runPictures --no-daemon              # a player with this Solsmod
 ./gradlew runPictures --no-daemon -Pnomod      # without Solsmod, with the resource pack (add -Pnopack: without it too)
+./gradlew runPictures --no-daemon -Pf3         # the F3 screen: compact (CompactF3), the tip, full, and closed
 ```
 
 Other client-side changes (`src/client`) are checked by compiling (`compileClientJava`) and by the mixin targets in the 26.2
